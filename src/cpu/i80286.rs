@@ -9,6 +9,43 @@ use super::{
 };
 
 impl Cpu {
+    /// Opcode Escape
+    fn execute_0fh(
+        &mut self,
+        memory: &mut [u8],
+        context: &InstructionContext,
+    ) -> Result<CpuStepResult, CpuError> {
+        let second_opcode = self.fetch_next_byte_and_advance_ip(memory);
+        match second_opcode {
+            0x01 => {
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                match parsed.reg_field {
+                    4 => {
+                        // SMSW r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+
+                        if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
+                            self.ip = context.start_ip;
+                            return Ok(CpuStepResult::Interrupt(13));
+                        }
+                        // TODO: Support multi-opcode instructions
+                        self.print_instruction(second_opcode, &format_args!("smsw {}", rm));
+                        self.write_operand(memory, &rm, self.msw)?;
+                    }
+                    _ => {
+                        return Err(CpuError::UnsupportedRegisterField(0x01, parsed.reg_field));
+                    }
+                }
+            }
+            _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
+        }
+        Ok(CpuStepResult::Continue)
+    }
+
     pub(crate) fn execute_80286(
         &mut self,
         opcode: u8,
@@ -22,6 +59,7 @@ impl Cpu {
         } = *context;
 
         match opcode {
+            0x0F => return self.execute_0fh(memory, context),
             0x60 => {
                 // 286: PUSHA (save all general purpose registers)
                 self.print_instruction(opcode, &format_args!("pusha"));

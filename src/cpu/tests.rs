@@ -36,6 +36,7 @@ mod segment_boundary;
 mod segment_override;
 mod shift_counts;
 mod shl;
+mod smsw;
 mod stos;
 
 #[test]

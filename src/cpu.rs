@@ -29,6 +29,7 @@ pub(crate) struct Cpu {
     pub(crate) ds: u16,
     pub(crate) es: u16,
     pub(crate) ss: u16,
+    pub(crate) msw: u16,
     pub(crate) flags: u16,
     pub(crate) halted: bool,
     pub(crate) model: CpuModel,
@@ -39,6 +40,8 @@ pub(crate) struct Cpu {
 pub(crate) enum CpuError {
     #[error("Unsupported instruction: {0:02X}h")]
     UnsupportedInstruction(u8),
+    #[error("Unsupported opcode escape: 0Fh {0:02X}h")]
+    UnsupportedOpcodeEscape(u8),
     #[error("Unsupported mod field: {0}")]
     UnsupportedModField(u8),
     #[error("Invalid register value: {0}")]
@@ -117,6 +120,7 @@ impl Cpu {
             ds: 0x0,
             es: 0x0,
             ss: 0x0,
+            msw: 0xFFF0,
             flags: 0,
             halted: false,
             model,
@@ -300,7 +304,7 @@ impl Cpu {
         };
 
         match byte {
-            0x60..=0x6F | 0xC0 | 0xC1 | 0xC8 | 0xC9 => match self.model {
+            0x0F | 0x60..=0x6F | 0xC0 | 0xC1 | 0xC8 | 0xC9 => match self.model {
                 CpuModel::I8088 => self.execute_8088(byte, memory, &context),
                 CpuModel::I80286 => self.execute_80286(byte, memory, &context),
             },
