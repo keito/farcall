@@ -1,0 +1,325 @@
+use crate::{
+    memory::{PhysAddr, SegmentedAddr, read_byte, read_word},
+    registers::{Reg8, Reg16, SegmentReg},
+};
+
+use super::{
+    Cpu, CpuError, CpuStepResult, Flag, InstructionContext, PortReadDest8, PortReadDest16, ShiftOp,
+    mod_rm::RegisterOrMemoryOperand, parse_mod_rm,
+};
+
+impl Cpu {
+    pub(crate) fn execute_80286(
+        &mut self,
+        opcode: u8,
+        memory: &mut [u8],
+        context: &InstructionContext,
+    ) -> Result<CpuStepResult, CpuError> {
+        let InstructionContext {
+            ip: instruction_ip,
+            segment_override,
+            rep_prefix,
+        } = *context;
+
+        match opcode {
+            0x60 => {
+                // 286: PUSHA (save all general purpose registers)
+                self.print_instruction(opcode, &format_args!("pusha"));
+                let original_sp = self.sp;
+                self.push_onto_stack(memory, self.ax)?;
+                self.push_onto_stack(memory, self.cx)?;
+                self.push_onto_stack(memory, self.dx)?;
+                self.push_onto_stack(memory, self.bx)?;
+                self.push_onto_stack(memory, original_sp)?;
+                self.push_onto_stack(memory, self.bp)?;
+                self.push_onto_stack(memory, self.si)?;
+                self.push_onto_stack(memory, self.di)?;
+            }
+            0x61 => {
+                // 286: POPA (restore all general purpose registers)
+                self.print_instruction(opcode, &format_args!("popa"));
+                self.di = self.pop_from_stack(memory)?;
+                self.si = self.pop_from_stack(memory)?;
+                self.bp = self.pop_from_stack(memory)?;
+                self.sp = self.sp.wrapping_add(2);
+                self.bx = self.pop_from_stack(memory)?;
+                self.dx = self.pop_from_stack(memory)?;
+                self.cx = self.pop_from_stack(memory)?;
+                self.ax = self.pop_from_stack(memory)?;
+            }
+            0x62 => {
+                // BOUND /r
+                let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, segment_override)?;
+                self.print_instruction(opcode, &format_args!("bound {}, {}", reg, rm));
+
+                // The second operand must be a memory operand
+                let RegisterOrMemoryOperand::Memory(segment, offset) = rm else {
+                    self.ip = instruction_ip;
+                    return Ok(CpuStepResult::Interrupt(6)); // #UD in protected mode
+                };
+
+                // All two words must fit be below 0FFDh in real mode
+                if offset >= 0xFFFD {
+                    self.ip = instruction_ip;
+                    return Ok(CpuStepResult::Interrupt(13));
+                }
+
+                let address = SegmentedAddr::new(self.get_segment_reg(segment), offset);
+                let lower_word = read_word(memory, address)? as i16;
+                let upper_word = read_word(memory, address.wrapping_add(2))? as i16;
+                let index = self.get_reg16(reg) as i16;
+
+                if index < lower_word || index > upper_word {
+                    self.ip = instruction_ip;
+                    return Ok(CpuStepResult::Interrupt(5));
+                }
+            }
+            0x68 => {
+                // 286: PUSH imm16
+                let operand = self.fetch_next_word_and_advance_ip(memory);
+                self.print_instruction(opcode, &format_args!("push {:X}h", operand));
+                self.push_onto_stack(memory, operand)?;
+            }
+            0x69 => {
+                // IMUL r16, r/m16, imm16
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
+                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let source = self.read_operand(memory, &rm)?;
+                let dest_reg = Reg16::try_from(parsed.reg_field)?;
+
+                self.print_instruction(
+                    opcode,
+                    &format_args!("imul {}, {}, {}", dest_reg, rm, immediate),
+                );
+                let result = (source as i16 as i32) * (immediate as i16 as i32);
+                self.set_reg16(dest_reg, result as u16);
+                let overflow = !(-32768..=32767).contains(&result);
+                self.set_flag(Flag::Carry, overflow);
+                self.set_flag(Flag::Overflow, overflow);
+            }
+            0x6A => {
+                // 286: PUSH imm8
+                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                self.print_instruction(opcode, &format_args!("push {:X}h", operand));
+                self.push_onto_stack(memory, operand as i8 as u16)?;
+            }
+            0x6B => {
+                // 286: IMUL r16, r/m16, imm8
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
+                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let source = self.read_operand(memory, &rm)?;
+                let dest_reg = Reg16::try_from(parsed.reg_field)?;
+
+                self.print_instruction(
+                    opcode,
+                    &format_args!("imul {}, {}, {}", dest_reg, rm, immediate),
+                );
+                let result = (source as i16 as i32) * (immediate as i8 as i16 as i32);
+                self.set_reg16(dest_reg, result as u16);
+                let overflow = !(-32768..=32767).contains(&result);
+                self.set_flag(Flag::Carry, overflow);
+                self.set_flag(Flag::Overflow, overflow);
+            }
+            0x6C => {
+                // 286: INSB
+                self.print_instruction(opcode, &format_args!("insb"));
+
+                // We go back through step() for each REP repetition
+                if rep_prefix.is_some() && self.cx == 0 {
+                    return Ok(CpuStepResult::Continue);
+                }
+
+                let original_di = self.di;
+
+                if self.get_flag(Flag::Direction) {
+                    self.di = self.di.wrapping_sub(1);
+                } else {
+                    self.di = self.di.wrapping_add(1);
+                }
+
+                // Go back for another repetition, since cx wasn't 0
+                if rep_prefix.is_some() {
+                    self.cx = self.cx.wrapping_sub(1);
+                    if self.cx > 0 {
+                        self.ip = instruction_ip;
+                    }
+                }
+
+                return Ok(CpuStepResult::PortRead8 {
+                    port: self.dx,
+                    dest: PortReadDest8::Memory(PhysAddr::new(self.es, original_di)),
+                });
+            }
+            0x6D => {
+                // 286: INSW
+                self.print_instruction(opcode, &format_args!("insw"));
+
+                // We go back through step() for each REP repetition
+                if rep_prefix.is_some() && self.cx == 0 {
+                    return Ok(CpuStepResult::Continue);
+                }
+
+                if self.di == 0xFFFF {
+                    // Cannot supply a complete word
+                    self.ip = instruction_ip;
+                    return Ok(CpuStepResult::Interrupt(13));
+                }
+
+                let original_di = self.di;
+
+                if self.get_flag(Flag::Direction) {
+                    self.di = self.di.wrapping_sub(2);
+                } else {
+                    self.di = self.di.wrapping_add(2);
+                }
+
+                // Go back for another repetition, since cx wasn't 0
+                if rep_prefix.is_some() {
+                    self.cx = self.cx.wrapping_sub(1);
+                    if self.cx > 0 {
+                        self.ip = instruction_ip;
+                    }
+                }
+
+                return Ok(CpuStepResult::PortRead16 {
+                    port: self.dx,
+                    dest: PortReadDest16::Memory(SegmentedAddr::new(self.es, original_di)),
+                });
+            }
+            0x6E => {
+                // 286: OUTSB
+                self.print_instruction(opcode, &format_args!("outsb"));
+
+                // We go back through step() for each REP repetition
+                if rep_prefix.is_some() && self.cx == 0 {
+                    return Ok(CpuStepResult::Continue);
+                }
+
+                let seg = segment_override.unwrap_or(SegmentReg::Ds);
+                let value = read_byte(memory, PhysAddr::new(self.get_segment_reg(seg), self.si))?;
+                if self.get_flag(Flag::Direction) {
+                    self.si = self.si.wrapping_sub(1);
+                } else {
+                    self.si = self.si.wrapping_add(1);
+                }
+
+                // Go back for another repetition, since cx wasn't 0
+                if rep_prefix.is_some() {
+                    self.cx = self.cx.wrapping_sub(1);
+                    if self.cx > 0 {
+                        self.ip = instruction_ip;
+                    }
+                }
+
+                return Ok(CpuStepResult::PortWrite8 {
+                    port: self.dx as u16,
+                    value,
+                });
+            }
+            0x6F => {
+                // OUTSW
+                self.print_instruction(opcode, &format_args!("outsw"));
+
+                // We go back through step() for each REP repetition
+                if rep_prefix.is_some() && self.cx == 0 {
+                    return Ok(CpuStepResult::Continue);
+                }
+
+                if self.si == 0xFFFF {
+                    // Cannot supply a complete word
+                    self.ip = instruction_ip;
+                    return Ok(CpuStepResult::Interrupt(13));
+                }
+
+                let seg = segment_override.unwrap_or(SegmentReg::Ds);
+                let value = read_word(
+                    memory,
+                    SegmentedAddr::new(self.get_segment_reg(seg), self.si),
+                )?;
+                if self.get_flag(Flag::Direction) {
+                    self.si = self.si.wrapping_sub(2);
+                } else {
+                    self.si = self.si.wrapping_add(2);
+                }
+
+                // Go back for another repetition, since cx wasn't 0
+                if rep_prefix.is_some() {
+                    self.cx = self.cx.wrapping_sub(1);
+                    if self.cx > 0 {
+                        self.ip = instruction_ip;
+                    }
+                }
+
+                return Ok(CpuStepResult::PortWrite16 {
+                    port: self.dx as u16,
+                    value,
+                });
+            }
+            0xC0 => {
+                // 286: Shift/rotate an 8-bit operand by an immediate count
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
+                let op = ShiftOp::try_from(parsed.reg_field)?;
+                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                self.print_instruction(opcode, &format_args!("{} {}, {}", op, rm, immediate));
+
+                let operand = self.read_operand(memory, &rm)?;
+                let count = self.effective_shift_count(immediate);
+                if count != 0 {
+                    let result = self.shift_op8(op, operand, count);
+                    self.write_operand(memory, &rm, result)?;
+                }
+            }
+            0xC1 => {
+                // 286: Shift/rotate a 16-bit operand by an immediate count
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
+                let op = ShiftOp::try_from(parsed.reg_field)?;
+                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                self.print_instruction(opcode, &format_args!("{} {}, {}", op, rm, immediate));
+
+                let operand = self.read_operand(memory, &rm)?;
+                let count = self.effective_shift_count(immediate);
+                if count != 0 {
+                    let result = self.shift_op16(op, operand, count);
+                    self.write_operand(memory, &rm, result)?;
+                }
+            }
+            0xC8 => {
+                // ENTER imm16, imm8
+                let dyn_storage_size = self.fetch_next_word_and_advance_ip(memory);
+                let nesting_level = self.fetch_next_byte_and_advance_ip(memory) & 0x1F;
+                self.print_instruction(
+                    opcode,
+                    &format_args!("enter {}, {}", dyn_storage_size, nesting_level),
+                );
+
+                self.push_onto_stack(memory, self.bp)?;
+                let frame_ptr = self.sp;
+
+                if nesting_level > 0 {
+                    for _ in 1..nesting_level {
+                        self.bp = self.bp.wrapping_sub(2);
+                        let pointer = read_word(memory, SegmentedAddr::new(self.ss, self.bp))?;
+                        self.push_onto_stack(memory, pointer)?;
+                    }
+                    self.push_onto_stack(memory, frame_ptr)?;
+                }
+
+                self.bp = frame_ptr;
+                self.sp = self.sp.wrapping_sub(dyn_storage_size);
+            }
+            0xC9 => {
+                // LEAVE
+                self.print_instruction(opcode, &format_args!("leave"));
+                self.sp = self.bp;
+                self.bp = self.pop_from_stack(memory)?;
+            }
+            _ => return Err(CpuError::UnsupportedInstruction(opcode)),
+        }
+
+        Ok(CpuStepResult::Continue)
+    }
+}
