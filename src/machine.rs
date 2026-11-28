@@ -372,7 +372,7 @@ impl Machine {
         }
 
         // Check PIC for pending interrupts
-        if self.cpu.get_flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
+        if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
             self.cpu.enter_interrupt(&mut self.memory, vector)?;
         }
@@ -380,7 +380,7 @@ impl Machine {
         // Deliver keyboard IRQ if emulating BIOS keystrokes
         if self.keyboard_input_mode == KeyboardInputMode::BiosKeystrokes
             && self.synthetic_int09_pending
-            && self.cpu.get_flag(Flag::InterruptEnable)
+            && self.cpu.flag(Flag::InterruptEnable)
         {
             self.synthetic_int09_pending = false;
             self.cpu.enter_interrupt(&mut self.memory, 0x09)?;

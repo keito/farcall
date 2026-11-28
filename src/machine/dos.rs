@@ -120,7 +120,7 @@ impl Dos {
         match interrupt {
             // Terminate program service
             0x20 => Ok(InterruptResult::Exit(0)),
-            0x21 => match cpu.get_reg(Reg8::Ah) {
+            0x21 => match cpu.reg(Reg8::Ah) {
                 // AH contains the service ID
                 0x01 => self.read_char_with_echo_service(),
                 0x02 => self.output_char_service(cpu, memory, video),
@@ -171,7 +171,7 @@ impl Dos {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, DosError> {
-        let c = cpu.get_reg(Reg8::Dl);
+        let c = cpu.reg(Reg8::Dl);
         let Some(Some(resource)) = self.handles.get(1) else {
             return Err(DosError::WriteServiceError(
                 "Handle 1 is not set".to_string(),
@@ -243,7 +243,7 @@ impl Dos {
             _ => {}
         };
 
-        let al = cpu.get_reg(Reg8::Al);
+        let al = cpu.reg(Reg8::Al);
         return match al {
             0x01 => self.read_char_with_echo_service(),
             _ => Err(DosError::ReadServiceError(
@@ -267,7 +267,7 @@ impl Dos {
         &mut self,
         cpu: &mut Cpu,
     ) -> Result<InterruptResult, DosError> {
-        let handle_num = cpu.get_reg(Reg16::Bx);
+        let handle_num = cpu.reg(Reg16::Bx);
         if !matches!(self.handles.get(handle_num as usize), Some(Some(_))) {
             // Handle is already closed or nonexistent
             cpu.ax = 6;
@@ -352,7 +352,7 @@ impl Dos {
         &mut self,
         cpu: &mut Cpu,
     ) -> Result<InterruptResult, DosError> {
-        let handle_num = cpu.get_reg(Reg16::Bx);
+        let handle_num = cpu.reg(Reg16::Bx);
         let Some(Some(resource)) = self.handles.get(handle_num as usize) else {
             // Unknown handle number
             cpu.ax = 6;

@@ -19,7 +19,7 @@ impl Cpu {
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let InstructionContext {
-            ip: _,
+            start_ip: _,
             segment_override,
             rep_prefix,
         } = *context;
@@ -74,7 +74,7 @@ impl Cpu {
                 let immediate = self.fetch_next_byte_and_advance_ip(memory);
                 self.print_instruction(trace_opcode, &format_args!("{} al, {:X}h", op, immediate));
 
-                let result = self.alu8(op, self.get_reg(Reg8::Al), immediate);
+                let result = self.alu8(op, self.reg(Reg8::Al), immediate);
                 if op != AluOp::Cmp {
                     self.set_reg(Reg8::Al, result);
                 }
@@ -88,7 +88,7 @@ impl Cpu {
                     &format_args!("{} ax, {:04X}h", op, immediate),
                 );
 
-                let result = self.alu16(op, self.get_reg(Reg16::Ax), immediate);
+                let result = self.alu16(op, self.reg(Reg16::Ax), immediate);
                 if op != AluOp::Cmp {
                     self.set_reg(Reg16::Ax, result);
                 }
@@ -132,17 +132,17 @@ impl Cpu {
             0x27 => {
                 // Decimal Adjust AL After Addition
                 self.print_instruction(trace_opcode, &format_args!("daa"));
-                let al = self.get_reg(Reg8::Al);
-                let original_af = self.get_flag(Flag::AuxiliaryCarry);
+                let al = self.reg(Reg8::Al);
+                let original_af = self.flag(Flag::AuxiliaryCarry);
                 let mut result = al;
                 // If low nibble is greater than 9 or incoming AF is set
-                if (al & 0x0f) > 0b1001 || self.get_flag(Flag::AuxiliaryCarry) {
+                if (al & 0x0f) > 0b1001 || self.flag(Flag::AuxiliaryCarry) {
                     result = result.wrapping_add(0x06);
                     self.set_flag(Flag::AuxiliaryCarry, true);
                 } else {
                     self.set_flag(Flag::AuxiliaryCarry, false);
                 }
-                if al > if original_af { 0x9F } else { 0x99 } || self.get_flag(Flag::Carry) {
+                if al > if original_af { 0x9F } else { 0x99 } || self.flag(Flag::Carry) {
                     result = result.wrapping_add(0x60);
                     self.set_flag(Flag::Carry, true);
                 } else {
@@ -154,12 +154,12 @@ impl Cpu {
             0x2F => {
                 // DAS - Decimal Adjust AL After Subtraction
                 self.print_instruction(trace_opcode, &format_args!("das"));
-                let original_al = self.get_reg(Reg8::Al);
-                let original_cf = self.get_flag(Flag::Carry);
-                let original_af = self.get_flag(Flag::AuxiliaryCarry);
+                let original_al = self.reg(Reg8::Al);
+                let original_cf = self.flag(Flag::Carry);
+                let original_af = self.flag(Flag::AuxiliaryCarry);
                 let mut result = original_al;
 
-                if (result & 0x0F) > 9 || self.get_flag(Flag::AuxiliaryCarry) {
+                if (result & 0x0F) > 9 || self.flag(Flag::AuxiliaryCarry) {
                     result = result.wrapping_sub(0x06) & 0xFF;
                     self.set_flag(Flag::AuxiliaryCarry, true);
                 } else {
@@ -179,11 +179,11 @@ impl Cpu {
             0x37 => {
                 // AAA: ASCII Adjust After Addition
                 self.print_instruction(trace_opcode, &format_args!("aaa"));
-                let mut al = self.get_reg(Reg8::Al);
+                let mut al = self.reg(Reg8::Al);
                 let flag;
-                if (al & 0x0F) > 9 || self.get_flag(Flag::AuxiliaryCarry) {
+                if (al & 0x0F) > 9 || self.flag(Flag::AuxiliaryCarry) {
                     al = al.wrapping_add(6);
-                    self.set_reg(Reg8::Ah, self.get_reg(Reg8::Ah).wrapping_add(1));
+                    self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_add(1));
                     flag = true;
                 } else {
                     flag = false;
@@ -195,10 +195,10 @@ impl Cpu {
             0x3F => {
                 // AAS: ASCII Adjust After Subtraction
                 self.print_instruction(trace_opcode, &format_args!("aas"));
-                let mut al = self.get_reg(Reg8::Al);
-                if (al & 0xf) > 9 || self.get_flag(Flag::AuxiliaryCarry) {
+                let mut al = self.reg(Reg8::Al);
+                if (al & 0xf) > 9 || self.flag(Flag::AuxiliaryCarry) {
                     al = al.wrapping_sub(6);
-                    self.set_reg(Reg8::Ah, self.get_reg(Reg8::Ah).wrapping_sub(1));
+                    self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_sub(1));
                     self.set_flag(Flag::AuxiliaryCarry, true);
                     self.set_flag(Flag::Carry, true);
                 } else {
@@ -219,7 +219,7 @@ impl Cpu {
                     // 8086/8088 hardware quirk
                     self.sp.wrapping_sub(2)
                 } else {
-                    self.get_reg(reg)
+                    self.reg(reg)
                 };
                 self.push_onto_stack(memory, value)?;
             }
@@ -234,7 +234,7 @@ impl Cpu {
                 // Jump if Overflow
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jo {:X}h", operand));
-                if self.get_flag(Flag::Overflow) {
+                if self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -242,7 +242,7 @@ impl Cpu {
                 // Jump if No Overflow
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jno {:X}h", operand));
-                if !self.get_flag(Flag::Overflow) {
+                if !self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -251,7 +251,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jb {:X}h", operand));
                 // If CF is 1, then jump ("jump if carry")
-                if self.get_flag(Flag::Carry) {
+                if self.flag(Flag::Carry) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -260,7 +260,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jae {:X}h", operand));
                 // Jump if CF is clear
-                if !self.get_flag(Flag::Carry) {
+                if !self.flag(Flag::Carry) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -269,7 +269,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("je short {:X}h", operand));
                 // If zero flag is set, then jump
-                if self.get_flag(Flag::Zero) {
+                if self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -278,7 +278,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jnz short {:X}h", operand));
                 // If zero flag is not set, then jump
-                if !self.get_flag(Flag::Zero) {
+                if !self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -287,7 +287,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jbe short {:X}h", operand));
                 // If CF or ZF are set, jump
-                if self.get_flag(Flag::Carry) || self.get_flag(Flag::Zero) {
+                if self.flag(Flag::Carry) || self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -296,7 +296,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("ja {:X}h", operand));
                 // If CF is 0 AND ZF = 0, jump
-                if !self.get_flag(Flag::Carry) && !self.get_flag(Flag::Zero) {
+                if !self.flag(Flag::Carry) && !self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -304,7 +304,7 @@ impl Cpu {
                 // JS (jump if sign)
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("js {:X}h", operand));
-                if self.get_flag(Flag::Sign) {
+                if self.flag(Flag::Sign) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -312,7 +312,7 @@ impl Cpu {
                 // JNS (jump if not sign)
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jns {:X}h", operand));
-                if !self.get_flag(Flag::Sign) {
+                if !self.flag(Flag::Sign) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -320,7 +320,7 @@ impl Cpu {
                 // JP (jump if parity)
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jp {:X}h", operand));
-                if self.get_flag(Flag::Parity) {
+                if self.flag(Flag::Parity) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -328,7 +328,7 @@ impl Cpu {
                 // JNP (jump if not parity)
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jnp {:X}h", operand));
-                if !self.get_flag(Flag::Parity) {
+                if !self.flag(Flag::Parity) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -337,7 +337,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jl {:X}h", operand));
                 // If SF != OF, jump
-                if self.get_flag(Flag::Sign) != self.get_flag(Flag::Overflow) {
+                if self.flag(Flag::Sign) != self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -346,7 +346,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jnl {:X}h", operand));
                 // If SF == OF, jump
-                if self.get_flag(Flag::Sign) == self.get_flag(Flag::Overflow) {
+                if self.flag(Flag::Sign) == self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -355,9 +355,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jle {:X}h", operand));
                 // If ZF or SF != OF
-                if self.get_flag(Flag::Zero)
-                    || (self.get_flag(Flag::Sign) != self.get_flag(Flag::Overflow))
-                {
+                if self.flag(Flag::Zero) || (self.flag(Flag::Sign) != self.flag(Flag::Overflow)) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -366,9 +364,7 @@ impl Cpu {
                 let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
                 self.print_instruction(trace_opcode, &format_args!("jg {:X}h", operand));
                 // If not ZF and SF == OF
-                if !self.get_flag(Flag::Zero)
-                    && (self.get_flag(Flag::Sign) == self.get_flag(Flag::Overflow))
-                {
+                if !self.flag(Flag::Zero) && (self.flag(Flag::Sign) == self.flag(Flag::Overflow)) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
                 }
             }
@@ -413,7 +409,7 @@ impl Cpu {
                 // TEST R/M8, REG8
                 let (reg, rm) = self.fetch_reg_rm::<Reg8>(memory, segment_override)?;
                 let operand = self.read_operand(memory, &rm)?;
-                let reg_value = self.get_reg(reg);
+                let reg_value = self.reg(reg);
 
                 self.print_instruction(trace_opcode, &format_args!("test {}, {}", rm, reg));
                 let result = operand & reg_value;
@@ -423,7 +419,7 @@ impl Cpu {
                 // TEST R/M16, REG16
                 let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, segment_override)?;
                 let operand = self.read_operand(memory, &rm)?;
-                let reg_value = self.get_reg(reg);
+                let reg_value = self.reg(reg);
 
                 self.print_instruction(trace_opcode, &format_args!("test {}, {}", rm, reg));
                 let result = operand & reg_value;
@@ -434,7 +430,7 @@ impl Cpu {
                 let (first_reg, rm) = self.fetch_reg_rm::<Reg8>(memory, segment_override)?;
                 self.print_instruction(trace_opcode, &format_args!("xchg {}, {}", first_reg, rm));
 
-                let first_value = self.get_reg(first_reg);
+                let first_value = self.reg(first_reg);
                 let second_value = self.read_operand(memory, &rm)?;
                 self.set_reg(first_reg, second_value);
                 self.write_operand(memory, &rm, first_value)?;
@@ -446,7 +442,7 @@ impl Cpu {
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 self.print_instruction(trace_opcode, &format_args!("xchg {}, {}", first_reg, rm));
 
-                let first_value = self.get_reg(first_reg);
+                let first_value = self.reg(first_reg);
                 let second_value = self.read_operand(memory, &rm)?;
                 self.set_reg(first_reg, second_value);
                 self.write_operand(memory, &rm, first_value)?;
@@ -461,7 +457,7 @@ impl Cpu {
 
                 self.print_instruction(trace_opcode, &format_args!("mov {}, {}", rm, reg));
 
-                let value = self.get_reg(reg);
+                let value = self.reg(reg);
                 self.write_operand(memory, &rm, value)?;
             }
             0x89 => {
@@ -471,7 +467,7 @@ impl Cpu {
                 let reg = Reg16::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 self.print_instruction(trace_opcode, &format_args!("mov {}, {}", rm, reg));
-                let value = self.get_reg(reg);
+                let value = self.reg(reg);
                 self.write_operand(memory, &rm, value)?;
             }
             0x8A => {
@@ -506,7 +502,7 @@ impl Cpu {
                     &format_args!("mov {}, {}", rm, source_segment),
                 );
 
-                let value = self.get_segment_reg(source_segment);
+                let value = self.segment_reg(source_segment);
                 self.write_operand(memory, &rm, value)?;
             }
             0x8D => {
@@ -555,13 +551,13 @@ impl Cpu {
             0x90..=0x97 => {
                 let reg = Reg16::try_from(opcode & 7)?;
                 self.print_instruction(trace_opcode, &format_args!("xchg ax, {}", reg));
-                let other_reg_val = self.get_reg(reg);
+                let other_reg_val = self.reg(reg);
                 self.set_reg(reg, self.ax);
                 self.ax = other_reg_val;
             }
             0x98 => {
                 // CBW
-                let al = self.get_reg(Reg8::Al);
+                let al = self.reg(Reg8::Al);
                 let value = (al as i8) as i16 as u16;
                 self.print_instruction(trace_opcode, &format_args!("cbw"));
                 self.set_reg(Reg16::Ax, value);
@@ -604,7 +600,7 @@ impl Cpu {
             0x9E => {
                 // SAHF
                 self.print_instruction(trace_opcode, &format_args!("sahf"));
-                let ah = self.get_reg(Reg8::Ah) as u16;
+                let ah = self.reg(Reg8::Ah) as u16;
                 self.flags = (self.flags & !0x00D5) | (ah & 0xD5);
             }
             0x9F => {
@@ -620,7 +616,7 @@ impl Cpu {
                     opcode,
                     &format_args!("mov al, [{}:{:04X}h]", seg, mem_addr),
                 );
-                let seg_addr = self.get_segment_reg(seg);
+                let seg_addr = self.segment_reg(seg);
                 let mem_value = read_byte(memory, PhysAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(Reg8::Al, mem_value);
             }
@@ -632,16 +628,16 @@ impl Cpu {
                     opcode,
                     &format_args!("mov ax, [{}:{:04X}h]", seg, mem_addr),
                 );
-                let seg_addr = self.get_segment_reg(seg);
+                let seg_addr = self.segment_reg(seg);
                 let mem_value = read_word(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(Reg16::Ax, mem_value);
             }
             0xA2 => {
                 // MOV MEM8, AL
                 let mem_addr = self.fetch_next_word_and_advance_ip(memory);
-                let al = self.get_reg(Reg8::Al);
+                let al = self.reg(Reg8::Al);
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let seg_addr = self.get_segment_reg(seg);
+                let seg_addr = self.segment_reg(seg);
                 self.print_instruction(
                     opcode,
                     &format_args!("mov [{}:{:04X}h], al", seg, mem_addr),
@@ -651,9 +647,9 @@ impl Cpu {
             0xA3 => {
                 // MOV MEM16, AX
                 let mem_addr = self.fetch_next_word_and_advance_ip(memory);
-                let ax = self.get_reg(Reg16::Ax);
+                let ax = self.reg(Reg16::Ax);
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let seg_addr = self.get_segment_reg(seg);
+                let seg_addr = self.segment_reg(seg);
                 self.print_instruction(
                     opcode,
                     &format_args!("mov [{}:{:04X}h], ax", seg, mem_addr),
@@ -668,14 +664,13 @@ impl Cpu {
                 // TODO: Support interrupt/resume between repetitions
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let value =
-                        read_byte(memory, PhysAddr::new(self.get_segment_reg(seg), self.si))?;
+                    let value = read_byte(memory, PhysAddr::new(self.segment_reg(seg), self.si))?;
                     write_byte(
                         memory,
-                        PhysAddr::new(self.get_segment_reg(SegmentReg::Es), self.di),
+                        PhysAddr::new(self.segment_reg(SegmentReg::Es), self.di),
                         value,
                     )?;
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(1);
                         self.si = self.si.wrapping_sub(1);
                     } else {
@@ -695,16 +690,14 @@ impl Cpu {
                 // TODO: Support interrupt/resume between repetitions
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let value = read_word(
-                        memory,
-                        SegmentedAddr::new(self.get_segment_reg(seg), self.si),
-                    )?;
+                    let value =
+                        read_word(memory, SegmentedAddr::new(self.segment_reg(seg), self.si))?;
                     write_word(
                         memory,
-                        SegmentedAddr::new(self.get_segment_reg(SegmentReg::Es), self.di),
+                        SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di),
                         value,
                     )?;
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(2);
                         self.si = self.si.wrapping_sub(2);
                     } else {
@@ -722,12 +715,12 @@ impl Cpu {
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
                     let source_seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let source_addr = PhysAddr::new(self.get_segment_reg(source_seg), self.si);
-                    let dest_addr = PhysAddr::new(self.get_segment_reg(SegmentReg::Es), self.di);
+                    let source_addr = PhysAddr::new(self.segment_reg(source_seg), self.si);
+                    let dest_addr = PhysAddr::new(self.segment_reg(SegmentReg::Es), self.di);
                     let source_byte = read_byte(memory, source_addr)?;
                     let dest_byte = read_byte(memory, dest_addr)?;
                     self.subtract8(source_byte, dest_byte, false);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(1);
                         self.di = self.di.wrapping_sub(1);
                     } else {
@@ -737,13 +730,13 @@ impl Cpu {
                     if rep_prefix == Some(0xF3) {
                         // Compare until a mismatch or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if !self.get_flag(Flag::Zero) {
+                        if !self.flag(Flag::Zero) {
                             break;
                         }
                     } else if rep_prefix == Some(0xF2) {
                         // Compare until a match or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if self.get_flag(Flag::Zero) {
+                        if self.flag(Flag::Zero) {
                             break;
                         }
                     }
@@ -755,13 +748,12 @@ impl Cpu {
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
                     let source_seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let source_addr = SegmentedAddr::new(self.get_segment_reg(source_seg), self.si);
-                    let dest_addr =
-                        SegmentedAddr::new(self.get_segment_reg(SegmentReg::Es), self.di);
+                    let source_addr = SegmentedAddr::new(self.segment_reg(source_seg), self.si);
+                    let dest_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di);
                     let source_word = read_word(memory, source_addr)?;
                     let dest_word = read_word(memory, dest_addr)?;
                     self.subtract16(source_word, dest_word, false);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(2);
                         self.di = self.di.wrapping_sub(2);
                     } else {
@@ -771,13 +763,13 @@ impl Cpu {
                     if rep_prefix == Some(0xF3) {
                         // Compare until a mismatch or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if !self.get_flag(Flag::Zero) {
+                        if !self.flag(Flag::Zero) {
                             break;
                         }
                     } else if rep_prefix == Some(0xF2) {
                         // Compare until a match or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if self.get_flag(Flag::Zero) {
+                        if self.flag(Flag::Zero) {
                             break;
                         }
                     }
@@ -787,7 +779,7 @@ impl Cpu {
                 // TEST AL, IMMED8
                 let immediate = self.fetch_next_byte_and_advance_ip(memory);
                 self.print_instruction(trace_opcode, &format_args!("test al, {:X}h", immediate));
-                let reg_val = self.get_reg(Reg8::Al);
+                let reg_val = self.reg(Reg8::Al);
                 let result = reg_val & immediate;
                 self.update_logic_flags(result);
             }
@@ -795,7 +787,7 @@ impl Cpu {
                 // TEST AX, IMMED16
                 let immediate = self.fetch_next_word_and_advance_ip(memory);
                 self.print_instruction(trace_opcode, &format_args!("test ax, {:X}h", immediate));
-                let reg_val = self.get_reg(Reg16::Ax);
+                let reg_val = self.reg(Reg16::Ax);
                 let result = reg_val & immediate;
                 self.update_logic_flags(result);
             }
@@ -805,13 +797,9 @@ impl Cpu {
                 // Documentation says only F3 works, but actual hardware allows F2
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
-                    let seg_addr = self.get_segment_reg(SegmentReg::Es);
-                    write_byte(
-                        memory,
-                        PhysAddr::new(seg_addr, self.di),
-                        self.get_reg(Reg8::Al),
-                    )?;
-                    if self.get_flag(Flag::Direction) {
+                    let seg_addr = self.segment_reg(SegmentReg::Es);
+                    write_byte(memory, PhysAddr::new(seg_addr, self.di), self.reg(Reg8::Al))?;
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(1);
                     } else {
                         self.di = self.di.wrapping_add(1);
@@ -827,9 +815,9 @@ impl Cpu {
                 // Documentation says only F3 works, but actual hardware allows F2
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
-                    let seg_addr = self.get_segment_reg(SegmentReg::Es);
+                    let seg_addr = self.segment_reg(SegmentReg::Es);
                     write_word(memory, SegmentedAddr::new(seg_addr, self.di), self.ax)?;
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(2);
                     } else {
                         self.di = self.di.wrapping_add(2);
@@ -847,10 +835,10 @@ impl Cpu {
                 // TODO: Support interrupt/resume between repetitions
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let seg_addr = self.get_segment_reg(seg);
+                    let seg_addr = self.segment_reg(seg);
                     let byte = read_byte(memory, PhysAddr::new(seg_addr, self.si))?;
                     self.set_reg(Reg8::Al, byte);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(1);
                     } else {
                         self.si = self.si.wrapping_add(1);
@@ -868,10 +856,10 @@ impl Cpu {
                 // TODO: Support interrupt/resume between repetitions
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let seg_addr = self.get_segment_reg(seg);
+                    let seg_addr = self.segment_reg(seg);
                     let word = read_word(memory, SegmentedAddr::new(seg_addr, self.si))?;
                     self.set_reg(Reg16::Ax, word);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(2);
                     } else {
                         self.si = self.si.wrapping_add(2);
@@ -886,11 +874,11 @@ impl Cpu {
                 self.print_instruction(trace_opcode, &format_args!("scasb"));
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
-                    let al = self.get_reg(Reg8::Al);
-                    let esdi_addr = PhysAddr::new(self.get_segment_reg(SegmentReg::Es), self.di);
+                    let al = self.reg(Reg8::Al);
+                    let esdi_addr = PhysAddr::new(self.segment_reg(SegmentReg::Es), self.di);
                     let esdi_byte = read_byte(memory, esdi_addr)?;
                     self.subtract8(al, esdi_byte, false);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(1);
                     } else {
                         self.di = self.di.wrapping_add(1);
@@ -898,13 +886,13 @@ impl Cpu {
                     if rep_prefix == Some(0xF3) {
                         // Compare until a mismatch or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if !self.get_flag(Flag::Zero) {
+                        if !self.flag(Flag::Zero) {
                             break;
                         }
                     } else if rep_prefix == Some(0xF2) {
                         // Compare until a match or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if self.get_flag(Flag::Zero) {
+                        if self.flag(Flag::Zero) {
                             break;
                         }
                     }
@@ -915,12 +903,11 @@ impl Cpu {
                 self.print_instruction(trace_opcode, &format_args!("scasw"));
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
-                    let ax = self.get_reg(Reg16::Ax);
-                    let esdi_addr =
-                        SegmentedAddr::new(self.get_segment_reg(SegmentReg::Es), self.di);
+                    let ax = self.reg(Reg16::Ax);
+                    let esdi_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di);
                     let esdi_word = read_word(memory, esdi_addr)?;
                     self.subtract16(ax, esdi_word, false);
-                    if self.get_flag(Flag::Direction) {
+                    if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(2);
                     } else {
                         self.di = self.di.wrapping_add(2);
@@ -928,13 +915,13 @@ impl Cpu {
                     if rep_prefix == Some(0xF3) {
                         // Compare until a mismatch or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if !self.get_flag(Flag::Zero) {
+                        if !self.flag(Flag::Zero) {
                             break;
                         }
                     } else if rep_prefix == Some(0xF2) {
                         // Compare until a match or CX reaches zero
                         self.cx = self.cx.wrapping_sub(1);
-                        if self.get_flag(Flag::Zero) {
+                        if self.flag(Flag::Zero) {
                             break;
                         }
                     }
@@ -981,7 +968,7 @@ impl Cpu {
                 };
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(trace_opcode, &format_args!("les {}, {}", dest_reg, rm));
-                let seg_addr = self.get_segment_reg(seg_reg);
+                let seg_addr = self.segment_reg(seg_reg);
                 let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(dest_reg, pointer.offset);
                 self.es = pointer.segment;
@@ -995,7 +982,7 @@ impl Cpu {
                 };
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(trace_opcode, &format_args!("lds {}, {}", dest_reg, rm));
-                let seg_addr = self.get_segment_reg(seg_reg);
+                let seg_addr = self.segment_reg(seg_reg);
                 let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(dest_reg, pointer.offset);
                 self.ds = pointer.segment;
@@ -1058,7 +1045,7 @@ impl Cpu {
             0xCE => {
                 // INTO: Interrupt on Overflow
                 self.print_instruction(trace_opcode, &format_args!("into"));
-                if self.get_flag(Flag::Overflow) {
+                if self.flag(Flag::Overflow) {
                     return Ok(CpuStepResult::Interrupt(4));
                 }
             }
@@ -1083,7 +1070,7 @@ impl Cpu {
 
                 let operand = self.read_operand(memory, &rm)?;
                 let count = self.effective_shift_count(match opcode {
-                    0xD2 => self.get_reg(Reg8::Cl),
+                    0xD2 => self.reg(Reg8::Cl),
                     _ => 1,
                 });
                 if count != 0 {
@@ -1104,7 +1091,7 @@ impl Cpu {
 
                 let operand = self.read_operand(memory, &rm)?;
                 let count = self.effective_shift_count(match opcode {
-                    0xD3 => self.get_reg(Reg8::Cl),
+                    0xD3 => self.reg(Reg8::Cl),
                     _ => 1,
                 });
                 if count != 0 {
@@ -1119,7 +1106,7 @@ impl Cpu {
                     return Ok(CpuStepResult::Interrupt(0x0));
                 }
                 self.print_instruction(trace_opcode, &format_args!("aam {:X}h", base));
-                let al = self.get_reg(Reg8::Al);
+                let al = self.reg(Reg8::Al);
                 let remainder = al % base;
                 self.set_reg(Reg8::Ah, al / base);
                 self.set_reg(Reg8::Al, remainder);
@@ -1129,8 +1116,8 @@ impl Cpu {
                 // AAD: ASCII Adjust AX before Division
                 let base = self.fetch_next_byte_and_advance_ip(memory) as u16;
                 self.print_instruction(trace_opcode, &format_args!("aad {:X}h", base));
-                let al = self.get_reg(Reg8::Al) as u16;
-                let ah = self.get_reg(Reg8::Ah) as u16;
+                let al = self.reg(Reg8::Al) as u16;
+                let ah = self.reg(Reg8::Ah) as u16;
                 let new_al = (al + ah * base) as u8;
                 self.set_reg(Reg8::Ah, 0);
                 self.set_reg(Reg8::Al, new_al);
@@ -1139,8 +1126,8 @@ impl Cpu {
             0xD7 => {
                 // XLAT SOURCE-TABLE
                 self.print_instruction(trace_opcode, &format_args!("xlat"));
-                let offset = self.bx.wrapping_add(self.get_reg(Reg8::Al) as u16);
-                let seg_addr = self.get_segment_reg(segment_override.unwrap_or(SegmentReg::Ds));
+                let offset = self.bx.wrapping_add(self.reg(Reg8::Al) as u16);
+                let seg_addr = self.segment_reg(segment_override.unwrap_or(SegmentReg::Ds));
                 let result = read_byte(memory, PhysAddr::new(seg_addr, offset))?;
                 self.set_reg(Reg8::Al, result);
             }
@@ -1158,7 +1145,7 @@ impl Cpu {
                 let displacement = self.fetch_next_byte_and_advance_ip(memory);
                 self.print_instruction(trace_opcode, &format_args!("loopne {:X}h", displacement));
                 self.cx = self.cx.wrapping_sub(1);
-                if self.cx != 0 && !self.get_flag(Flag::Zero) {
+                if self.cx != 0 && !self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed((displacement as i8) as i16);
                 }
             }
@@ -1167,7 +1154,7 @@ impl Cpu {
                 let displacement = self.fetch_next_byte_and_advance_ip(memory);
                 self.print_instruction(trace_opcode, &format_args!("loope {:X}h", displacement));
                 self.cx = self.cx.wrapping_sub(1);
-                if self.cx != 0 && self.get_flag(Flag::Zero) {
+                if self.cx != 0 && self.flag(Flag::Zero) {
                     self.ip = self.ip.wrapping_add_signed((displacement as i8) as i16);
                 }
             }
@@ -1212,7 +1199,7 @@ impl Cpu {
                 self.print_instruction(trace_opcode, &format_args!("out {:X}h, al", port));
                 return Ok(CpuStepResult::PortWrite8 {
                     port: port as u16,
-                    value: self.get_reg(Reg8::Al),
+                    value: self.reg(Reg8::Al),
                 });
             }
             0xE7 => {
@@ -1221,7 +1208,7 @@ impl Cpu {
                 self.print_instruction(trace_opcode, &format_args!("out {:X}h, ax", port));
                 return Ok(CpuStepResult::PortWrite16 {
                     port: port as u16,
-                    value: self.get_reg(Reg16::Ax),
+                    value: self.reg(Reg16::Ax),
                 });
             }
             // CALL
@@ -1282,7 +1269,7 @@ impl Cpu {
                 let port = self.dx;
                 return Ok(CpuStepResult::PortWrite8 {
                     port: port,
-                    value: self.get_reg(Reg8::Al),
+                    value: self.reg(Reg8::Al),
                 });
             }
             0xEF => {
@@ -1329,7 +1316,7 @@ impl Cpu {
                     0b100 => {
                         // MUL R/M8 (AX := AL * r/m8).
                         self.print_instruction(trace_opcode, &format_args!("mul {}", rm));
-                        let al = self.get_reg(Reg8::Al);
+                        let al = self.reg(Reg8::Al);
                         let value = (al as u16) * (operand as u16);
                         self.ax = value;
                         let upper_half_non_zero = value >> 8 != 0;
@@ -1349,7 +1336,7 @@ impl Cpu {
                     0b110 => {
                         // DIV R/M8 (divide AX by r/m8, AL := quotient, AH := remainder)
                         self.print_instruction(trace_opcode, &format_args!("div {}", rm));
-                        let ax = self.get_reg(Reg16::Ax);
+                        let ax = self.reg(Reg16::Ax);
                         let operand = operand as u16;
                         if operand == 0 {
                             // Trigger interrupt 0
@@ -1417,7 +1404,7 @@ impl Cpu {
                     0b100 => {
                         // MUL r/m 16
                         self.print_instruction(trace_opcode, &format_args!("mul {}", rm));
-                        let ax = self.get_reg(Reg16::Ax);
+                        let ax = self.reg(Reg16::Ax);
                         let value = (ax as u32) * (operand as u32);
                         self.dx = (value >> 16) as u16; // dx has the upper half
                         self.ax = (value & 0xFFFF) as u16; // ax holds the lower half
@@ -1438,8 +1425,8 @@ impl Cpu {
                     0b110 => {
                         // DIV r/m 16
                         self.print_instruction(trace_opcode, &format_args!("div {}", rm));
-                        let dx = self.get_reg(Reg16::Dx);
-                        let ax = self.get_reg(Reg16::Ax);
+                        let dx = self.reg(Reg16::Dx);
+                        let ax = self.reg(Reg16::Ax);
                         let lhs = ((dx as u32) << 16) + (ax as u32);
                         if operand == 0 {
                             // Trigger interrupt 0
@@ -1457,8 +1444,8 @@ impl Cpu {
                     0b111 => {
                         // IDIV r/m 16
                         self.print_instruction(trace_opcode, &format_args!("idiv {}", rm));
-                        let dx = self.get_reg(Reg16::Dx);
-                        let ax = self.get_reg(Reg16::Ax);
+                        let dx = self.reg(Reg16::Dx);
+                        let ax = self.reg(Reg16::Ax);
                         let dividend = (((dx as u32) << 16) | ax as u32) as i32 as i64;
                         let divisor = operand as i16 as i64;
                         if divisor == 0 {
@@ -1481,7 +1468,7 @@ impl Cpu {
             0xF5 => {
                 // CMC
                 self.print_instruction(trace_opcode, &format_args!("cmc"));
-                self.set_flag(Flag::Carry, !self.get_flag(Flag::Carry));
+                self.set_flag(Flag::Carry, !self.flag(Flag::Carry));
             }
             0xF8 => {
                 // CLC
@@ -1555,7 +1542,7 @@ impl Cpu {
                     0b000 => {
                         // INC r/m 16
                         self.print_instruction(trace_opcode, &format_args!("inc {}", rm));
-                        let carry = self.get_flag(Flag::Carry);
+                        let carry = self.flag(Flag::Carry);
                         let operand = self.read_operand(memory, &rm)?;
                         let new_value = self.add16(operand, 1, false);
                         // Must preserve carry
@@ -1565,7 +1552,7 @@ impl Cpu {
                     0b001 => {
                         // DEC r/m 16
                         self.print_instruction(trace_opcode, &format_args!("dec {}", rm));
-                        let carry = self.get_flag(Flag::Carry);
+                        let carry = self.flag(Flag::Carry);
                         let operand = self.read_operand(memory, &rm)?;
                         let new_value = self.subtract16(operand, 1, false);
                         // Must preserve carry
@@ -1585,7 +1572,7 @@ impl Cpu {
                         let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
-                        let seg_addr = self.get_segment_reg(seg_reg);
+                        let seg_addr = self.segment_reg(seg_reg);
                         let pointer =
                             read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                         self.push_onto_stack(memory, self.cs)?;
@@ -1603,7 +1590,7 @@ impl Cpu {
                         let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
-                        let seg_addr = self.get_segment_reg(seg_reg);
+                        let seg_addr = self.segment_reg(seg_reg);
                         let pointer =
                             read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                         let target_ip = pointer.offset;

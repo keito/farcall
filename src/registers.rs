@@ -56,7 +56,7 @@ impl GeneralReg for Reg8 {
     type Value = u8;
 
     fn get(self, cpu: &Cpu) -> u8 {
-        cpu.get_reg8(self)
+        cpu.reg8(self)
     }
 
     fn set(self, cpu: &mut Cpu, value: u8) {
@@ -113,7 +113,7 @@ impl GeneralReg for Reg16 {
     type Value = u16;
 
     fn get(self, cpu: &Cpu) -> u16 {
-        cpu.get_reg16(self)
+        cpu.reg16(self)
     }
 
     fn set(self, cpu: &mut Cpu, value: u16) {

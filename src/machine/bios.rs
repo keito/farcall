@@ -83,21 +83,21 @@ impl Bios {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, BiosError> {
-        let op = cpu.get_reg(Reg8::Ah);
+        let op = cpu.reg(Reg8::Ah);
         match op {
             // Set video mode
             0x00 => {
-                self.set_video_mode(memory, video, cpu.get_reg(Reg8::Al))?;
+                self.set_video_mode(memory, video, cpu.reg(Reg8::Al))?;
                 Ok(InterruptResult::ResumeExecution)
             }
             // Set text cursor shape
             0x01 => {
-                video.set_cursor_shape(cpu.get_reg(Reg8::Ch), cpu.get_reg(Reg8::Cl));
+                video.set_cursor_shape(cpu.reg(Reg8::Ch), cpu.reg(Reg8::Cl));
                 Ok(InterruptResult::ResumeExecution)
             }
             // Read Cursor Position, Size, and Shape
             0x03 => {
-                let display_page = cpu.get_reg(Reg8::Bh);
+                let display_page = cpu.reg(Reg8::Bh);
                 if display_page != 0 {
                     return Err(BiosError::VideoServiceError(format!(
                         "Unsupported display page: {:#X}h",
@@ -117,7 +117,7 @@ impl Bios {
             }
             // Select active display page
             0x05 => {
-                let display_page = cpu.get_reg(Reg8::Al);
+                let display_page = cpu.reg(Reg8::Al);
                 if display_page != 0 {
                     return Err(BiosError::VideoServiceError(format!(
                         "Unsupported display page: {:#X}h",
@@ -128,7 +128,7 @@ impl Bios {
             }
             // BIOS character output
             0x0E => {
-                let c = cpu.get_reg(Reg8::Al);
+                let c = cpu.reg(Reg8::Al);
                 video.write_char(memory, c)?;
                 Ok(InterruptResult::ResumeExecution)
             }
@@ -186,7 +186,7 @@ impl Bios {
 
     /// INT 15h: BIOS system services
     pub(super) fn bios_system_services(&self, cpu: &mut Cpu) -> Result<InterruptResult, BiosError> {
-        let op = cpu.get_reg(Reg8::Ah);
+        let op = cpu.reg(Reg8::Ah);
         match op {
             0x41 => {
                 // Wait for External Event (IBM PC Convertible)
@@ -222,7 +222,7 @@ impl Bios {
         bios_keyboard: &mut BiosKeyboard,
         verbosity: u8,
     ) -> Result<InterruptResult, BiosError> {
-        let operation = cpu.get_reg(Reg8::Ah);
+        let operation = cpu.reg(Reg8::Ah);
         if verbosity > 0 {
             eprintln!("\x1b[1;93mKeyboard Service op {:X}h\x1b[0m", operation);
         }
@@ -286,7 +286,7 @@ impl Bios {
 
     /// INT 1Ah: Time of Day Service
     pub(super) fn time_of_day_service(&self, cpu: &mut Cpu) -> Result<InterruptResult, BiosError> {
-        let operation = cpu.get_reg(Reg8::Ah);
+        let operation = cpu.reg(Reg8::Ah);
         match operation {
             0x00 => {
                 // Read the clock (divide by 55 for approximate tick rate)

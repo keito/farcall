@@ -96,7 +96,7 @@ pub(crate) enum CpuModel {
 }
 
 pub(crate) struct InstructionContext {
-    ip: u16,
+    start_ip: u16,
     segment_override: Option<SegmentReg>,
     rep_prefix: Option<u8>,
 }
@@ -131,7 +131,7 @@ impl Cpu {
         self.flags = (self.flags & !mask) | ((value as u16) << (flag as u8));
     }
 
-    pub(crate) fn get_flag(&self, flag: Flag) -> bool {
+    pub(crate) fn flag(&self, flag: Flag) -> bool {
         let mask = 1 << (flag as u8);
         self.flags & mask != 0
     }
@@ -149,7 +149,7 @@ impl Cpu {
         }
     }
 
-    pub(crate) fn get_reg8(&self, reg: Reg8) -> u8 {
+    pub(crate) fn reg8(&self, reg: Reg8) -> u8 {
         (match reg {
             Reg8::Al => self.ax,
             Reg8::Bl => self.bx,
@@ -171,7 +171,7 @@ impl Cpu {
         }
     }
 
-    pub(crate) fn get_segment_reg(&self, reg: SegmentReg) -> u16 {
+    pub(crate) fn segment_reg(&self, reg: SegmentReg) -> u16 {
         match reg {
             SegmentReg::Es => self.es,
             SegmentReg::Cs => self.cs,
@@ -193,7 +193,7 @@ impl Cpu {
         }
     }
 
-    pub(crate) fn get_reg16(&self, reg: Reg16) -> u16 {
+    pub(crate) fn reg16(&self, reg: Reg16) -> u16 {
         match reg {
             Reg16::Ax => self.ax,
             Reg16::Cx => self.cx,
@@ -206,7 +206,7 @@ impl Cpu {
         }
     }
 
-    pub(crate) fn get_reg<R: GeneralReg>(&self, reg: R) -> R::Value {
+    pub(crate) fn reg<R: GeneralReg>(&self, reg: R) -> R::Value {
         reg.get(self)
     }
 
@@ -221,10 +221,10 @@ impl Cpu {
     ) -> Result<R::Value, CpuError> {
         let value = match operand {
             RegisterOrMemoryOperand::Memory(seg_reg, addr) => {
-                let seg_addr = self.get_segment_reg(*seg_reg);
+                let seg_addr = self.segment_reg(*seg_reg);
                 R::Value::read(memory, SegmentedAddr::new(seg_addr, *addr))?
             }
-            RegisterOrMemoryOperand::Register(reg) => self.get_reg(*reg),
+            RegisterOrMemoryOperand::Register(reg) => self.reg(*reg),
         };
         Ok(value)
     }
@@ -237,7 +237,7 @@ impl Cpu {
     ) -> Result<(), CpuError> {
         match operand {
             RegisterOrMemoryOperand::Memory(seg_reg, addr) => {
-                let seg_addr = self.get_segment_reg(*seg_reg);
+                let seg_addr = self.segment_reg(*seg_reg);
                 value.write(memory, SegmentedAddr::new(seg_addr, *addr))?
             }
             RegisterOrMemoryOperand::Register(reg) => self.set_reg(*reg, value),
@@ -294,7 +294,7 @@ impl Cpu {
         }
 
         let context = InstructionContext {
-            ip: instruction_ip,
+            start_ip: instruction_ip,
             segment_override: segment_override,
             rep_prefix: rep_prefix,
         };
@@ -460,7 +460,7 @@ impl Cpu {
 
     fn inc16(&mut self, instruction: u8, reg: Reg16) {
         self.print_instruction(instruction, &format_args!("inc {}", reg));
-        let old_value = self.get_reg(reg);
+        let old_value = self.reg(reg);
         let new_value = old_value.wrapping_add(1);
         self.set_reg(reg, new_value);
         // Signed overflow: 0x7FFF became 0x8000, meaning +32767 became -32768
@@ -472,7 +472,7 @@ impl Cpu {
 
     fn dec16(&mut self, instruction: u8, reg: Reg16) {
         self.print_instruction(instruction, &format_args!("dec {}", reg));
-        let old_value = self.get_reg(reg);
+        let old_value = self.reg(reg);
         let new_value = old_value.wrapping_sub(1);
         self.set_reg(reg, new_value);
         // Overflow: 0x8000 became 0x7FFF, meaning -32768 became +32767
@@ -490,8 +490,8 @@ impl Cpu {
                 self.update_logic_flags(result);
                 result
             }
-            AluOp::Adc => self.add8(lhs, rhs, self.get_flag(Flag::Carry)),
-            AluOp::Sbb => self.subtract8(lhs, rhs, self.get_flag(Flag::Carry)),
+            AluOp::Adc => self.add8(lhs, rhs, self.flag(Flag::Carry)),
+            AluOp::Sbb => self.subtract8(lhs, rhs, self.flag(Flag::Carry)),
             AluOp::And => {
                 let result = lhs & rhs;
                 self.update_logic_flags(result);
@@ -514,8 +514,8 @@ impl Cpu {
                 self.update_logic_flags(result);
                 result
             }
-            AluOp::Adc => self.add16(lhs, rhs, self.get_flag(Flag::Carry)),
-            AluOp::Sbb => self.subtract16(lhs, rhs, self.get_flag(Flag::Carry)),
+            AluOp::Adc => self.add16(lhs, rhs, self.flag(Flag::Carry)),
+            AluOp::Sbb => self.subtract16(lhs, rhs, self.flag(Flag::Carry)),
             AluOp::And => {
                 let result = lhs & rhs;
                 self.update_logic_flags(result);
@@ -559,7 +559,7 @@ impl Cpu {
             ShiftOp::Rcl => {
                 // Rotate 9 bits (CF,r/m byte) left count times
                 let mut result = value;
-                let mut carry = self.get_flag(Flag::Carry);
+                let mut carry = self.flag(Flag::Carry);
                 for _ in 0..count {
                     let next_carry = result & 0x80 != 0;
                     result = (result << 1) | carry as u8;
@@ -572,7 +572,7 @@ impl Cpu {
             ShiftOp::Rcr => {
                 // Rotate 9 bits (CF,r/m byte) right count times
                 let mut result = value;
-                let mut carry = self.get_flag(Flag::Carry);
+                let mut carry = self.flag(Flag::Carry);
                 for _ in 0..count {
                     let next_carry = result & 1 != 0;
                     result = (result >> 1) | ((carry as u8) << 7);
@@ -598,7 +598,7 @@ impl Cpu {
                 self.set_flag(Flag::Carry, last_bit_7);
                 self.set_flag(
                     Flag::Overflow,
-                    ((result & 0x80) != 0) ^ self.get_flag(Flag::Carry),
+                    ((result & 0x80) != 0) ^ self.flag(Flag::Carry),
                 );
                 result
             }
@@ -655,7 +655,7 @@ impl Cpu {
             }
             ShiftOp::Rcl => {
                 let mut result = value;
-                let mut carry = self.get_flag(Flag::Carry);
+                let mut carry = self.flag(Flag::Carry);
                 for _ in 0..count {
                     let next_carry = result & 0x8000 != 0;
                     result = (result << 1) | carry as u16;
@@ -667,7 +667,7 @@ impl Cpu {
             }
             ShiftOp::Rcr => {
                 let mut result = value;
-                let mut carry = self.get_flag(Flag::Carry);
+                let mut carry = self.flag(Flag::Carry);
                 for _ in 0..count {
                     let next_carry = result & 1 != 0;
                     result = (result >> 1) | ((carry as u16) << 15);
@@ -693,7 +693,7 @@ impl Cpu {
                 self.set_flag(Flag::Carry, last_bit_15);
                 self.set_flag(
                     Flag::Overflow,
-                    ((result & 0x8000) != 0) ^ self.get_flag(Flag::Carry),
+                    ((result & 0x8000) != 0) ^ self.flag(Flag::Carry),
                 );
                 result
             }

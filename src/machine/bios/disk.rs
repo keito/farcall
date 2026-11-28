@@ -15,14 +15,14 @@ impl Bios {
         memory: &mut [u8],
         floppy_images: &[Option<FloppyDisk>; 2],
     ) -> Result<InterruptResult, BiosError> {
-        let drive = cpu.get_reg(Reg8::Dl);
+        let drive = cpu.reg(Reg8::Dl);
         if drive > 1 {
             cpu.set_reg(Reg8::Ah, 0x01);
             cpu.set_flag(Flag::Carry, true);
             return Ok(InterruptResult::ResumeExecution);
         }
 
-        let operation = cpu.get_reg(Reg8::Ah);
+        let operation = cpu.reg(Reg8::Ah);
         match operation {
             0x00 => self.operation_reset(drive, cpu),
             0x02 => self.operation_read(drive, cpu, memory, floppy_images),
@@ -47,11 +47,11 @@ impl Bios {
         memory: &mut [u8],
         floppy_images: &[Option<FloppyDisk>; 2],
     ) -> Result<InterruptResult, BiosError> {
-        let sector_count = cpu.get_reg(Reg8::Al) as usize;
-        let cylinder = cpu.get_reg(Reg8::Ch) as usize;
-        let sector_num = cpu.get_reg(Reg8::Cl) as usize;
-        let head = cpu.get_reg(Reg8::Dh) as usize;
-        let dest = SegmentedAddr::new(cpu.get_segment_reg(SegmentReg::Es), cpu.get_reg(Reg16::Bx))
+        let sector_count = cpu.reg(Reg8::Al) as usize;
+        let cylinder = cpu.reg(Reg8::Ch) as usize;
+        let sector_num = cpu.reg(Reg8::Cl) as usize;
+        let head = cpu.reg(Reg8::Dh) as usize;
+        let dest = SegmentedAddr::new(cpu.segment_reg(SegmentReg::Es), cpu.reg(Reg16::Bx))
             .to_physical();
 
         let Some(disk) = &floppy_images[drive as usize] else {

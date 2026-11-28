@@ -16,7 +16,7 @@ impl Cpu {
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let InstructionContext {
-            ip: instruction_ip,
+            start_ip,
             segment_override,
             rep_prefix,
         } = *context;
@@ -54,23 +54,23 @@ impl Cpu {
 
                 // The second operand must be a memory operand
                 let RegisterOrMemoryOperand::Memory(segment, offset) = rm else {
-                    self.ip = instruction_ip;
+                    self.ip = start_ip;
                     return Ok(CpuStepResult::Interrupt(6)); // #UD in protected mode
                 };
 
                 // All two words must fit be below 0FFDh in real mode
                 if offset >= 0xFFFD {
-                    self.ip = instruction_ip;
+                    self.ip = start_ip;
                     return Ok(CpuStepResult::Interrupt(13));
                 }
 
-                let address = SegmentedAddr::new(self.get_segment_reg(segment), offset);
+                let address = SegmentedAddr::new(self.segment_reg(segment), offset);
                 let lower_word = read_word(memory, address)? as i16;
                 let upper_word = read_word(memory, address.wrapping_add(2))? as i16;
-                let index = self.get_reg16(reg) as i16;
+                let index = self.reg16(reg) as i16;
 
                 if index < lower_word || index > upper_word {
-                    self.ip = instruction_ip;
+                    self.ip = start_ip;
                     return Ok(CpuStepResult::Interrupt(5));
                 }
             }
@@ -133,7 +133,7 @@ impl Cpu {
 
                 let original_di = self.di;
 
-                if self.get_flag(Flag::Direction) {
+                if self.flag(Flag::Direction) {
                     self.di = self.di.wrapping_sub(1);
                 } else {
                     self.di = self.di.wrapping_add(1);
@@ -143,7 +143,7 @@ impl Cpu {
                 if rep_prefix.is_some() {
                     self.cx = self.cx.wrapping_sub(1);
                     if self.cx > 0 {
-                        self.ip = instruction_ip;
+                        self.ip = start_ip;
                     }
                 }
 
@@ -163,13 +163,13 @@ impl Cpu {
 
                 if self.di == 0xFFFF {
                     // Cannot supply a complete word
-                    self.ip = instruction_ip;
+                    self.ip = start_ip;
                     return Ok(CpuStepResult::Interrupt(13));
                 }
 
                 let original_di = self.di;
 
-                if self.get_flag(Flag::Direction) {
+                if self.flag(Flag::Direction) {
                     self.di = self.di.wrapping_sub(2);
                 } else {
                     self.di = self.di.wrapping_add(2);
@@ -179,7 +179,7 @@ impl Cpu {
                 if rep_prefix.is_some() {
                     self.cx = self.cx.wrapping_sub(1);
                     if self.cx > 0 {
-                        self.ip = instruction_ip;
+                        self.ip = start_ip;
                     }
                 }
 
@@ -198,8 +198,8 @@ impl Cpu {
                 }
 
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let value = read_byte(memory, PhysAddr::new(self.get_segment_reg(seg), self.si))?;
-                if self.get_flag(Flag::Direction) {
+                let value = read_byte(memory, PhysAddr::new(self.segment_reg(seg), self.si))?;
+                if self.flag(Flag::Direction) {
                     self.si = self.si.wrapping_sub(1);
                 } else {
                     self.si = self.si.wrapping_add(1);
@@ -209,7 +209,7 @@ impl Cpu {
                 if rep_prefix.is_some() {
                     self.cx = self.cx.wrapping_sub(1);
                     if self.cx > 0 {
-                        self.ip = instruction_ip;
+                        self.ip = start_ip;
                     }
                 }
 
@@ -229,16 +229,13 @@ impl Cpu {
 
                 if self.si == 0xFFFF {
                     // Cannot supply a complete word
-                    self.ip = instruction_ip;
+                    self.ip = start_ip;
                     return Ok(CpuStepResult::Interrupt(13));
                 }
 
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let value = read_word(
-                    memory,
-                    SegmentedAddr::new(self.get_segment_reg(seg), self.si),
-                )?;
-                if self.get_flag(Flag::Direction) {
+                let value = read_word(memory, SegmentedAddr::new(self.segment_reg(seg), self.si))?;
+                if self.flag(Flag::Direction) {
                     self.si = self.si.wrapping_sub(2);
                 } else {
                     self.si = self.si.wrapping_add(2);
@@ -248,7 +245,7 @@ impl Cpu {
                 if rep_prefix.is_some() {
                     self.cx = self.cx.wrapping_sub(1);
                     if self.cx > 0 {
-                        self.ip = instruction_ip;
+                        self.ip = start_ip;
                     }
                 }
 
