@@ -41,6 +41,11 @@ impl Cpu {
                     }
                 }
             }
+            0x06 => {
+                // CLTS - Clear Task Switched
+                self.print_instruction(&format_args!("clts"));
+                self.msw &= !0x0008; // Clear bit 3
+            }
             _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
         }
         Ok(CpuStepResult::Continue)
