@@ -16,6 +16,6 @@ impl Cpu {
             0xC9 => 0xCB,                 // RETF
             _ => return Err(CpuError::UnsupportedInstruction(opcode)),
         };
-        self.execute_common(canonical_opcode, opcode, memory, context)
+        self.execute_common(canonical_opcode, memory, context)
     }
 }

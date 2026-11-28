@@ -32,8 +32,8 @@ impl Cpu {
                             self.ip = context.start_ip;
                             return Ok(CpuStepResult::Interrupt(13));
                         }
-                        // TODO: Support multi-opcode instructions
-                        self.print_instruction(second_opcode, &format_args!("smsw {}", rm));
+
+                        self.print_instruction(&format_args!("smsw {}", rm));
                         self.write_operand(memory, &rm, self.msw)?;
                     }
                     _ => {
@@ -62,7 +62,7 @@ impl Cpu {
             0x0F => return self.execute_0fh(memory, context),
             0x60 => {
                 // 286: PUSHA (save all general purpose registers)
-                self.print_instruction(opcode, &format_args!("pusha"));
+                self.print_instruction(&format_args!("pusha"));
                 let original_sp = self.sp;
                 self.push_onto_stack(memory, self.ax)?;
                 self.push_onto_stack(memory, self.cx)?;
@@ -75,7 +75,7 @@ impl Cpu {
             }
             0x61 => {
                 // 286: POPA (restore all general purpose registers)
-                self.print_instruction(opcode, &format_args!("popa"));
+                self.print_instruction(&format_args!("popa"));
                 self.di = self.pop_from_stack(memory)?;
                 self.si = self.pop_from_stack(memory)?;
                 self.bp = self.pop_from_stack(memory)?;
@@ -88,7 +88,7 @@ impl Cpu {
             0x62 => {
                 // BOUND /r
                 let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, segment_override)?;
-                self.print_instruction(opcode, &format_args!("bound {}, {}", reg, rm));
+                self.print_instruction(&format_args!("bound {}, {}", reg, rm));
 
                 // The second operand must be a memory operand
                 let RegisterOrMemoryOperand::Memory(segment, offset) = rm else {
@@ -115,7 +115,7 @@ impl Cpu {
             0x68 => {
                 // 286: PUSH imm16
                 let operand = self.fetch_next_word_and_advance_ip(memory);
-                self.print_instruction(opcode, &format_args!("push {:X}h", operand));
+                self.print_instruction(&format_args!("push {:X}h", operand));
                 self.push_onto_stack(memory, operand)?;
             }
             0x69 => {
@@ -126,10 +126,7 @@ impl Cpu {
                 let source = self.read_operand(memory, &rm)?;
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
 
-                self.print_instruction(
-                    opcode,
-                    &format_args!("imul {}, {}, {}", dest_reg, rm, immediate),
-                );
+                self.print_instruction(&format_args!("imul {}, {}, {}", dest_reg, rm, immediate));
                 let result = (source as i16 as i32) * (immediate as i16 as i32);
                 self.set_reg16(dest_reg, result as u16);
                 let overflow = !(-32768..=32767).contains(&result);
@@ -139,7 +136,7 @@ impl Cpu {
             0x6A => {
                 // 286: PUSH imm8
                 let operand = self.fetch_next_byte_and_advance_ip(memory);
-                self.print_instruction(opcode, &format_args!("push {:X}h", operand));
+                self.print_instruction(&format_args!("push {:X}h", operand));
                 self.push_onto_stack(memory, operand as i8 as u16)?;
             }
             0x6B => {
@@ -150,10 +147,7 @@ impl Cpu {
                 let source = self.read_operand(memory, &rm)?;
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
 
-                self.print_instruction(
-                    opcode,
-                    &format_args!("imul {}, {}, {}", dest_reg, rm, immediate),
-                );
+                self.print_instruction(&format_args!("imul {}, {}, {}", dest_reg, rm, immediate));
                 let result = (source as i16 as i32) * (immediate as i8 as i16 as i32);
                 self.set_reg16(dest_reg, result as u16);
                 let overflow = !(-32768..=32767).contains(&result);
@@ -162,7 +156,7 @@ impl Cpu {
             }
             0x6C => {
                 // 286: INSB
-                self.print_instruction(opcode, &format_args!("insb"));
+                self.print_instruction(&format_args!("insb"));
 
                 // We go back through step() for each REP repetition
                 if rep_prefix.is_some() && self.cx == 0 {
@@ -192,7 +186,7 @@ impl Cpu {
             }
             0x6D => {
                 // 286: INSW
-                self.print_instruction(opcode, &format_args!("insw"));
+                self.print_instruction(&format_args!("insw"));
 
                 // We go back through step() for each REP repetition
                 if rep_prefix.is_some() && self.cx == 0 {
@@ -228,7 +222,7 @@ impl Cpu {
             }
             0x6E => {
                 // 286: OUTSB
-                self.print_instruction(opcode, &format_args!("outsb"));
+                self.print_instruction(&format_args!("outsb"));
 
                 // We go back through step() for each REP repetition
                 if rep_prefix.is_some() && self.cx == 0 {
@@ -258,7 +252,7 @@ impl Cpu {
             }
             0x6F => {
                 // OUTSW
-                self.print_instruction(opcode, &format_args!("outsw"));
+                self.print_instruction(&format_args!("outsw"));
 
                 // We go back through step() for each REP repetition
                 if rep_prefix.is_some() && self.cx == 0 {
@@ -298,7 +292,7 @@ impl Cpu {
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
                 let immediate = self.fetch_next_byte_and_advance_ip(memory);
-                self.print_instruction(opcode, &format_args!("{} {}, {}", op, rm, immediate));
+                self.print_instruction(&format_args!("{} {}, {}", op, rm, immediate));
 
                 let operand = self.read_operand(memory, &rm)?;
                 let count = self.effective_shift_count(immediate);
@@ -313,7 +307,7 @@ impl Cpu {
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
                 let immediate = self.fetch_next_byte_and_advance_ip(memory);
-                self.print_instruction(opcode, &format_args!("{} {}, {}", op, rm, immediate));
+                self.print_instruction(&format_args!("{} {}, {}", op, rm, immediate));
 
                 let operand = self.read_operand(memory, &rm)?;
                 let count = self.effective_shift_count(immediate);
@@ -326,10 +320,10 @@ impl Cpu {
                 // ENTER imm16, imm8
                 let dyn_storage_size = self.fetch_next_word_and_advance_ip(memory);
                 let nesting_level = self.fetch_next_byte_and_advance_ip(memory) & 0x1F;
-                self.print_instruction(
-                    opcode,
-                    &format_args!("enter {}, {}", dyn_storage_size, nesting_level),
-                );
+                self.print_instruction(&format_args!(
+                    "enter {}, {}",
+                    dyn_storage_size, nesting_level
+                ));
 
                 self.push_onto_stack(memory, self.bp)?;
                 let frame_ptr = self.sp;
@@ -348,7 +342,7 @@ impl Cpu {
             }
             0xC9 => {
                 // LEAVE
-                self.print_instruction(opcode, &format_args!("leave"));
+                self.print_instruction(&format_args!("leave"));
                 self.sp = self.bp;
                 self.bp = self.pop_from_stack(memory)?;
             }

@@ -33,6 +33,7 @@ pub(crate) struct Cpu {
     pub(crate) flags: u16,
     pub(crate) halted: bool,
     pub(crate) model: CpuModel,
+    pub(crate) instruction_bytes: Vec<u8>,
     pub(crate) verbosity: u8,
 }
 
@@ -123,6 +124,7 @@ impl Cpu {
             msw: 0xFFF0,
             flags: 0,
             halted: false,
+            instruction_bytes: vec![],
             model,
             verbosity,
         };
@@ -261,6 +263,7 @@ impl Cpu {
             return Ok(CpuStepResult::Continue);
         }
 
+        self.instruction_bytes.clear();
         let instruction_ip = self.ip;
         let mut byte;
         let mut segment_override = None;
@@ -279,18 +282,12 @@ impl Cpu {
             };
             if let Some(seg) = prefix_segment {
                 segment_override = Some(seg);
-                if self.verbosity > 1 {
-                    eprint!("\x1b[1m{:#04X}\x1b[0m \x1b[92m({})\x1b[0m ", byte, seg);
-                }
                 continue;
             }
 
             // Check for REPE/REPNE prefix
             if byte == 0xF2 || byte == 0xF3 {
                 rep_prefix = Some(byte);
-                if self.verbosity > 1 {
-                    eprint!("\x1b[1m{:#04X}\x1b[0m ", byte);
-                }
                 continue;
             }
 
@@ -308,7 +305,7 @@ impl Cpu {
                 CpuModel::I8088 => self.execute_8088(byte, memory, &context),
                 CpuModel::I80286 => self.execute_80286(byte, memory, &context),
             },
-            _ => self.execute_common(byte, byte, memory, &context),
+            _ => self.execute_common(byte, memory, &context),
         }
     }
 
@@ -365,6 +362,11 @@ impl Cpu {
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> u8 {
         let phys_addr = SegmentedAddr::new(self.cs, self.ip);
         let byte = memory[phys_addr.as_usize()];
+
+        if self.verbosity > 1 {
+            self.instruction_bytes.push(byte);
+        }
+
         self.ip = self.ip.wrapping_add(1);
         byte
     }
@@ -462,8 +464,8 @@ impl Cpu {
         result
     }
 
-    fn inc16(&mut self, instruction: u8, reg: Reg16) {
-        self.print_instruction(instruction, &format_args!("inc {}", reg));
+    fn inc16(&mut self, reg: Reg16) {
+        self.print_instruction(&format_args!("inc {}", reg));
         let old_value = self.reg(reg);
         let new_value = old_value.wrapping_add(1);
         self.set_reg(reg, new_value);
@@ -474,8 +476,8 @@ impl Cpu {
         self.set_result_flags(new_value);
     }
 
-    fn dec16(&mut self, instruction: u8, reg: Reg16) {
-        self.print_instruction(instruction, &format_args!("dec {}", reg));
+    fn dec16(&mut self, reg: Reg16) {
+        self.print_instruction(&format_args!("dec {}", reg));
         let old_value = self.reg(reg);
         let new_value = old_value.wrapping_sub(1);
         self.set_reg(reg, new_value);
@@ -740,12 +742,15 @@ impl Cpu {
         }
     }
 
-    fn print_instruction(&self, op: u8, instruction: &dyn fmt::Debug) {
+    fn print_instruction(&self, instruction: &dyn fmt::Debug) {
         if self.verbosity > 1 {
-            eprintln!(
-                "\x1b[1m{:#04X}\x1b[0m \x1b[94m({:?})\x1b[0m",
-                op, instruction
-            );
+            let bytes = self
+                .instruction_bytes
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<Vec<_>>()
+                .join(" ");
+            eprintln!("\x1b[1m{bytes:<24}\x1b[0m \x1b[94m{instruction:?}\x1b[0m",);
         }
     }
 
