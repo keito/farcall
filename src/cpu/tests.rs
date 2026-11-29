@@ -37,6 +37,7 @@ mod segment_override;
 mod sgdt_lgdt;
 mod shift_counts;
 mod shl;
+mod sidt_lidt;
 mod smsw;
 mod stos;
 

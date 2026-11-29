@@ -22,19 +22,21 @@ impl Cpu {
             0x01 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
                 match parsed.reg_field {
-                    0 => {
-                        // SGDT - Store Global Descriptor Table Register
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                    0..=3 => {
+                        // /0 SGDT - Store Global Descriptor Table Register
+                        // /1 SIDT - Store Interrupt Descriptor Table Register
+                        // /2 LGDT - Load Global Descriptor Table Register
+                        // /3 LIDT - Load Interrupt Descriptor Table Register
+                        let seg_override = context.segment_override;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
 
                         let address = match rm {
                             RegisterOrMemoryOperand::Register(_) => {
                                 self.ip = context.start_ip;
                                 return Ok(CpuStepResult::Interrupt(6)); // #UD
                             }
+                            // Should we allow offset > 0xFFFA, which would also overflow?
+                            // 386 docs say no, 286 only mentions 0xFFFF
                             RegisterOrMemoryOperand::Memory(_, 0xFFFF) => {
                                 self.ip = context.start_ip;
                                 return Ok(CpuStepResult::Interrupt(13));
@@ -44,43 +46,45 @@ impl Cpu {
                             }
                         };
 
-                        self.print_instruction(&format_args!("sgdt {}", rm));
+                        match parsed.reg_field {
+                            0 | 1 => {
+                                // Store register
+                                let (mnemonic, table) = if parsed.reg_field == 0 {
+                                    ("sgdt", &self.gdtr)
+                                } else {
+                                    ("sidt", &self.idtr)
+                                };
+                                self.print_instruction(&format_args!("{} {}", mnemonic, rm));
 
-                        let limit = self.gdtr.limit.to_le_bytes(); // first word
-                        let base = self.gdtr.base.to_le_bytes(); // next three bytes
-                        // last byte is undefined, but is 0xFF in practice
-
-                        let bytes = [limit[0], limit[1], base[0], base[1], base[2], 0xFF];
-                        let dest = validate_buffer(memory, address.to_physical(), bytes.len())?;
-                        write_buffer(dest, &bytes)?;
-                    }
-                    2 => {
-                        // LGDT - Load Global Descriptor Table Register
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
-
-                        let address = match rm {
-                            RegisterOrMemoryOperand::Register(_) => {
-                                self.ip = context.start_ip;
-                                return Ok(CpuStepResult::Interrupt(6)); // #UD
+                                let limit = table.limit.to_le_bytes(); // first word
+                                let base = table.base.to_le_bytes(); // next three bytes
+                                // last byte is undefined, but is 0xFF in practice
+                                let bytes = [limit[0], limit[1], base[0], base[1], base[2], 0xFF];
+                                let dest =
+                                    validate_buffer(memory, address.to_physical(), bytes.len())?;
+                                write_buffer(dest, &bytes)?;
                             }
-                            RegisterOrMemoryOperand::Memory(_, 0xFFFF) => {
-                                self.ip = context.start_ip;
-                                return Ok(CpuStepResult::Interrupt(13));
-                            }
-                            RegisterOrMemoryOperand::Memory(segment, offset) => {
-                                SegmentedAddr::new(self.segment_reg(segment), offset)
-                            }
-                        };
+                            2 | 3 => {
+                                // Load register
+                                let mnemonic = if parsed.reg_field == 2 {
+                                    "lgdt"
+                                } else {
+                                    "lidt"
+                                };
+                                self.print_instruction(&format_args!("{} {}", mnemonic, rm));
+                                let table = if parsed.reg_field == 2 {
+                                    &mut self.gdtr
+                                } else {
+                                    &mut self.idtr
+                                };
 
-                        self.print_instruction(&format_args!("lgdt {}", rm));
-
-                        let bytes = read_buffer(memory, address.to_physical(), 6)?;
-                        self.gdtr.limit = u16::from_le_bytes([bytes[0], bytes[1]]);
-                        self.gdtr.base = u32::from_le_bytes([bytes[2], bytes[3], bytes[4], 0x00]);
+                                let bytes = read_buffer(memory, address.to_physical(), 6)?;
+                                table.limit = u16::from_le_bytes([bytes[0], bytes[1]]);
+                                table.base =
+                                    u32::from_le_bytes([bytes[2], bytes[3], bytes[4], 0x00]);
+                            }
+                            _ => unreachable!(),
+                        }
                     }
                     4 => {
                         // SMSW r/m16
