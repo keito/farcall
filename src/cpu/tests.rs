@@ -34,6 +34,7 @@ mod return_aliases;
 mod scas;
 mod segment_boundary;
 mod segment_override;
+mod sgdt_lgdt;
 mod shift_counts;
 mod shl;
 mod smsw;

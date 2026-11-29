@@ -30,6 +30,7 @@ pub(crate) struct Cpu {
     pub(crate) es: u16,
     pub(crate) ss: u16,
     pub(crate) msw: u16,
+    pub(crate) gdtr: DescriptorTableRegister,
     pub(crate) flags: u16,
     pub(crate) halted: bool,
     pub(crate) model: CpuModel,
@@ -105,6 +106,11 @@ pub(crate) struct InstructionContext {
     rep_prefix: Option<u8>,
 }
 
+struct DescriptorTableRegister {
+    base: u32, // 24-bit physical address
+    limit: u16,
+}
+
 impl Cpu {
     pub(crate) fn new(model: CpuModel, verbosity: u8) -> Self {
         let mut cpu = Cpu {
@@ -122,6 +128,7 @@ impl Cpu {
             es: 0x0,
             ss: 0x0,
             msw: 0xFFF0,
+            gdtr: DescriptorTableRegister { base: 0, limit: 0 },
             flags: 0,
             halted: false,
             instruction_bytes: vec![],
