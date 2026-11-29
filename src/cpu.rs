@@ -1,4 +1,4 @@
-use crate::memory::{MemoryError, PhysAddr, SegmentedAddr, read_word, write_word};
+use crate::memory::{MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_word, write_word};
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
 use mod_rm::{RegisterOrMemoryOperand, parse_mod_rm};
@@ -335,11 +335,22 @@ impl Cpu {
         self.push_onto_stack(memory, self.cs)?;
         // Push the return IP
         self.push_onto_stack(memory, self.ip)?;
+
         // Load IP and CS from the interrupt vector table
-        let ip_vec_offset = (interrupt as u16) * 4;
-        let cs_vec_offset = (interrupt as u16) * 4 + 2;
-        self.ip = read_word(memory, SegmentedAddr::new(0, ip_vec_offset))?;
-        self.cs = read_word(memory, SegmentedAddr::new(0, cs_vec_offset))?;
+        match self.model {
+            CpuModel::I80286 => {
+                let address = PhysAddr::from_u32(self.idtr.base + u32::from(interrupt) * 4);
+                let bytes = read_buffer(memory, address, 4)?;
+                self.ip = u16::from_le_bytes([bytes[0], bytes[1]]);
+                self.cs = u16::from_le_bytes([bytes[2], bytes[3]]);
+            }
+            CpuModel::I8088 => {
+                let ip_vec_offset = (interrupt as u16) * 4;
+                let cs_vec_offset = (interrupt as u16) * 4 + 2;
+                self.ip = read_word(memory, SegmentedAddr::new(0, ip_vec_offset))?;
+                self.cs = read_word(memory, SegmentedAddr::new(0, cs_vec_offset))?;
+            }
+        }
 
         if self.ip == 0 && self.cs == 0 && self.verbosity > 0 {
             eprintln!("Warning: INT {interrupt:02X}h vector points to 0000:0000");

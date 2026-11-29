@@ -16,6 +16,7 @@ mod group1_byte;
 mod group1_word;
 mod imul_immediate;
 mod indirect_jump;
+mod interrupt_idtr;
 mod interrupts;
 mod lds;
 mod leave;
