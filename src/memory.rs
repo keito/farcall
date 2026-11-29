@@ -88,7 +88,7 @@ pub(crate) fn read_byte(memory: &[u8], address: PhysAddr) -> Result<u8, MemoryEr
     Ok(*data)
 }
 
-pub(crate) fn write_word(
+pub(crate) fn write_segmented_word(
     memory: &mut [u8],
     address: SegmentedAddr,
     value: u16,
@@ -100,7 +100,10 @@ pub(crate) fn write_word(
     Ok(())
 }
 
-pub(crate) fn read_word(memory: &[u8], address: SegmentedAddr) -> Result<u16, MemoryError> {
+pub(crate) fn read_segmented_word(
+    memory: &[u8],
+    address: SegmentedAddr,
+) -> Result<u16, MemoryError> {
     let (byte1, byte2) = calc_word_addr(memory, address)?;
     Ok(u16::from_le_bytes([memory[byte1], memory[byte2]]))
 }
@@ -188,7 +191,7 @@ pub(crate) fn read_far_pointer(
     memory: &[u8],
     segmented_addr: SegmentedAddr,
 ) -> Result<FarPointer, MemoryError> {
-    let offset = read_word(memory, segmented_addr)?;
-    let segment = read_word(memory, segmented_addr.wrapping_add(2))?;
+    let offset = read_segmented_word(memory, segmented_addr)?;
+    let segment = read_segmented_word(memory, segmented_addr.wrapping_add(2))?;
     Ok(FarPointer { segment, offset })
 }

@@ -1,4 +1,6 @@
-use crate::memory::{MemoryError, SegmentedAddr, read_byte, read_word, write_byte, write_word};
+use crate::memory::{
+    MemoryError, SegmentedAddr, read_byte, read_segmented_word, write_byte, write_segmented_word,
+};
 
 pub(crate) trait CpuValue: Copy {
     fn is_zero(self) -> bool;
@@ -44,10 +46,10 @@ impl CpuValue for u16 {
     }
 
     fn read(memory: &[u8], address: SegmentedAddr) -> Result<Self, MemoryError> {
-        read_word(memory, address)
+        read_segmented_word(memory, address)
     }
 
     fn write(self, memory: &mut [u8], address: SegmentedAddr) -> Result<(), MemoryError> {
-        write_word(memory, address, self)
+        write_segmented_word(memory, address, self)
     }
 }

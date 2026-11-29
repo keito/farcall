@@ -1,6 +1,7 @@
 use crate::{
     memory::{
-        PhysAddr, SegmentedAddr, read_byte, read_far_pointer, read_word, write_byte, write_word,
+        PhysAddr, SegmentedAddr, read_byte, read_far_pointer, read_segmented_word, write_byte,
+        write_segmented_word,
     },
     registers::{Reg8, Reg16, SegmentReg},
 };
@@ -607,7 +608,8 @@ impl Cpu {
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 self.print_instruction(&format_args!("mov ax, [{}:{:04X}h]", seg, mem_addr));
                 let seg_addr = self.segment_reg(seg);
-                let mem_value = read_word(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
+                let mem_value =
+                    read_segmented_word(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(Reg16::Ax, mem_value);
             }
             0xA2 => {
@@ -626,7 +628,7 @@ impl Cpu {
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 let seg_addr = self.segment_reg(seg);
                 self.print_instruction(&format_args!("mov [{}:{:04X}h], ax", seg, mem_addr));
-                write_word(memory, SegmentedAddr::new(seg_addr, mem_addr), ax)?;
+                write_segmented_word(memory, SegmentedAddr::new(seg_addr, mem_addr), ax)?;
             }
             0xA4 => {
                 // MOVSB
@@ -662,9 +664,11 @@ impl Cpu {
                 // TODO: Support interrupt/resume between repetitions
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                    let value =
-                        read_word(memory, SegmentedAddr::new(self.segment_reg(seg), self.si))?;
-                    write_word(
+                    let value = read_segmented_word(
+                        memory,
+                        SegmentedAddr::new(self.segment_reg(seg), self.si),
+                    )?;
+                    write_segmented_word(
                         memory,
                         SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di),
                         value,
@@ -722,8 +726,8 @@ impl Cpu {
                     let source_seg = segment_override.unwrap_or(SegmentReg::Ds);
                     let source_addr = SegmentedAddr::new(self.segment_reg(source_seg), self.si);
                     let dest_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di);
-                    let source_word = read_word(memory, source_addr)?;
-                    let dest_word = read_word(memory, dest_addr)?;
+                    let source_word = read_segmented_word(memory, source_addr)?;
+                    let dest_word = read_segmented_word(memory, dest_addr)?;
                     self.subtract16(source_word, dest_word, false);
                     if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(2);
@@ -788,7 +792,7 @@ impl Cpu {
                 let reps = if rep_prefix.is_some() { self.cx } else { 1 };
                 for _ in 0..reps {
                     let seg_addr = self.segment_reg(SegmentReg::Es);
-                    write_word(memory, SegmentedAddr::new(seg_addr, self.di), self.ax)?;
+                    write_segmented_word(memory, SegmentedAddr::new(seg_addr, self.di), self.ax)?;
                     if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(2);
                     } else {
@@ -829,7 +833,7 @@ impl Cpu {
                 for _ in 0..reps {
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
                     let seg_addr = self.segment_reg(seg);
-                    let word = read_word(memory, SegmentedAddr::new(seg_addr, self.si))?;
+                    let word = read_segmented_word(memory, SegmentedAddr::new(seg_addr, self.si))?;
                     self.set_reg(Reg16::Ax, word);
                     if self.flag(Flag::Direction) {
                         self.si = self.si.wrapping_sub(2);
@@ -877,7 +881,7 @@ impl Cpu {
                 for _ in 0..reps {
                     let ax = self.reg(Reg16::Ax);
                     let esdi_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Es), self.di);
-                    let esdi_word = read_word(memory, esdi_addr)?;
+                    let esdi_word = read_segmented_word(memory, esdi_addr)?;
                     self.subtract16(ax, esdi_word, false);
                     if self.flag(Flag::Direction) {
                         self.di = self.di.wrapping_sub(2);

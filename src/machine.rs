@@ -7,7 +7,7 @@ use thiserror::Error;
 use crate::cpu::{Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16};
 use crate::memory::{
     MemoryError, PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer, write_byte,
-    write_word,
+    write_segmented_word,
 };
 use crate::registers::{Reg8, Reg16};
 use bios::{Bios, BiosError};
@@ -229,8 +229,8 @@ impl Machine {
             let iret_addr = PhysAddr::new(0xF000, 0x0100);
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            write_word(&mut machine.memory, SegmentedAddr::new(0x0, 9 * 4), 0x0100)?; // Offset
-            write_word(
+            write_segmented_word(&mut machine.memory, SegmentedAddr::new(0x0, 9 * 4), 0x0100)?; // Offset
+            write_segmented_word(
                 &mut machine.memory,
                 SegmentedAddr::new(0x0, 9 * 4 + 2),
                 0xF000,
@@ -412,7 +412,9 @@ impl Machine {
                 let value = self.read_port16(port)?;
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
-                    PortReadDest16::Memory(addr) => write_word(&mut self.memory, addr, value)?,
+                    PortReadDest16::Memory(addr) => {
+                        write_segmented_word(&mut self.memory, addr, value)?
+                    }
                 }
                 Ok(MachineStepResult::Continue)
             }

@@ -1,4 +1,6 @@
-use crate::memory::{MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_word, write_word};
+use crate::memory::{
+    MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_segmented_word, write_segmented_word,
+};
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
 use mod_rm::{RegisterOrMemoryOperand, parse_mod_rm};
@@ -347,8 +349,8 @@ impl Cpu {
             CpuModel::I8088 => {
                 let ip_vec_offset = (interrupt as u16) * 4;
                 let cs_vec_offset = (interrupt as u16) * 4 + 2;
-                self.ip = read_word(memory, SegmentedAddr::new(0, ip_vec_offset))?;
-                self.cs = read_word(memory, SegmentedAddr::new(0, cs_vec_offset))?;
+                self.ip = read_segmented_word(memory, SegmentedAddr::new(0, ip_vec_offset))?;
+                self.cs = read_segmented_word(memory, SegmentedAddr::new(0, cs_vec_offset))?;
             }
         }
 
@@ -369,7 +371,7 @@ impl Cpu {
 
     fn push_onto_stack(&mut self, memory: &mut [u8], word: u16) -> Result<(), CpuError> {
         self.sp = self.sp.wrapping_sub(2);
-        Ok(write_word(
+        Ok(write_segmented_word(
             memory,
             SegmentedAddr::new(self.ss, self.sp),
             word,
@@ -377,7 +379,7 @@ impl Cpu {
     }
 
     fn pop_from_stack(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
-        let value = read_word(memory, SegmentedAddr::new(self.ss, self.sp))?;
+        let value = read_segmented_word(memory, SegmentedAddr::new(self.ss, self.sp))?;
         self.sp = self.sp.wrapping_add(2);
         Ok(value)
     }
