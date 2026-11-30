@@ -108,7 +108,7 @@ fn div_word_zero_divisor_and_oversized_quotient_report_interrupt_zero() {
 
             assert!(matches!(
                 cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Interrupt(0)
+                CpuStepResult::Interrupt { vector: 0, .. }
             ));
 
             // On an 8086 divide error, quotient/remainder are undefined.
@@ -139,7 +139,7 @@ fn div_dx_reports_zero_divisor_or_overflow_instead_of_using_a_modified_dx() {
         // With nonzero DX, (DX * 65536 + AX) / DX is at least 65536.
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt(0)
+            CpuStepResult::Interrupt { vector: 0, .. }
         ));
         assert_eq!(cpu.ip, 2);
         assert_eq!(memory, [0xF7, 0xF2]);
@@ -363,7 +363,10 @@ fn idiv_zero_divisors_and_signed_overflow_report_interrupt_zero_without_panickin
             let mut memory = [opcode, 0xFB];
 
             assert!(
-                matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Interrupt(0)),
+                matches!(
+                    cpu.step(&mut memory).unwrap(),
+                    CpuStepResult::Interrupt { vector: 0, .. }
+                ),
                 "opcode={opcode:02X}, {dx:04X}:{ax:04X} / {divisor:04X}"
             );
 

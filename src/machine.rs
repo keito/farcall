@@ -260,15 +260,24 @@ impl Machine {
         self.pc_keyboard.enqueue(scan_code, pressed);
     }
 
-    fn handle_guest_interrupt(&mut self, interrupt: u8) -> Result<InterruptResult, MachineError> {
-        self.cpu.enter_interrupt(&mut self.memory, interrupt)?;
+    fn handle_guest_interrupt(
+        &mut self,
+        interrupt: u8,
+        restart_ip: u16,
+    ) -> Result<InterruptResult, MachineError> {
+        self.cpu
+            .enter_interrupt(&mut self.memory, interrupt, restart_ip)?;
         Ok(InterruptResult::ResumeExecution)
     }
 
-    fn handle_interrupt(&mut self, interrupt: u8) -> Result<InterruptResult, MachineError> {
+    fn handle_interrupt(
+        &mut self,
+        interrupt: u8,
+        restart_ip: u16,
+    ) -> Result<InterruptResult, MachineError> {
         // With a BIOS loaded, send all interrupts to the guest BIOS
         if self.load_mode == LoadMode::Rom {
-            return self.handle_guest_interrupt(interrupt);
+            return self.handle_guest_interrupt(interrupt, restart_ip);
         }
         match interrupt {
             0x10..=0x17 | 0x1A => {
@@ -298,11 +307,11 @@ impl Machine {
                         &mut self.cga_video,
                     )?)
                 } else {
-                    self.handle_guest_interrupt(interrupt)
+                    self.handle_guest_interrupt(interrupt, restart_ip)
                 }
             }
             // By default, send interrupts to the guest
-            _ => self.handle_guest_interrupt(interrupt),
+            _ => self.handle_guest_interrupt(interrupt, restart_ip),
         }
     }
 
@@ -374,7 +383,8 @@ impl Machine {
         // Check PIC for pending interrupts
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
-            self.cpu.enter_interrupt(&mut self.memory, vector)?;
+            self.cpu
+                .enter_interrupt(&mut self.memory, vector, self.cpu.ip)?;
         }
 
         // Deliver keyboard IRQ if emulating BIOS keystrokes
@@ -383,17 +393,18 @@ impl Machine {
             && self.cpu.flag(Flag::InterruptEnable)
         {
             self.synthetic_int09_pending = false;
-            self.cpu.enter_interrupt(&mut self.memory, 0x09)?;
+            self.cpu
+                .enter_interrupt(&mut self.memory, 0x09, self.cpu.ip)?;
         }
 
         let result = self.cpu.step(&mut self.memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
-            CpuStepResult::Interrupt(interrupt) => {
+            CpuStepResult::Interrupt { vector, restart_ip } => {
                 if self.verbosity > 0 {
-                    eprintln!("\x1b[1;91mInterrupt {interrupt:X}h\x1b[0m");
+                    eprintln!("\x1b[1;91mInterrupt {vector:X}h\x1b[0m");
                 }
-                let interrupt_result = self.handle_interrupt(interrupt)?;
+                let interrupt_result = self.handle_interrupt(vector, restart_ip)?;
                 match interrupt_result {
                     InterruptResult::ResumeExecution => Ok(MachineStepResult::Continue),
                     InterruptResult::WaitingForInput => Ok(MachineStepResult::WaitingForInput),

@@ -211,7 +211,10 @@ fn i286_outsw_rejects_ffff_source_before_reading_unless_rep_count_is_zero() {
                 assert!(matches!(result, CpuStepResult::Continue));
                 assert_eq!(cpu.ip, next_ip);
             } else {
-                assert!(matches!(result, CpuStepResult::Interrupt(13)));
+                assert!(matches!(
+                    result,
+                    CpuStepResult::Interrupt { vector: 13, .. }
+                ));
                 assert_eq!(cpu.ip, 0x0100, "fault restarts before every prefix");
             }
             assert_eq!(
@@ -238,7 +241,7 @@ fn i286_rep_outsw_fault_after_one_word_preserves_completed_progress() {
 
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt(13)
+        CpuStepResult::Interrupt { vector: 13, .. }
     ));
 
     assert_eq!(registers(&cpu), saved);

@@ -38,7 +38,7 @@ fn check_step(cpu: &mut Cpu, memory: &mut [u8], vector: Option<u8>, expected_ip:
         .expect("BOUND/JB must not fail on the host");
     let actual_vector = match result {
         CpuStepResult::Continue => None,
-        CpuStepResult::Interrupt(vector) => Some(vector),
+        CpuStepResult::Interrupt { vector, .. } => Some(vector),
         _ => panic!("BOUND/JB must not request port I/O"),
     };
     assert_eq!(
@@ -315,7 +315,7 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
             0xD7, 0x0F, // Original FLAGS; no real-mode error-code word.
         ]);
 
-        cpu.enter_interrupt(&mut memory, vector).unwrap();
+        cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
 
         assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));
         assert_eq!(cpu.flags, 0x0CD7, "entry clears IF/TF after saving FLAGS");
@@ -343,7 +343,7 @@ fn i286_bound_guest_handler_can_fix_the_index_and_iret_to_retry() {
     let mut expected_registers = registers(&cpu);
     expected_registers[0] = 0;
     check_step(&mut cpu, &mut memory, Some(5), 0x0100);
-    cpu.enter_interrupt(&mut memory, 5).unwrap();
+    cpu.enter_interrupt(&mut memory, 5, cpu.ip).unwrap();
     // Execute exactly MOV, IRET, BOUND; a broken retry cannot loop indefinitely.
     for _ in 0..3 {
         assert!(matches!(

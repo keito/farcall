@@ -108,7 +108,7 @@ fn int13_read_uses_physical_contiguity_when_the_buffer_offset_crosses_ffff() {
         expected_memory[0x20000..0x20200].copy_from_slice(&image[512..1024]);
 
         assert!(matches!(
-            machine.handle_interrupt(0x13).unwrap(),
+            machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
             InterruptResult::ResumeExecution
         ));
 
@@ -136,7 +136,9 @@ fn assert_guest_error(machine: &mut Machine, status: u8, context: &str) {
     let original_memory = machine.memory.clone();
     let original_image = disk_snapshot(machine);
 
-    let result = machine.handle_interrupt(0x13).expect(context);
+    let result = machine
+        .handle_interrupt(0x13, machine.cpu.ip)
+        .expect(context);
 
     assert!(
         matches!(result, InterruptResult::ResumeExecution),
@@ -180,7 +182,7 @@ fn int13_reads_exactly_one_sector_and_sets_success_status() {
             expected_memory[0x17E00..0x18000].copy_from_slice(&expected_sector);
 
             assert!(matches!(
-                machine.handle_interrupt(0x13).unwrap(),
+                machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
                 InterruptResult::ResumeExecution
             ));
 
@@ -230,7 +232,7 @@ fn int13_selects_each_drives_contents_and_geometry() {
                 );
 
                 assert!(matches!(
-                    machine.handle_interrupt(0x13).unwrap(),
+                    machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
                     InterruptResult::ResumeExecution
                 ));
 
@@ -288,7 +290,7 @@ fn int13_reads_multiple_sectors_within_a_track() {
                     .copy_from_slice(&image[offset..offset + length]);
 
                 assert!(matches!(
-                    machine.handle_interrupt(0x13).unwrap(),
+                    machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
                     InterruptResult::ResumeExecution
                 ));
 
@@ -345,7 +347,7 @@ fn int13_uses_es_bx_including_nonzero_and_aliasing_segments() {
         expected_memory[physical..physical + 512].copy_from_slice(&image[512..1024]);
 
         assert!(matches!(
-            machine.handle_interrupt(0x13).unwrap(),
+            machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
             InterruptResult::ResumeExecution
         ));
 
@@ -410,7 +412,7 @@ fn int13_reset_succeeds_without_read_parameters_and_preserves_state() {
                 let original_disk = disk_snapshot(&machine);
 
                 assert!(matches!(
-                    machine.handle_interrupt(0x13).unwrap(),
+                    machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
                     InterruptResult::ResumeExecution
                 ));
 
@@ -490,7 +492,7 @@ fn int13_reads_across_heads_and_cylinders_through_the_last_sector() {
             expected_memory[0x17E00..0x18000].copy_from_slice(&image[offset..offset + 512]);
 
             assert!(matches!(
-                machine.handle_interrupt(0x13).unwrap(),
+                machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
                 InterruptResult::ResumeExecution
             ));
 
@@ -585,7 +587,7 @@ fn int13_validates_the_entire_destination_before_writing_to_undersized_memory() 
         let original_memory = machine.memory.clone();
 
         assert!(matches!(
-            machine.handle_interrupt(0x13),
+            machine.handle_interrupt(0x13, machine.cpu.ip),
             Err(MachineError::Bios(BiosError::Memory(
                 MemoryError::OutOfBoundsAccess(_)
             )))
@@ -608,7 +610,7 @@ fn int13_success_clears_previous_error_status_and_carry() {
     machine.floppy_images[0] = Some(floppy_360kib(image.clone()));
     machine.cpu.ax = 0x0201; // Retry the request, preserving the previous CF.
     assert!(matches!(
-        machine.handle_interrupt(0x13).unwrap(),
+        machine.handle_interrupt(0x13, machine.cpu.ip).unwrap(),
         InterruptResult::ResumeExecution
     ));
     assert_eq!(machine.cpu.ax, 1);

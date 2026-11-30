@@ -65,7 +65,7 @@ fn cli_does_not_disable_software_int() {
     assert_eq!(cpu.flags, 0xFDD7);
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt(0x60)
+        CpuStepResult::Interrupt { vector: 0x60, .. }
     ));
     assert_eq!(cpu.ip, 0x0103);
     assert_eq!(cpu.flags, 0xFDD7);
@@ -91,7 +91,7 @@ fn int_decoder_reports_unsigned_vector_and_advances_return_ip_including_wrap() {
             // This project's CPU reports the event; Machine chooses whether
             // to enter a guest handler or invoke a hosted DOS/BIOS service.
             assert!(matches!(cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Interrupt(n) if n == interrupt));
+                CpuStepResult::Interrupt { vector: n, .. } if n == interrupt));
             assert_eq!(cpu.ip, next_ip);
             assert_eq!(cpu.cs, 0x1000);
             assert_eq!(cpu.sp, 0x0800, "decoding must not push a second frame");
@@ -121,7 +121,7 @@ fn interrupt_entry_reads_both_vector_words_and_saves_original_flags_cs_ip() {
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, flags_low, flags_high]);
 
-            cpu.enter_interrupt(&mut memory, interrupt).unwrap();
+            cpu.enter_interrupt(&mut memory, interrupt, cpu.ip).unwrap();
 
             assert_eq!((cpu.cs, cpu.ip), (0x5678, 0x1234));
             assert_eq!(cpu.sp, 0x07FA);
@@ -191,7 +191,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
             expected_memory[(address + 1) & 0xFFFFF] = bytes[1];
         }
 
-        cpu.enter_interrupt(&mut memory, 0x60).unwrap();
+        cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
         assert_eq!(
             (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
             (0x2000, 0x0100, frame_sp, 0xFCD7)
@@ -228,13 +228,13 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
     memory[0x20200..0x20203].copy_from_slice(&[0xCD, 0x61, 0xCF]);
     memory[0x20400] = 0xCF;
 
-    cpu.enter_interrupt(&mut memory, 0x60).unwrap();
+    cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt(0x61)
+        CpuStepResult::Interrupt { vector: 0x61, .. }
     ));
     assert_eq!(cpu.ip, 0x0202);
-    cpu.enter_interrupt(&mut memory, 0x61).unwrap();
+    cpu.enter_interrupt(&mut memory, 0x61, cpu.ip).unwrap();
     assert_eq!(cpu.sp, 0x07F4);
     assert_eq!(
         &memory[0x307F4..0x30800],
@@ -277,7 +277,7 @@ fn interrupt_entry_reports_missing_stack_or_vector_bytes_as_memory_errors() {
         cpu.flags = 0xF002;
         let mut memory = vec![0xCC; memory_len];
         assert!(matches!(
-            cpu.enter_interrupt(&mut memory, 0x60),
+            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
         // No atomic rollback contract is imposed on this multi-access operation.

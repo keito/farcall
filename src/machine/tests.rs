@@ -311,7 +311,7 @@ fn dos_termination_returns_al_as_exit_code() {
         machine.cpu.ax = ax;
 
         let result = machine
-            .handle_interrupt(0x21)
+            .handle_interrupt(0x21, machine.cpu.ip)
             .expect("DOS termination should succeed");
 
         match result {

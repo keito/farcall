@@ -5,8 +5,8 @@ use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 // fields in this emulator's shared CPU state.
 // AMD 286 data book, Protected Mode Initialization:
 // https://bitsavers.trailing-edge.com/components/amd/x86/1992_AMD_Personal_Computer_Microprocessors_Data_Book.pdf
-// These tests use sufficient IDTR limits and addresses below 1 MiB. They do
-// not specify limit-fault handling, A20, or 24-bit address-bus behavior.
+// The base-address tests use sufficient limits; the limit tests follow below.
+// All addresses stay below 1 MiB; A20 and 24-bit bus behavior are out of scope.
 
 fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
@@ -45,7 +45,7 @@ fn check_entry(model: CpuModel, base: u32, vector: u8, flags: u16, vector_addres
     let (mut cpu, mut memory) = setup(model);
     cpu.idtr.base = base;
     cpu.idtr.limit = 0x03FF;
-    cpu.ip = 0xABCD; // The caller supplies the return IP to enter_interrupt().
+    cpu.ip = 0xABCD; // Normal delivery saves the current IP.
     cpu.flags = flags;
     cpu.halted = true;
 
@@ -65,7 +65,7 @@ fn check_entry(model: CpuModel, base: u32, vector: u8, flags: u16, vector_addres
     expected_memory[0x307FA..0x30800]
         .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, flags_low, flags_high]);
 
-    cpu.enter_interrupt(&mut memory, vector).unwrap();
+    cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
 
     assert_eq!(
         (cpu.cs, cpu.ip),
@@ -186,13 +186,13 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             // enter_interrupt to deliver it. Do both explicitly in this test.
             assert!(matches!(
                 cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Interrupt(0x60)
+                CpuStepResult::Interrupt { vector: 0x60, .. }
             ));
             assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0108, 0x0800));
             assert_eq!(cpu.flags, flags);
             assert!(memory == expected_memory, "decoding does not push a frame");
 
-            cpu.enter_interrupt(&mut memory, 0x60).unwrap();
+            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
             let [flags_low, flags_high] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[0x08, 0x01, 0x00, 0x10, flags_low, flags_high]);
@@ -250,12 +250,12 @@ fn i286_int_int3_and_into_deliver_through_the_relocated_table() {
         let mut expected_memory = memory.clone();
 
         assert!(
-            matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Interrupt(v) if v == vector)
+            matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Interrupt { vector: v, .. } if v == vector)
         );
         assert_eq!(cpu.ip, return_ip);
         assert_eq!(cpu.sp, 0x0800);
         assert!(memory == expected_memory);
-        cpu.enter_interrupt(&mut memory, vector).unwrap();
+        cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
         let [ip_low, ip_high] = return_ip.to_le_bytes();
         expected_memory[0x307FA..0x30800]
             .copy_from_slice(&[ip_low, ip_high, 0x00, 0x10, 0xD7, 0x0E]);
@@ -285,12 +285,12 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
 
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt(6)
+        CpuStepResult::Interrupt { vector: 6, .. }
     ));
     assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0100, 0x0800));
     assert_eq!(cpu.flags, 0x0ED7);
     assert!(memory == expected_memory);
-    cpu.enter_interrupt(&mut memory, 6).unwrap();
+    cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0E]);
     assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
     assert_eq!(cpu.flags, 0x0CD7);
@@ -316,9 +316,248 @@ fn i286_truncated_relocated_vectors_report_host_memory_errors() {
         memory.truncate(0x20180 + available);
 
         assert!(matches!(
-            cpu.enter_interrupt(&mut memory, 0x60),
+            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
         // Host RAM failures impose no atomic rollback or partial-frame contract.
     }
+}
+
+// Intel 80286/80287 Programmer's Reference Manual (1987), section 5.2:
+// an interrupt vector outside IDTR.limit causes exception 8 in real mode,
+// without an error code. The saved IP identifies the instruction to restart.
+// https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
+// Keep limits >= 0023h here so exception 8's own entry fits. Shutdown when
+// that entry does not fit is a separate, not yet implemented milestone.
+
+fn check_limit_entry(base: u32, vector: u8, limit: u16, fault: bool, restart_ip: u16) {
+    let (mut cpu, mut memory) = setup(CpuModel::I80286);
+    cpu.idtr.base = base;
+    cpu.idtr.limit = limit;
+    cpu.ip = 0xABCD;
+    cpu.flags = 0x0FD7;
+    cpu.halted = true;
+    let requested_address = base as usize + usize::from(vector) * 4;
+    memory[requested_address..requested_address + 4].copy_from_slice(&[0x00, 0x05, 0x00, 0x70]);
+    // Distinguish exception 8 from both the requested vector and physical IVT.
+    memory[0x20..0x24].copy_from_slice(&[0x11, 0x11, 0x22, 0x22]);
+    memory[base as usize + 0x20..base as usize + 0x24].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
+    let saved = other_registers(&cpu);
+    let saved_system = system_registers(&cpu);
+    let mut expected_memory = memory.clone();
+    let saved_ip = if fault { restart_ip } else { 0xABCD };
+    let [lo, hi] = saved_ip.to_le_bytes();
+    expected_memory[0x307FA..0x30800].copy_from_slice(&[lo, hi, 0x00, 0x10, 0xD7, 0x0F]);
+
+    cpu.enter_interrupt(&mut memory, vector, restart_ip)
+        .unwrap();
+
+    let handler = if fault || vector == 8 {
+        (0x6000, 0x0400)
+    } else {
+        (0x7000, 0x0500)
+    };
+    assert_eq!(
+        (cpu.cs, cpu.ip),
+        handler,
+        "base={base:X}, vector={vector:X}, limit={limit:X}"
+    );
+    assert_eq!(
+        cpu.sp, 0x07FA,
+        "one frame, with no error code or extra failed-delivery frame"
+    );
+    assert_eq!(
+        cpu.flags, 0x0CD7,
+        "save original FLAGS, then clear IF and TF"
+    );
+    assert!(!cpu.halted);
+    assert_eq!(other_registers(&cpu), saved);
+    assert_eq!(system_registers(&cpu), saved_system);
+    assert!(
+        memory == expected_memory,
+        "only the final six-byte frame is written"
+    );
+}
+
+#[test]
+fn idtr_limit_includes_the_last_byte_of_each_vector() {
+    for base in [0x20000, 0x23457] {
+        for vector in 0..=255u8 {
+            let last_byte = u16::from(vector) * 4 + 3;
+            // Also exercise limits larger than the 1 KiB real-mode IVT.
+            for limit in [last_byte.max(0x23), 0xFFFF] {
+                check_limit_entry(base, vector, limit, false, 0x1234);
+            }
+        }
+    }
+}
+
+#[test]
+fn idtr_limit_missing_any_vector_byte_delivers_exception_8_with_restart_ip() {
+    for base in [0x20000, 0x23457] {
+        for vector in 9..=255u8 {
+            let last_byte = u16::from(vector) * 4 + 3;
+            for limit in [last_byte - 1, last_byte - 2, last_byte - 3, 0x23] {
+                check_limit_entry(base, vector, limit, true, 0x1234);
+            }
+        }
+    }
+}
+
+#[test]
+fn idtr_limit_external_interrupt_failure_saves_current_ip() {
+    // At an external interrupt boundary, the caller supplies the IP of the
+    // instruction ready to execute. There is no decoded INT to rewind.
+    for vector in [0x09, 0x20, 0xFF] {
+        check_limit_entry(0x23457, vector, 0x23, true, 0xABCD);
+    }
+}
+
+#[test]
+fn idtr_limit_fault_does_not_read_the_rejected_vector_from_host_memory() {
+    let (mut cpu, mut memory) = setup(CpuModel::I80286);
+    cpu.idtr.base = 0x40000;
+    cpu.idtr.limit = 0x23;
+    memory[0x40020..0x40024].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
+    memory.truncate(0x40024); // Stack and #8 fit; requested vector FFh does not.
+
+    cpu.enter_interrupt(&mut memory, 0xFF, 0x1234).unwrap();
+
+    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
+    assert_eq!(&memory[0x307FA..0x307FE], &[0x34, 0x12, 0x00, 0x10]);
+}
+
+#[test]
+fn idtr_limit_8088_ignores_limit_and_saves_normal_return_ip() {
+    for limit in [0, 1, 0x22, 0x23, 0x03FF, 0xFFFF] {
+        for vector in [0, 8, 0x60, 0xFF] {
+            let (mut cpu, mut memory) = setup(CpuModel::I8088);
+            cpu.idtr.base = 0xFFFFFF; // Neither this base nor the limit applies.
+            cpu.idtr.limit = limit;
+            cpu.ip = 0xABCD;
+            cpu.flags = 0xFFD7;
+            let address = usize::from(vector) * 4;
+            memory[address..address + 4].copy_from_slice(&[0x00, 0x05, 0x00, 0x70]);
+            let mut expected_memory = memory.clone();
+            expected_memory[0x307FA..0x30800]
+                .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, 0xD7, 0xFF]);
+
+            cpu.enter_interrupt(&mut memory, vector, 0x1234).unwrap();
+
+            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x7000, 0x0500, 0x07FA));
+            assert_eq!(cpu.flags, 0xFCD7);
+            assert_eq!((cpu.idtr.base, cpu.idtr.limit), (0xFFFFFF, limit));
+            assert!(
+                memory == expected_memory,
+                "8088 uses current IP, even if restart IP differs"
+            );
+        }
+    }
+}
+
+#[test]
+fn idtr_limit_software_int_fault_restarts_at_first_prefix_including_ip_wrap() {
+    for start_ip in [0x0100u16, 0xFFFE] {
+        for instruction in [&[0xCD, 0x60][..], &[0x26, 0x3E, 0xCD, 0xFF][..]] {
+            for fault in [false, true] {
+                let (mut cpu, mut memory) = setup(CpuModel::I80286);
+                cpu.ip = start_ip;
+                cpu.idtr.base = 0x23457;
+                cpu.idtr.limit = if fault { 0x23 } else { 0x3FF };
+                cpu.flags = 0x0ED7;
+                for (i, byte) in instruction.iter().enumerate() {
+                    memory[0x10000 + usize::from(start_ip.wrapping_add(i as u16))] = *byte;
+                }
+                let vector = *instruction.last().unwrap();
+                let address = 0x23457 + usize::from(vector) * 4;
+                memory[address..address + 4].copy_from_slice(&[0x00, 0x05, 0x00, 0x70]);
+                memory[0x23477..0x2347B].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
+                memory[0x60400] = 0xCF; // IRET from #8.
+                memory[0x70500] = 0xCF; // IRET from the original INT.
+                let after_int = start_ip.wrapping_add(instruction.len() as u16);
+                let saved_ip = if fault { start_ip } else { after_int };
+
+                let CpuStepResult::Interrupt {
+                    vector: actual,
+                    restart_ip,
+                } = cpu.step(&mut memory).unwrap()
+                else {
+                    panic!("expected INT event")
+                };
+                assert_eq!((actual, restart_ip), (vector, start_ip));
+                assert_eq!((cpu.ip, cpu.sp), (after_int, 0x0800));
+                cpu.enter_interrupt(&mut memory, actual, restart_ip)
+                    .unwrap();
+                assert_eq!(
+                    (cpu.cs, cpu.ip),
+                    if fault {
+                        (0x6000, 0x0400)
+                    } else {
+                        (0x7000, 0x0500)
+                    }
+                );
+                assert_eq!(cpu.sp, 0x07FA);
+                assert_eq!(&memory[0x307FA..0x307FC], &saved_ip.to_le_bytes());
+                step(&mut cpu, &mut memory); // IRET proves there is no error word.
+                assert_eq!(
+                    (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+                    (0x1000, saved_ip, 0x0800, 0x0ED7)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn idtr_limit_lidt_int_exception_8_iret_retries_after_handler_repairs_limit() {
+    let (mut cpu, mut memory) = setup(CpuModel::I80286);
+    cpu.flags = 0x0ED7;
+    memory[0x10100..0x1010B].copy_from_slice(&[
+        0x3E, 0x0F, 0x01, 0x1E, 0x00, 0x02, // LIDT DS:[0200h], limit 23h.
+        0x26, 0x3E, 0xCD, 0x60, // INT 60h, including two prefixes to retry.
+        0x90,
+    ]);
+    memory[0x40200..0x40206].copy_from_slice(&[0x23, 0x00, 0x57, 0x34, 0x02, 0xFF]);
+    memory[0x40206..0x4020C].copy_from_slice(&[0xFF, 0x03, 0x57, 0x34, 0x02, 0xFF]);
+    memory[0x23477..0x2347B].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
+    memory[0x235D7..0x235DB].copy_from_slice(&[0x00, 0x05, 0x00, 0x70]);
+    memory[0x60400..0x60407].copy_from_slice(&[
+        0x3E, 0x0F, 0x01, 0x1E, 0x06, 0x02, // #8: LIDT DS:[0206h], limit 3FFh.
+        0xCF,
+    ]);
+    memory[0x70500..0x70504].copy_from_slice(&[0xB8, 0xEF, 0xBE, 0xCF]);
+    step(&mut cpu, &mut memory);
+    assert_eq!((cpu.idtr.base, cpu.idtr.limit), (0x23457, 0x23));
+
+    for (expected_limit, handler, saved_ip) in [
+        (0x23, (0x6000, 0x0400), 0x0106u16),
+        (0x3FF, (0x7000, 0x0500), 0x010A),
+    ] {
+        assert_eq!((cpu.cs, cpu.ip), (0x1000, 0x0106));
+        assert_eq!(cpu.idtr.limit, expected_limit);
+        let CpuStepResult::Interrupt { vector, restart_ip } = cpu.step(&mut memory).unwrap() else {
+            panic!("expected INT 60h")
+        };
+        assert_eq!((vector, restart_ip, cpu.ip), (0x60, 0x0106, 0x010A));
+        cpu.enter_interrupt(&mut memory, vector, restart_ip)
+            .unwrap();
+        assert_eq!((cpu.cs, cpu.ip), handler);
+        assert_eq!(cpu.sp, 0x07FA);
+        assert_eq!(
+            &memory[0x307FA..0x30800],
+            &[saved_ip as u8, 0x01, 0x00, 0x10, 0xD7, 0x0E]
+        );
+        step(&mut cpu, &mut memory); // Repair limit, or MOV AX,BEEFh.
+        step(&mut cpu, &mut memory); // IRET.
+        assert_eq!(
+            (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+            (0x1000, saved_ip, 0x0800, 0x0ED7)
+        );
+    }
+    assert_eq!(
+        (cpu.ax, cpu.idtr.base, cpu.idtr.limit),
+        (0xBEEF, 0x23457, 0x3FF)
+    );
+    step(&mut cpu, &mut memory);
+    assert_eq!(cpu.ip, 0x010B);
 }

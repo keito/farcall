@@ -76,7 +76,7 @@ pub(crate) enum PortReadDest16 {
 #[allow(dead_code)]
 pub(crate) enum CpuStepResult {
     Continue,
-    Interrupt(u8),
+    Interrupt { vector: u8, restart_ip: u16 },
     PortRead8 { port: u16, dest: PortReadDest8 },
     PortWrite8 { port: u16, value: u8 },
     PortRead16 { port: u16, dest: PortReadDest16 },
@@ -323,11 +323,29 @@ impl Cpu {
         }
     }
 
+    /// On 286, `restart_ip` defines the IP to return to when the provided
+    /// vector exceeds the IDTR limit. On 8088, the return address is always
+    /// the current IP.
     pub(crate) fn enter_interrupt(
         &mut self,
         memory: &mut [u8],
         interrupt: u8,
+        restart_ip: u16,
     ) -> Result<(), CpuError> {
+        let (interrupt, return_ip) = if self.model == CpuModel::I80286 {
+            // Check IDTR.limit
+            let offset = u16::from(interrupt) * 4;
+            // Each interrupt vector entry is 4 bytes
+            let outside_table = offset + 3 > self.idtr.limit;
+            if outside_table {
+                (8, restart_ip)
+            } else {
+                (interrupt, self.ip)
+            }
+        } else {
+            (interrupt, self.ip)
+        };
+
         // Push the original FLAGS
         self.push_onto_stack(memory, self.flags)?;
         // Clear IF and TF
@@ -336,7 +354,7 @@ impl Cpu {
         // Push CS
         self.push_onto_stack(memory, self.cs)?;
         // Push the return IP
-        self.push_onto_stack(memory, self.ip)?;
+        self.push_onto_stack(memory, return_ip)?;
 
         // Load IP and CS from the interrupt vector table
         match self.model {

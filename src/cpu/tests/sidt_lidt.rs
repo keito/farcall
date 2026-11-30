@@ -299,7 +299,7 @@ fn i286_sidt_and_lidt_reject_all_register_operands_with_restartable_ud() {
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt(6)
+                    CpuStepResult::Interrupt { vector: 6, .. }
                 ));
 
                 assert_eq!(cpu.ip, 0x0100);

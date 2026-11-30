@@ -268,7 +268,7 @@ fn i286_sgdt_and_lgdt_reject_all_register_operands_with_restartable_ud() {
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt(6)
+                    CpuStepResult::Interrupt { vector: 6, .. }
                 ));
 
                 assert_eq!(cpu.ip, 0x0100);
@@ -401,14 +401,14 @@ fn i286_sgdt_and_lgdt_register_operand_ud_entry_and_iret_preserve_the_restart_ad
 
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt(6)
+            CpuStepResult::Interrupt { vector: 6, .. }
         ));
         assert_eq!(cpu.ip, 0x0100);
         assert_eq!(registers(&cpu), saved);
         assert_eq!(gdtr(&cpu), (0x123456, 0x007F));
         assert!(memory == expected_memory);
 
-        cpu.enter_interrupt(&mut memory, 6).unwrap();
+        cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
         // Real-mode exception frame is IP, CS, FLAGS, with no error word.
         expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
         assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));

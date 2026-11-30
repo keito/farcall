@@ -452,9 +452,9 @@ fn int_cd_entry_wraps_each_saved_stack_word() {
         }
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt(0x60)
+            CpuStepResult::Interrupt { vector: 0x60, .. }
         ));
-        cpu.enter_interrupt(&mut memory, 0x60).unwrap();
+        cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
         assert_eq!(
             (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
             (0x5678, 0x1234, sp.wrapping_sub(6), 0xF403)

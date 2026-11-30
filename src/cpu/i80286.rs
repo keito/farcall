@@ -34,13 +34,19 @@ impl Cpu {
                         let address = match rm {
                             RegisterOrMemoryOperand::Register(_) => {
                                 self.ip = context.start_ip;
-                                return Ok(CpuStepResult::Interrupt(6)); // #UD
+                                return Ok(CpuStepResult::Interrupt {
+                                    vector: 6,
+                                    restart_ip: self.ip,
+                                });
                             }
                             // Should we allow offset > 0xFFFA, which would also overflow?
                             // 386 docs say no, 286 only mentions 0xFFFF
                             RegisterOrMemoryOperand::Memory(_, 0xFFFF) => {
                                 self.ip = context.start_ip;
-                                return Ok(CpuStepResult::Interrupt(13));
+                                return Ok(CpuStepResult::Interrupt {
+                                    vector: 13,
+                                    restart_ip: self.ip,
+                                });
                             }
                             RegisterOrMemoryOperand::Memory(segment, offset) => {
                                 SegmentedAddr::new(self.segment_reg(segment), offset)
@@ -97,7 +103,10 @@ impl Cpu {
 
                         if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
                             self.ip = context.start_ip;
-                            return Ok(CpuStepResult::Interrupt(13));
+                            return Ok(CpuStepResult::Interrupt {
+                                vector: 13,
+                                restart_ip: self.ip,
+                            });
                         }
 
                         self.print_instruction(&format_args!("smsw {}", rm));
@@ -165,13 +174,19 @@ impl Cpu {
                 // The second operand must be a memory operand
                 let RegisterOrMemoryOperand::Memory(segment, offset) = rm else {
                     self.ip = start_ip;
-                    return Ok(CpuStepResult::Interrupt(6)); // #UD in protected mode
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 6,
+                        restart_ip: context.start_ip,
+                    });
                 };
 
                 // All two words must fit be below 0FFDh in real mode
                 if offset >= 0xFFFD {
                     self.ip = start_ip;
-                    return Ok(CpuStepResult::Interrupt(13));
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 13,
+                        restart_ip: context.start_ip,
+                    });
                 }
 
                 let address = SegmentedAddr::new(self.segment_reg(segment), offset);
@@ -181,7 +196,10 @@ impl Cpu {
 
                 if index < lower_word || index > upper_word {
                     self.ip = start_ip;
-                    return Ok(CpuStepResult::Interrupt(5));
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 5,
+                        restart_ip: context.start_ip,
+                    });
                 }
             }
             0x68 => {
@@ -268,7 +286,10 @@ impl Cpu {
                 if self.di == 0xFFFF {
                     // Cannot supply a complete word
                     self.ip = start_ip;
-                    return Ok(CpuStepResult::Interrupt(13));
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 13,
+                        restart_ip: self.ip,
+                    });
                 }
 
                 let original_di = self.di;
@@ -334,7 +355,10 @@ impl Cpu {
                 if self.si == 0xFFFF {
                     // Cannot supply a complete word
                     self.ip = start_ip;
-                    return Ok(CpuStepResult::Interrupt(13));
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 13,
+                        restart_ip: context.start_ip,
+                    });
                 }
 
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);

@@ -17,6 +17,7 @@ mod group1_word;
 mod imul_immediate;
 mod indirect_jump;
 mod interrupt_idtr;
+mod interrupt_restart;
 mod interrupts;
 mod lds;
 mod leave;

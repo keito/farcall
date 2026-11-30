@@ -215,7 +215,7 @@ fn i286_smsw_ffff_destination_faults_before_writing_and_restarts_before_prefixes
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt(13)
+                    CpuStepResult::Interrupt { vector: 13, .. }
                 ));
 
                 assert_eq!(
@@ -242,7 +242,7 @@ fn i286_smsw_boundary_fault_entry_and_iret_preserve_the_restart_address() {
     let original_memory = memory.clone();
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt(13)
+        CpuStepResult::Interrupt { vector: 13, .. }
     ));
     assert_eq!(registers(&cpu), saved);
     assert_eq!(cpu.ip, 0x0100);
@@ -254,7 +254,7 @@ fn i286_smsw_boundary_fault_entry_and_iret_preserve_the_restart_address() {
         0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F, // IP, CS, FLAGS, no real-mode error code.
     ]);
 
-    cpu.enter_interrupt(&mut memory, 13).unwrap();
+    cpu.enter_interrupt(&mut memory, 13, cpu.ip).unwrap();
 
     assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));
     assert_eq!(cpu.flags, 0x0CD7);

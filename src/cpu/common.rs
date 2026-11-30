@@ -1004,19 +1004,28 @@ impl Cpu {
             0xCC => {
                 // INT3
                 self.print_instruction(&format_args!("int3"));
-                return Ok(CpuStepResult::Interrupt(0x3));
+                return Ok(CpuStepResult::Interrupt {
+                    vector: 3,
+                    restart_ip: context.start_ip,
+                });
             }
             0xCD => {
                 // INT
                 let operand = self.fetch_next_byte_and_advance_ip(memory);
                 self.print_instruction(&format_args!("int {:X}h", operand));
-                return Ok(CpuStepResult::Interrupt(operand));
+                return Ok(CpuStepResult::Interrupt {
+                    vector: operand,
+                    restart_ip: context.start_ip,
+                });
             }
             0xCE => {
                 // INTO: Interrupt on Overflow
                 self.print_instruction(&format_args!("into"));
                 if self.flag(Flag::Overflow) {
-                    return Ok(CpuStepResult::Interrupt(4));
+                    return Ok(CpuStepResult::Interrupt {
+                        vector: 4,
+                        restart_ip: context.start_ip,
+                    });
                 }
             }
             0xCF => {
@@ -1077,7 +1086,7 @@ impl Cpu {
                 // AAM: ASCII Adjust after Multiply
                 let base = self.fetch_next_byte_and_advance_ip(memory);
                 if base == 0 {
-                    return Ok(CpuStepResult::Interrupt(0x0));
+                    return Ok(self.divide_error(context.start_ip));
                 }
                 self.print_instruction(&format_args!("aam {:X}h", base));
                 let al = self.reg(Reg8::Al);
@@ -1307,14 +1316,12 @@ impl Cpu {
                         let ax = self.reg(Reg16::Ax);
                         let operand = operand as u16;
                         if operand == 0 {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let quotient = ax / operand;
                         let remainder = ax % operand;
                         if quotient > 0xFF {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         self.set_reg(Reg8::Al, quotient as u8);
                         self.set_reg(Reg8::Ah, remainder as u8);
@@ -1325,15 +1332,13 @@ impl Cpu {
                         let dividend = self.ax as i16 as i32;
                         let divisor = operand as i8 as i32;
                         if divisor == 0 {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let quotient = dividend / divisor;
                         let remainder = dividend % divisor;
                         // 8086/8088 quirk
                         if !(-127..=127).contains(&quotient) {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         self.set_reg(Reg8::Al, quotient as u8);
                         self.set_reg(Reg8::Ah, remainder as u8);
@@ -1394,13 +1399,11 @@ impl Cpu {
                         let ax = self.reg(Reg16::Ax);
                         let lhs = ((dx as u32) << 16) + (ax as u32);
                         if operand == 0 {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let quotient = lhs / operand as u32;
                         if quotient > 0xFFFF {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let remainder = lhs % operand as u32;
                         self.ax = quotient as u16;
@@ -1414,13 +1417,12 @@ impl Cpu {
                         let dividend = (((dx as u32) << 16) | ax as u32) as i32 as i64;
                         let divisor = operand as i16 as i64;
                         if divisor == 0 {
-                            // Trigger interrupt 0
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let quotient = dividend / divisor;
                         // 8086 quirk
                         if !(-32767..=32767).contains(&quotient) {
-                            return Ok(CpuStepResult::Interrupt(0));
+                            return Ok(self.divide_error(context.start_ip));
                         }
                         let remainder = dividend % divisor;
                         self.ax = quotient as u16;
@@ -1589,5 +1591,16 @@ impl Cpu {
         }
 
         Ok(CpuStepResult::Continue)
+    }
+
+    fn divide_error(&mut self, start_ip: u16) -> CpuStepResult {
+        if self.model == CpuModel::I80286 {
+            self.ip = start_ip;
+        }
+
+        CpuStepResult::Interrupt {
+            vector: 0,
+            restart_ip: start_ip,
+        }
     }
 }

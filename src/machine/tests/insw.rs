@@ -300,7 +300,7 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             assert!(
                 matches!(
                     machine.cpu.step(&mut machine.memory).unwrap(),
-                    CpuStepResult::Interrupt(13)
+                    CpuStepResult::Interrupt { vector: 13, .. }
                 ),
                 "nonempty INSW at ES:FFFF must report #GP"
             );
@@ -333,7 +333,7 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
 
     assert!(matches!(
         machine.cpu.step(&mut machine.memory).unwrap(),
-        CpuStepResult::Interrupt(13)
+        CpuStepResult::Interrupt { vector: 13, .. }
     ));
 
     assert_eq!(
