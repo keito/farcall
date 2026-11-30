@@ -1336,10 +1336,13 @@ impl Cpu {
                         }
                         let quotient = dividend / divisor;
                         let remainder = dividend % divisor;
-                        // 8086/8088 quirk
-                        if !(-127..=127).contains(&quotient) {
+                        let min_quotient = match self.model {
+                            CpuModel::I8088 => -127,
+                            CpuModel::I80286 => -128,
+                        };
+                        if !(min_quotient..=127).contains(&quotient) {
                             return Ok(self.divide_error(context.start_ip));
-                        }
+                        };
                         self.set_reg(Reg8::Al, quotient as u8);
                         self.set_reg(Reg8::Ah, remainder as u8);
                     }
@@ -1420,8 +1423,11 @@ impl Cpu {
                             return Ok(self.divide_error(context.start_ip));
                         }
                         let quotient = dividend / divisor;
-                        // 8086 quirk
-                        if !(-32767..=32767).contains(&quotient) {
+                        let min_quotient = match self.model {
+                            CpuModel::I8088 => -32767,
+                            CpuModel::I80286 => -32768,
+                        };
+                        if !(min_quotient..=32767).contains(&quotient) {
                             return Ok(self.divide_error(context.start_ip));
                         }
                         let remainder = dividend % divisor;

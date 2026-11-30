@@ -456,3 +456,210 @@ fn idiv_memory_operands_use_the_right_width_segment_and_wrapping() {
         }
     }
 }
+
+// Intel's 286 compatibility notes: the 286 permits the most negative IDIV
+// quotient (-128/-32768); the 8088 raises #DE for those exact values.
+// https://www.pcjs.org/documents/manuals/intel/80286/real_mode/#discrepancies-from-an-iapx-8688-using-emulation
+fn check_idiv_quotient_limit(
+    is_286: bool,
+    opcode: u8,
+    dividend: i32,
+    divisor: i16,
+    expected: Option<(i16, i16)>, // Signed quotient and remainder; None means #DE.
+) {
+    for start_ip in [0x0100u16, 0xFFFE] {
+        for flags in [0x0002, 0x0FD7] {
+            let mut cpu = Cpu::new(
+                if is_286 {
+                    CpuModel::I80286
+                } else {
+                    CpuModel::I8088
+                },
+                0,
+            );
+            [
+                cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
+            ] = [
+                dividend as u16,
+                0x2222,
+                0xBEEF,
+                divisor as u16,
+                0x0800,
+                0x5555,
+                0x6666,
+                0x7777,
+            ];
+            [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x4000, 0x5000, 0x3000];
+            if opcode == 0xF6 {
+                cpu.bx = 0x5500 | u16::from(divisor as u8); // Only BL is the byte divisor.
+            } else {
+                cpu.dx = (dividend as u32 >> 16) as u16;
+            }
+            cpu.ip = start_ip;
+            cpu.flags = flags;
+            let original = registers(&cpu);
+            // Two segment prefixes ensure faults restart at the first prefix,
+            // even when fetching the opcode crosses the 16-bit IP boundary.
+            let instruction = [0x26, 0x3E, opcode, 0xFB]; // IDIV BL or BX.
+            let after_ip = start_ip.wrapping_add(4);
+            let mut memory = vec![0xCC; 0x20000];
+            for (i, byte) in instruction.iter().enumerate() {
+                memory[0x10000 + usize::from(start_ip.wrapping_add(i as u16))] = *byte;
+            }
+            let original_memory = memory.clone();
+            let result = cpu.step(&mut memory).unwrap();
+            let context = format!(
+                "286={is_286}, opcode={opcode:02X}, {dividend} / {divisor}, IP={start_ip:04X}"
+            );
+
+            match expected {
+                Some((quotient, remainder)) => {
+                    assert!(
+                        matches!(result, CpuStepResult::Continue),
+                        "{context}: valid quotient must complete"
+                    );
+                    let mut expected_registers = original;
+                    if opcode == 0xF6 {
+                        expected_registers[0] =
+                            (u16::from(remainder as u8) << 8) | u16::from(quotient as u8);
+                    } else {
+                        expected_registers[0] = quotient as u16;
+                        expected_registers[2] = remainder as u16;
+                    }
+                    assert_eq!(registers(&cpu), expected_registers, "{context}");
+                    assert_eq!(cpu.ip, after_ip, "{context}");
+                }
+                None => {
+                    assert!(
+                        matches!(result, CpuStepResult::Interrupt { vector: 0, restart_ip } if restart_ip == start_ip),
+                        "{context}: quotient overflow must report #DE"
+                    );
+                    assert_eq!(
+                        cpu.ip,
+                        if is_286 { start_ip } else { after_ip },
+                        "{context}: model-specific fault return IP"
+                    );
+                    let mut actual_registers = registers(&cpu);
+                    if !is_286 {
+                        // 8088 fault results may alter AX (and DX for word IDIV).
+                        actual_registers[0] = original[0];
+                        if opcode == 0xF7 {
+                            actual_registers[2] = original[2];
+                        }
+                    }
+                    assert_eq!(
+                        actual_registers, original,
+                        "{context}: preserve unrelated registers; 286 faults preserve inputs too"
+                    );
+                }
+            }
+            assert_control_flags(cpu.flags, flags); // Arithmetic flags are undefined.
+            assert!(
+                memory == original_memory,
+                "{context}: decoding must not write memory or push a frame"
+            );
+        }
+    }
+}
+
+fn check_idiv_byte_minimum(is_286: bool) {
+    for (dividend, divisor, remainder) in [
+        (-128, 1, 0),
+        (128, -1, 0),
+        (-256, 2, 0),
+        (256, -2, 0),
+        (-257, 2, -1), // Truncate toward zero: -128 with a negative remainder.
+        (257, -2, 1),  // Remainder follows the dividend's sign, not the quotient's.
+    ] {
+        check_idiv_quotient_limit(
+            is_286,
+            0xF6,
+            dividend,
+            divisor,
+            if is_286 {
+                Some((-128, remainder))
+            } else {
+                None
+            },
+        );
+    }
+}
+
+fn check_idiv_word_minimum(is_286: bool) {
+    for (dividend, divisor, remainder) in [
+        (-32768, 1, 0),
+        (32768, -1, 0),
+        (-65536, 2, 0),
+        (65536, -2, 0),
+        (-65537, 2, -1),
+        (65537, -2, 1),
+    ] {
+        check_idiv_quotient_limit(
+            is_286,
+            0xF7,
+            dividend,
+            divisor,
+            if is_286 {
+                Some((-32768, remainder))
+            } else {
+                None
+            },
+        );
+    }
+}
+
+#[test]
+fn i8088_idiv_byte_minimum_negative_quotient_faults() {
+    check_idiv_byte_minimum(false);
+}
+
+#[test]
+fn i286_idiv_byte_minimum_negative_quotient_succeeds() {
+    check_idiv_byte_minimum(true);
+}
+
+#[test]
+fn i8088_idiv_word_minimum_negative_quotient_faults() {
+    check_idiv_word_minimum(false);
+}
+
+#[test]
+fn i286_idiv_word_minimum_negative_quotient_succeeds() {
+    check_idiv_word_minimum(true);
+}
+
+#[test]
+fn idiv_byte_neighboring_quotient_limits_on_both_models() {
+    for is_286 in [false, true] {
+        for (dividend, divisor, expected) in [
+            (-129, 1, None),
+            (129, -1, None),
+            (-127, 1, Some((-127, 0))),
+            (127, -1, Some((-127, 0))),
+            (127, 1, Some((127, 0))),
+            (-127, -1, Some((127, 0))),
+            (128, 1, None),
+            (-128, -1, None),
+        ] {
+            check_idiv_quotient_limit(is_286, 0xF6, dividend, divisor, expected);
+        }
+    }
+}
+
+#[test]
+fn idiv_word_neighboring_quotient_limits_on_both_models() {
+    for is_286 in [false, true] {
+        for (dividend, divisor, expected) in [
+            (-32769, 1, None),
+            (32769, -1, None),
+            (-32767, 1, Some((-32767, 0))),
+            (32767, -1, Some((-32767, 0))),
+            (32767, 1, Some((32767, 0))),
+            (-32767, -1, Some((32767, 0))),
+            (32768, 1, None),
+            (-32768, -1, None),
+        ] {
+            check_idiv_quotient_limit(is_286, 0xF7, dividend, divisor, expected);
+        }
+    }
+}
