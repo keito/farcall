@@ -61,6 +61,8 @@ pub(crate) enum CpuError {
     UnsupportedAluOp(u8),
     #[error("Unsupported shift operation: {0}")]
     UnsupportedShiftOp(u8),
+    #[error("Protected mode not implemented")]
+    ProtectedModeNotImplemented,
 }
 
 pub(crate) enum PortReadDest8 {

@@ -21,6 +21,7 @@ mod interrupt_restart;
 mod interrupts;
 mod lds;
 mod leave;
+mod lmsw;
 mod logic_modrm;
 mod memory_access;
 mod movs;

@@ -100,6 +100,7 @@ impl Cpu {
                             &parsed,
                             context.segment_override,
                         )?;
+                        self.print_instruction(&format_args!("smsw {}", rm));
 
                         if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
                             self.ip = context.start_ip;
@@ -109,8 +110,32 @@ impl Cpu {
                             });
                         }
 
-                        self.print_instruction(&format_args!("smsw {}", rm));
                         self.write_operand(memory, &rm, self.msw)?;
+                    }
+                    6 => {
+                        // LMSW r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+                        self.print_instruction(&format_args!("lmsw {}", rm));
+
+                        if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
+                            self.ip = context.start_ip;
+                            return Ok(CpuStepResult::Interrupt {
+                                vector: 13,
+                                restart_ip: self.ip,
+                            });
+                        }
+
+                        let msw_bits = self.read_operand(memory, &rm)?;
+                        if msw_bits & 0b1 != 0 {
+                            // Temporary until we support protected mode
+                            return Err(CpuError::ProtectedModeNotImplemented);
+                        }
+                        // Preserve upper 12 bits
+                        self.msw = (self.msw & 0xFFF0) | (msw_bits & 0xF);
                     }
                     _ => {
                         return Err(CpuError::UnsupportedRegisterField(0x01, parsed.reg_field));
