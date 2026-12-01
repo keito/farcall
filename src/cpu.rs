@@ -157,6 +157,11 @@ enum MemoryAccess {
     Fetch,
 }
 
+pub(crate) struct FarPointer {
+    pub(crate) segment: u16,
+    pub(crate) offset: u16,
+}
+
 impl Cpu {
     pub(crate) fn new(model: CpuModel, verbosity: u8) -> Self {
         let mut cpu = Cpu {

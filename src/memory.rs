@@ -88,24 +88,6 @@ pub(crate) fn read_byte(memory: &[u8], address: PhysAddr) -> Result<u8, MemoryEr
     Ok(*data)
 }
 
-pub(crate) fn read_segmented_word(
-    memory: &[u8],
-    address: SegmentedAddr,
-) -> Result<u16, MemoryError> {
-    let (byte1, byte2) = calc_word_addr(memory, address)?;
-    Ok(u16::from_le_bytes([memory[byte1], memory[byte2]]))
-}
-
-fn calc_word_addr(memory: &[u8], address: SegmentedAddr) -> Result<(usize, usize), MemoryError> {
-    let byte1 = address.as_usize();
-    // The second byte might wrap inside the segment, and the physical addr at 20-bits
-    let byte2 = address.wrapping_add(1).as_usize();
-    if memory.get(byte1).is_none() || memory.get(byte2).is_none() {
-        return Err(MemoryError::OutOfBoundsAccess(format!("{:#X}", address)));
-    };
-    Ok((byte1, byte2))
-}
-
 pub(crate) fn read_buffer(
     memory: &[u8],
     address: PhysAddr,
@@ -168,18 +150,4 @@ pub(crate) fn write_buffer(
     }
 
     Ok(())
-}
-
-pub(crate) struct FarPointer {
-    pub(crate) segment: u16,
-    pub(crate) offset: u16,
-}
-
-pub(crate) fn read_far_pointer(
-    memory: &[u8],
-    segmented_addr: SegmentedAddr,
-) -> Result<FarPointer, MemoryError> {
-    let offset = read_segmented_word(memory, segmented_addr)?;
-    let segment = read_segmented_word(memory, segmented_addr.wrapping_add(2))?;
-    Ok(FarPointer { segment, offset })
 }

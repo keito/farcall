@@ -1,11 +1,9 @@
-use crate::{
-    memory::{SegmentedAddr, read_far_pointer},
-    registers::{Reg8, Reg16, SegmentReg},
-};
+use crate::registers::{Reg8, Reg16, SegmentReg};
 
 use super::{
-    AluOp, Cpu, CpuError, CpuModel, CpuStepResult, Flag, InstructionContext, MemoryAccess,
-    PortReadDest8, PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand, parse_mod_rm,
+    AluOp, Cpu, CpuError, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
+    MemoryAccess, PortReadDest8, PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand,
+    parse_mod_rm,
 };
 
 impl Cpu {
@@ -918,8 +916,7 @@ impl Cpu {
                 };
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!("les {}, {}", dest_reg, rm));
-                let seg_addr = self.segment_reg(seg_reg);
-                let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
+                let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
                 self.set_reg(dest_reg, pointer.offset);
                 self.set_segment_reg(SegmentReg::Es, pointer.segment);
             }
@@ -932,8 +929,7 @@ impl Cpu {
                 };
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!("lds {}, {}", dest_reg, rm));
-                let seg_addr = self.segment_reg(seg_reg);
-                let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
+                let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
                 self.set_reg(dest_reg, pointer.offset);
                 self.set_segment_reg(SegmentReg::Ds, pointer.segment);
             }
@@ -1527,9 +1523,7 @@ impl Cpu {
                         let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
-                        let seg_addr = self.segment_reg(seg_reg);
-                        let pointer =
-                            read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
+                        let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
                         self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
                         self.push_onto_stack(memory, self.ip)?;
                         self.set_segment_reg(SegmentReg::Cs, pointer.segment);
@@ -1545,9 +1539,7 @@ impl Cpu {
                         let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
-                        let seg_addr = self.segment_reg(seg_reg);
-                        let pointer =
-                            read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
+                        let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
                         let target_ip = pointer.offset;
                         let target_cs = pointer.segment;
                         self.print_instruction(&format_args!(
@@ -1590,5 +1582,23 @@ impl Cpu {
             vector,
             restart_ip: start_ip,
         }
+    }
+
+    pub(crate) fn read_far_pointer(
+        &self,
+        memory: &[u8],
+        segment_reg: SegmentReg,
+        offset_addr: u16,
+    ) -> Result<FarPointer, CpuError> {
+        let offset = self.read_memory(memory, MemoryAccess::Read, segment_reg, offset_addr)?;
+        let second_offset = if self.model == CpuModel::I8088 {
+            offset_addr.wrapping_add(2)
+        } else {
+            offset_addr
+                .checked_add(2)
+                .ok_or(CpuError::SegmentedAccessFault)?
+        };
+        let segment = self.read_memory(memory, MemoryAccess::Read, segment_reg, second_offset)?;
+        Ok(FarPointer { segment, offset })
     }
 }
