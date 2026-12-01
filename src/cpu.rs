@@ -32,6 +32,7 @@ pub(crate) struct Cpu {
     pub(crate) es: SegmentState,
     pub(crate) ss: SegmentState,
     pub(crate) msw: u16,
+    pub(crate) cpl: u8,
     pub(crate) gdtr: DescriptorTableRegister,
     pub(crate) idtr: DescriptorTableRegister,
     pub(crate) flags: u16,
@@ -187,6 +188,7 @@ impl Cpu {
             es: SegmentState::from_real_mode_value(0),
             ss: SegmentState::from_real_mode_value(0),
             msw: 0xFFF0,
+            cpl: 0,
             gdtr: DescriptorTableRegister { base: 0, limit: 0 },
             idtr: DescriptorTableRegister {
                 base: 0,
@@ -382,11 +384,14 @@ impl Cpu {
         }();
 
         match result {
-            Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
-                return Ok(self.fault(13, instruction_ip));
-            }
             Err(CpuError::Fault(CpuFault::UndefinedOpcode)) => {
                 return Ok(self.fault(6, instruction_ip));
+            }
+            Err(CpuError::Fault(CpuFault::SegmentNotPresent(_))) => {
+                return Ok(self.fault(11, instruction_ip));
+            }
+            Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
+                return Ok(self.fault(13, instruction_ip));
             }
             _ => result,
         }

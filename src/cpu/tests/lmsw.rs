@@ -247,6 +247,121 @@ fn i286_lmsw_set_pe_then_clear_attempt_remains_visible_through_smsw() {
 }
 
 #[test]
+fn i286_lmsw_mode_entry_uses_cpl_zero_regardless_of_real_mode_cs_low_bits() {
+    let instruction = [
+        0x0F, 0x01, 0xF0, // LMSW AX: set PE without reloading CS.
+        0xEB, 0x00, // Near JMP: flush the queue while preserving the old CS.
+        0xEA, 0x20, 0x00, 0x08, 0x00, // Far JMP 0008:0020, a DPL-0 code segment.
+    ];
+    // Low bits in real-mode CS are address bits, not a privilege level.
+    for real_cs in [0x1001u16, 0x1002, 0x1003, 0x1000] {
+        for start_ip in [0x0100u16, 0xFFF6] {
+            let (mut cpu, mut memory) = setup(&instruction);
+            cpu.set_segment_reg(SegmentReg::Cs, real_cs);
+            cpu.ip = start_ip;
+            cpu.ax = 1;
+            cpu.msw = 0xFFF0;
+            cpu.gdtr.base = 0x40000; // Keep the GDT away from boundary-case code.
+            cpu.gdtr.limit = 0x000F;
+            let start = (usize::from(real_cs) << 4) + usize::from(start_ip);
+            memory[start..start + instruction.len()].copy_from_slice(&instruction);
+            // Entry 1: base=50000h, limit=FFFFh, present ring-0 code, accessed.
+            memory[0x40008..0x40010].copy_from_slice(&[0xFF, 0xFF, 0x00, 0x00, 0x05, 0x9B, 0, 0]);
+            memory[0x50020..0x50023].copy_from_slice(&[0xB8, 0xEF, 0xBE]);
+            let saved_registers = registers(&cpu);
+            let mut expected_segments = segments(&cpu);
+            let original_memory = memory.clone();
+
+            check_pe_load(&mut cpu, &mut memory, 1, start_ip + 3);
+            step(&mut cpu, &mut memory); // The near jump must not reload CS.
+            assert_eq!(segments(&cpu), expected_segments);
+            assert_eq!(cpu.ip, start_ip + 5);
+            assert!(
+                matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Continue),
+                "real-mode CS={real_cs:04X}: the first protected far jump must use CPL 0"
+            );
+
+            expected_segments[0] = (0x0008, Some((0x50000, 0xFFFF, 0x9B)));
+            assert_eq!(segments(&cpu), expected_segments);
+            assert_eq!(cpu.cpl, 0);
+            assert_eq!(cpu.ip, 0x0020);
+            step(&mut cpu, &mut memory);
+            let mut expected_registers = saved_registers;
+            expected_registers[0] = 0xBEEF;
+            expected_registers[8] = 0x0008;
+            assert_eq!(registers(&cpu), expected_registers);
+            assert_eq!(segments(&cpu), expected_segments);
+            assert_eq!(cpu.ip, 0x0023);
+            assert_eq!(cpu.msw & 0xF, 1);
+            assert_eq!(cpu.flags, 0x0FD7);
+            assert!(memory == original_memory);
+        }
+    }
+}
+
+#[test]
+fn i286_lmsw_at_nonzero_cpl_raises_gp_without_changing_state() {
+    // Intel PRM, PDF page 275, B-67: LMSW requires CPL=0 in protected mode.
+    // Use valid, backed operands so this specifically tests privilege rejection.
+    for cpl in 1..=3u16 {
+        for source in 0..10u8 {
+            for operand in [0x0000u16, 0x000E, 0x000F] {
+                let instruction = match source {
+                    0..=7 => vec![0x26, 0x3E, 0x0F, 0x01, 0xF0 | source],
+                    8 => vec![0x3E, 0x0F, 0x01, 0x36, 0x00, 0x06], // DS:0600h
+                    _ => vec![0x36, 0x0F, 0x01, 0x36, 0x00, 0x06], // SS:0600h
+                };
+                let (mut cpu, mut memory) = setup(&instruction);
+                install_protected_segments(&mut cpu);
+                cpu.cpl = cpl as u8;
+                for state in [&mut cpu.cs, &mut cpu.ds, &mut cpu.ss] {
+                    state.value |= cpl;
+                    state.cache.as_mut().unwrap().access |= (cpl as u8) << 5;
+                }
+                cpu.msw = 0xFFF9;
+                if source < 8 {
+                    cpu.set_reg(Reg16::try_from(source).unwrap(), operand);
+                } else {
+                    let base = if source == 8 { 0x21003 } else { 0x33007 };
+                    memory[base + 0x600..base + 0x602].copy_from_slice(&operand.to_le_bytes());
+                }
+                let saved_registers = registers(&cpu);
+                let saved_segments = segments(&cpu);
+                let saved_tables = tables(&cpu);
+                let original_memory = memory.clone();
+
+                let result = cpu
+                    .step(&mut memory)
+                    .expect("LMSW privilege fault must reach the guest");
+                assert!(
+                    matches!(
+                        result,
+                        CpuStepResult::Interrupt {
+                            vector: 13,
+                            restart_ip: 0x0100
+                        }
+                    ),
+                    "CPL={cpl}, source={source}, operand={operand:04X}: LMSW must raise #GP"
+                );
+
+                assert_eq!(cpu.ip, 0x0100, "restart at the first prefix");
+                assert_eq!(cpu.msw, 0xFFF9);
+                assert_eq!(u16::from(cpu.cpl), cpl);
+                assert_eq!(registers(&cpu), saved_registers);
+                assert_eq!(segments(&cpu), saved_segments);
+                assert_eq!(tables(&cpu), saved_tables);
+                assert_eq!(cpu.flags, 0x0FD7);
+                assert!(!cpu.halted);
+                assert!(
+                    memory == original_memory,
+                    "reporting #GP must not push a frame"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn i286_lmsw_all_register_sources_replace_msw_control_bits_and_preserve_flags() {
     for source in 0..8u8 {
         for initial in (0..=14u16).step_by(2) {

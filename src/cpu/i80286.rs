@@ -1,5 +1,5 @@
 use crate::{
-    cpu::MemoryAccess,
+    cpu::{CpuFault, MemoryAccess},
     memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
@@ -36,8 +36,7 @@ impl Cpu {
                             // Should we allow offset > 0xFFFA, which would also overflow?
                             // 386 docs say no, 286 only mentions 0xFFFF
                             RegisterOrMemoryOperand::Memory(_, 0xFFFF) => {
-                                self.ip = context.start_ip;
-                                return Ok(self.fault(13, context.start_ip));
+                                return Err(CpuFault::GeneralProtection(0).into());
                             }
                             RegisterOrMemoryOperand::Memory(segment, offset) => {
                                 let access = match parsed.reg_field {
@@ -102,7 +101,7 @@ impl Cpu {
                         self.print_instruction(&format_args!("smsw {}", rm));
 
                         if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
-                            return Ok(self.fault(13, context.start_ip));
+                            return Err(CpuFault::GeneralProtection(0).into());
                         }
 
                         self.write_operand(memory, &rm, self.msw)?;
@@ -116,8 +115,13 @@ impl Cpu {
                         )?;
                         self.print_instruction(&format_args!("lmsw {}", rm));
 
+                        // Require ring 0
+                        if self.cpl != 0 {
+                            return Err(CpuFault::GeneralProtection(0).into());
+                        }
+
                         if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
-                            return Ok(self.fault(13, context.start_ip));
+                            return Err(CpuFault::GeneralProtection(0).into());
                         }
 
                         let msw_bits = self.read_operand(memory, &rm)?;

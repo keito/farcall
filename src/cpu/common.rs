@@ -1212,9 +1212,12 @@ impl Cpu {
 
                 match self.model {
                     CpuModel::I80286 if self.is_protected_mode() => {
-                        let descriptor =
-                            self.validate_cs_load(memory, segment, self.cpl(), offset)?;
-                        self.cs = SegmentState::from_protected_mode_descriptor(segment, descriptor);
+                        let descriptor = self.validate_cs_load(memory, segment, offset)?;
+                        // Preserve the CPL in the RPL bits (2 least significant bits)
+                        self.cs = SegmentState::from_protected_mode_descriptor(
+                            (segment & 0xFFFC) | self.cpl as u16,
+                            descriptor,
+                        );
                     }
                     CpuModel::I8088 | CpuModel::I80286 => {
                         self.set_segment_reg(SegmentReg::Cs, segment);

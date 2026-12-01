@@ -3,7 +3,6 @@ use thiserror::Error;
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess},
     memory::{MemoryError, PhysAddr, read_buffer},
-    registers::SegmentReg,
 };
 
 use super::Cpu;
@@ -74,13 +73,6 @@ pub(crate) enum DescriptorLookupError {
 }
 
 impl Cpu {
-    pub(crate) fn cpl(&self) -> u8 {
-        // TODO: Upon entering protected mode, this is not always valid.
-        // So we need to track a flag to check if we've set a CS after we've entered PE
-        // If not, we should return 0
-        (self.segment_reg(SegmentReg::Cs) & 0b11) as u8
-    }
-
     pub(crate) fn lookup_gdt_descriptor(
         &self,
         memory: &[u8],
@@ -123,7 +115,6 @@ impl Cpu {
         &self,
         memory: &[u8],
         selector: u16,
-        cpl: u8,
         offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let descriptor = match self.lookup_gdt_descriptor(memory, selector) {
@@ -142,13 +133,13 @@ impl Cpu {
         let dpl = descriptor.dpl();
         if descriptor.is_conforming_code() {
             // DPL <= CPL
-            if dpl > cpl {
+            if dpl > self.cpl {
                 return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
             }
         } else {
             // DPL == CPL and RPL <= CPL
             let rpl = (selector & 0x3) as u8;
-            if dpl != cpl || rpl > cpl {
+            if dpl != self.cpl || rpl > self.cpl {
                 return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
             }
         }
