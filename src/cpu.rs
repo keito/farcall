@@ -288,8 +288,7 @@ impl Cpu {
     ) -> Result<R::Value, CpuError> {
         let value = match operand {
             RegisterOrMemoryOperand::Memory(seg_reg, addr) => {
-                let seg_addr = self.segment_reg(*seg_reg);
-                R::Value::read(memory, SegmentedAddr::new(seg_addr, *addr))?
+                self.read_memory(memory, MemoryAccess::Read, *seg_reg, *addr)?
             }
             RegisterOrMemoryOperand::Register(reg) => self.reg(*reg),
         };
