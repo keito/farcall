@@ -1,6 +1,6 @@
 use crate::{
     cpu::MemoryAccess,
-    memory::{PhysAddr, RealModeAddr, read_buffer, validate_buffer, write_buffer},
+    memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -40,7 +40,16 @@ impl Cpu {
                                 return Ok(self.fault(13, context.start_ip));
                             }
                             RegisterOrMemoryOperand::Memory(segment, offset) => {
-                                RealModeAddr::new(self.segment_reg(segment), offset)
+                                let access = match parsed.reg_field {
+                                    0 | 1 => MemoryAccess::Write,
+                                    2 | 3 => MemoryAccess::Read,
+                                    _ => unreachable!(),
+                                };
+                                // TODO: Confirm with real hardware whether we need to check all 6
+                                // bytes or just the first word.
+                                let cache =
+                                    self.resolve_segment_descriptor(access, segment, offset, 2)?;
+                                PhysAddr::from_u32(cache.base + offset as u32)
                             }
                         };
 
@@ -58,8 +67,7 @@ impl Cpu {
                                 let base = table.base.to_le_bytes(); // next three bytes
                                 // last byte is undefined, but is 0xFF in practice
                                 let bytes = [limit[0], limit[1], base[0], base[1], base[2], 0xFF];
-                                let dest =
-                                    validate_buffer(memory, address.to_physical(), bytes.len())?;
+                                let dest = validate_buffer(memory, address, bytes.len())?;
                                 write_buffer(dest, &bytes)?;
                             }
                             2 | 3 => {
@@ -76,7 +84,7 @@ impl Cpu {
                                     &mut self.idtr
                                 };
 
-                                let bytes = read_buffer(memory, address.to_physical(), 6)?;
+                                let bytes = read_buffer(memory, address, 6)?;
                                 table.limit = u16::from_le_bytes([bytes[0], bytes[1]]);
                                 table.base =
                                     u32::from_le_bytes([bytes[2], bytes[3], bytes[4], 0x00]);
@@ -257,10 +265,11 @@ impl Cpu {
                     return Ok(CpuStepResult::Continue);
                 }
 
-                let seg_desc = self.resolve_segment_descriptor::<u8>(
+                let seg_desc = self.resolve_segment_descriptor(
                     MemoryAccess::Write,
                     SegmentReg::Es,
                     self.di,
+                    1,
                 )?;
                 let dest_addr = seg_desc.base + self.di as u32;
 
@@ -292,10 +301,11 @@ impl Cpu {
                     return Ok(CpuStepResult::Continue);
                 }
 
-                let seg_desc = self.resolve_segment_descriptor::<u16>(
+                let seg_desc = self.resolve_segment_descriptor(
                     MemoryAccess::Write,
                     SegmentReg::Es,
                     self.di,
+                    2,
                 )?;
                 let dest_addr = seg_desc.base + self.di as u32;
 

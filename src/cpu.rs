@@ -451,11 +451,12 @@ impl Cpu {
         Ok(value)
     }
 
-    fn resolve_segment_descriptor<T: CpuValue>(
+    fn resolve_segment_descriptor(
         &self,
         access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
+        size: usize,
     ) -> Result<&SegmentDescriptor, CpuError> {
         let state = match segment {
             SegmentReg::Cs => &self.cs,
@@ -470,7 +471,7 @@ impl Cpu {
 
         if self.model == CpuModel::I80286 {
             // Reject words that cross the boundary at 0xFFFF
-            let last_offset = u32::from(offset) + T::BYTE_LEN as u32 - 1;
+            let last_offset = u32::from(offset) + size as u32 - 1;
             if last_offset > 0xFFFF {
                 return Err(CpuError::SegmentedAccessFault);
             }
@@ -500,7 +501,7 @@ impl Cpu {
         segment: SegmentReg,
         offset: u16,
     ) -> Result<T, CpuError> {
-        let cache = self.resolve_segment_descriptor::<T>(access, segment, offset)?;
+        let cache = self.resolve_segment_descriptor(access, segment, offset, T::BYTE_LEN)?;
 
         let mut bytes = [0u8; 2];
         for (i, byte) in bytes[..T::BYTE_LEN].iter_mut().enumerate() {
@@ -518,7 +519,8 @@ impl Cpu {
         offset: u16,
         value: T,
     ) -> Result<(), CpuError> {
-        let cache = self.resolve_segment_descriptor::<T>(MemoryAccess::Write, segment, offset)?;
+        let cache =
+            self.resolve_segment_descriptor(MemoryAccess::Write, segment, offset, T::BYTE_LEN)?;
 
         let bytes = value.to_le_bytes();
 

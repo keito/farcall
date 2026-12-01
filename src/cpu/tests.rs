@@ -8,6 +8,7 @@ mod bound;
 mod cmp;
 mod cmps;
 mod daa;
+mod descriptor_table_memory;
 mod div;
 mod enter;
 mod far_call;
