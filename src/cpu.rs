@@ -4,6 +4,7 @@ use crate::memory::{
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
 use mod_rm::{RegisterOrMemoryOperand, parse_mod_rm};
+use protected_mode::SegmentDescriptor;
 use std::fmt::Display;
 use thiserror::Error;
 pub(crate) use value::CpuValue;
@@ -115,6 +116,38 @@ pub(crate) struct InstructionContext {
 pub(crate) struct DescriptorTableRegister {
     base: u32, // 24-bit physical address
     limit: u16,
+}
+
+pub(crate) struct SegmentState {
+    value: u16,
+    cache: Option<SegmentDescriptor>,
+}
+
+impl SegmentState {
+    pub(crate) fn from_real_mode_value(value: u16) -> SegmentState {
+        SegmentState {
+            value,
+            cache: Some(SegmentDescriptor {
+                base: u32::from(value) << 4,
+                limit: 0xFFFF,
+                access: 0x93, // Present, writable data
+            }),
+        }
+    }
+
+    pub(crate) fn from_protected_mode_descriptor(
+        value: u16,
+        descriptor: SegmentDescriptor,
+    ) -> SegmentState {
+        SegmentState {
+            value,
+            cache: Some(descriptor),
+        }
+    }
+
+    pub(crate) fn from_null_segment(value: u16) -> SegmentState {
+        SegmentState { value, cache: None }
+    }
 }
 
 impl Cpu {

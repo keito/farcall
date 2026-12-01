@@ -39,6 +39,7 @@ mod scas;
 mod segment_boundary;
 mod segment_descriptor;
 mod segment_override;
+mod segment_state;
 mod sgdt_lgdt;
 mod shift_counts;
 mod shl;
