@@ -7,8 +7,8 @@ use crate::{
 };
 
 use super::{
-    AluOp, Cpu, CpuError, CpuModel, CpuStepResult, Flag, InstructionContext, PortReadDest8,
-    PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand, parse_mod_rm,
+    AluOp, Cpu, CpuError, CpuModel, CpuStepResult, Flag, InstructionContext, MemoryAccess,
+    PortReadDest8, PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand, parse_mod_rm,
 };
 
 impl Cpu {
@@ -71,7 +71,7 @@ impl Cpu {
             0x04 | 0x0C | 0x14 | 0x1C | 0x24 | 0x2C | 0x34 | 0x3C => {
                 // ALU ops on AL, IMMED8
                 let op = AluOp::try_from((opcode >> 3) & 7)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("{} al, {:X}h", op, immediate));
 
                 let result = self.alu8(op, self.reg(Reg8::Al), immediate);
@@ -82,7 +82,7 @@ impl Cpu {
             0x05 | 0x0D | 0x15 | 0x1D | 0x25 | 0x2D | 0x35 | 0x3D => {
                 // ALU ops on AX, IMMED16
                 let op = AluOp::try_from((opcode >> 3) & 7)?;
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("{} ax, {:04X}h", op, immediate));
 
                 let result = self.alu16(op, self.reg(Reg16::Ax), immediate);
@@ -232,7 +232,7 @@ impl Cpu {
             // Jumps
             0x70 => {
                 // Jump if Overflow
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jo {:X}h", operand));
                 if self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -240,7 +240,7 @@ impl Cpu {
             }
             0x71 => {
                 // Jump if No Overflow
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jno {:X}h", operand));
                 if !self.flag(Flag::Overflow) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -248,7 +248,7 @@ impl Cpu {
             }
             0x72 => {
                 // Jump if Below
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jb {:X}h", operand));
                 // If CF is 1, then jump ("jump if carry")
                 if self.flag(Flag::Carry) {
@@ -257,7 +257,7 @@ impl Cpu {
             }
             0x73 => {
                 // JAE/JNC/JNB
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jae {:X}h", operand));
                 // Jump if CF is clear
                 if !self.flag(Flag::Carry) {
@@ -266,7 +266,7 @@ impl Cpu {
             }
             0x74 => {
                 // JE/JZ
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("je short {:X}h", operand));
                 // If zero flag is set, then jump
                 if self.flag(Flag::Zero) {
@@ -275,7 +275,7 @@ impl Cpu {
             }
             0x75 => {
                 // JNE/JNZ
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jnz short {:X}h", operand));
                 // If zero flag is not set, then jump
                 if !self.flag(Flag::Zero) {
@@ -284,7 +284,7 @@ impl Cpu {
             }
             0x76 => {
                 // JBE/JNA (jump if below or equal)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jbe short {:X}h", operand));
                 // If CF or ZF are set, jump
                 if self.flag(Flag::Carry) || self.flag(Flag::Zero) {
@@ -293,7 +293,7 @@ impl Cpu {
             }
             0x77 => {
                 // Jump if Above
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("ja {:X}h", operand));
                 // If CF is 0 AND ZF = 0, jump
                 if !self.flag(Flag::Carry) && !self.flag(Flag::Zero) {
@@ -302,7 +302,7 @@ impl Cpu {
             }
             0x78 => {
                 // JS (jump if sign)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("js {:X}h", operand));
                 if self.flag(Flag::Sign) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -310,7 +310,7 @@ impl Cpu {
             }
             0x79 => {
                 // JNS (jump if not sign)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jns {:X}h", operand));
                 if !self.flag(Flag::Sign) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -318,7 +318,7 @@ impl Cpu {
             }
             0x7A => {
                 // JP (jump if parity)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jp {:X}h", operand));
                 if self.flag(Flag::Parity) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -326,7 +326,7 @@ impl Cpu {
             }
             0x7B => {
                 // JNP (jump if not parity)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jnp {:X}h", operand));
                 if !self.flag(Flag::Parity) {
                     self.ip = self.ip.wrapping_add_signed(operand as i16);
@@ -334,7 +334,7 @@ impl Cpu {
             }
             0x7C => {
                 // JL/JNGE (jump if signed less-than)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jl {:X}h", operand));
                 // If SF != OF, jump
                 if self.flag(Flag::Sign) != self.flag(Flag::Overflow) {
@@ -343,7 +343,7 @@ impl Cpu {
             }
             0x7D => {
                 // JNL/JGE (jump if not signed less-than)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jnl {:X}h", operand));
                 // If SF == OF, jump
                 if self.flag(Flag::Sign) == self.flag(Flag::Overflow) {
@@ -352,7 +352,7 @@ impl Cpu {
             }
             0x7E => {
                 // JLE/JNG
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jle {:X}h", operand));
                 // If ZF or SF != OF
                 if self.flag(Flag::Zero) || (self.flag(Flag::Sign) != self.flag(Flag::Overflow)) {
@@ -361,7 +361,7 @@ impl Cpu {
             }
             0x7F => {
                 // JNLE/JG (jump if not less than or equal)
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jg {:X}h", operand));
                 // If not ZF and SF == OF
                 if !self.flag(Flag::Zero) && (self.flag(Flag::Sign) == self.flag(Flag::Overflow)) {
@@ -370,9 +370,9 @@ impl Cpu {
             }
             0x80 | 0x82 => {
                 // Does a lot of ALU ops on REG8/MEM8, IMMED8
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 let destination = self.read_operand(memory, &rm)?;
                 let op = AluOp::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!("{} {}, {:X}h", op, rm, immediate));
@@ -384,12 +384,12 @@ impl Cpu {
             0x81 | 0x83 => {
                 // 0x81: Does a lot of ALU ops on R/M16, IMMED16
                 // 0x83: Various ALU ops on r/m16, immed8
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let immediate = if opcode == 0x81 {
-                    self.fetch_next_word_and_advance_ip(memory)
+                    self.fetch_next_word_and_advance_ip(memory)?
                 } else {
-                    self.fetch_next_byte_and_advance_ip(memory) as i8 as i16 as u16
+                    self.fetch_next_byte_and_advance_ip(memory)? as i8 as i16 as u16
                 };
                 let destination = self.read_operand(memory, &rm)?;
                 let op = AluOp::try_from(parsed.reg_field)?;
@@ -431,7 +431,7 @@ impl Cpu {
             }
             0x87 => {
                 // XCHG REG16, R/M16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let first_reg = Reg16::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 self.print_instruction(&format_args!("xchg {}, {}", first_reg, rm));
@@ -444,7 +444,7 @@ impl Cpu {
             // MOVs
             0x88 => {
                 // Mov reg8/mem8, reg8
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let reg = Reg8::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
@@ -456,7 +456,7 @@ impl Cpu {
             }
             0x89 => {
                 // mov reg16/mem16, reg16
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let reg = Reg16::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
@@ -466,7 +466,7 @@ impl Cpu {
             }
             0x8A => {
                 // MOV REG8, R/M8
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let reg = Reg8::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
@@ -476,7 +476,7 @@ impl Cpu {
             }
             0x8B => {
                 // MOV REG16, R/M16
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let reg = Reg16::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
@@ -486,7 +486,7 @@ impl Cpu {
             }
             0x8C => {
                 // MOV r/m16, segment register
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 // 8088 ignores the high order bit of the reg field
                 let source_segment = SegmentReg::try_from(parsed.reg_field & 3)?;
@@ -498,7 +498,7 @@ impl Cpu {
             }
             0x8D => {
                 // LEA REG16,MEM16
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
@@ -514,7 +514,7 @@ impl Cpu {
             }
             0x8E => {
                 // MOV SEGREG, REG16/MEM16
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 // 8088 ignores the high order bit of the reg field
                 let dest_segment = SegmentReg::try_from(parsed.reg_field & 3)?;
@@ -526,7 +526,7 @@ impl Cpu {
             }
             0x8F => {
                 // POP R/M16
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 if parsed.reg_field != 0 {
                     // The register value is required to be 0
@@ -565,8 +565,8 @@ impl Cpu {
             }
             0x9A => {
                 // CALL FAR_PROC
-                let offset = self.fetch_next_word_and_advance_ip(memory);
-                let segment = self.fetch_next_word_and_advance_ip(memory);
+                let offset = self.fetch_next_word_and_advance_ip(memory)?;
+                let segment = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("call far {:04X}h:{:04X}h", segment, offset));
 
                 self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
@@ -598,16 +598,15 @@ impl Cpu {
             }
             0xA0 => {
                 // MOV AL, MEM8
-                let mem_addr = self.fetch_next_word_and_advance_ip(memory);
+                let mem_addr = self.fetch_next_word_and_advance_ip(memory)?;
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 self.print_instruction(&format_args!("mov al, [{}:{:04X}h]", seg, mem_addr));
-                let seg_addr = self.segment_reg(seg);
-                let mem_value = read_byte(memory, PhysAddr::new(seg_addr, mem_addr))?;
+                let mem_value = self.read_memory(memory, MemoryAccess::Read, seg, mem_addr)?;
                 self.set_reg(Reg8::Al, mem_value);
             }
             0xA1 => {
                 // MOV AX, MEM16
-                let mem_addr = self.fetch_next_word_and_advance_ip(memory);
+                let mem_addr = self.fetch_next_word_and_advance_ip(memory)?;
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 self.print_instruction(&format_args!("mov ax, [{}:{:04X}h]", seg, mem_addr));
                 let seg_addr = self.segment_reg(seg);
@@ -617,7 +616,7 @@ impl Cpu {
             }
             0xA2 => {
                 // MOV MEM8, AL
-                let mem_addr = self.fetch_next_word_and_advance_ip(memory);
+                let mem_addr = self.fetch_next_word_and_advance_ip(memory)?;
                 let al = self.reg(Reg8::Al);
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 let seg_addr = self.segment_reg(seg);
@@ -626,7 +625,7 @@ impl Cpu {
             }
             0xA3 => {
                 // MOV MEM16, AX
-                let mem_addr = self.fetch_next_word_and_advance_ip(memory);
+                let mem_addr = self.fetch_next_word_and_advance_ip(memory)?;
                 let ax = self.reg(Reg16::Ax);
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
                 let seg_addr = self.segment_reg(seg);
@@ -756,7 +755,7 @@ impl Cpu {
             }
             0xA8 => {
                 // TEST AL, IMMED8
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("test al, {:X}h", immediate));
                 let reg_val = self.reg(Reg8::Al);
                 let result = reg_val & immediate;
@@ -764,7 +763,7 @@ impl Cpu {
             }
             0xA9 => {
                 // TEST AX, IMMED16
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("test ax, {:X}h", immediate));
                 let reg_val = self.reg(Reg16::Ax);
                 let result = reg_val & immediate;
@@ -909,20 +908,20 @@ impl Cpu {
             // B0-B7: move an 8-bit immediate into an 8-bit register
             0xB0..=0xB7 => {
                 let reg = Reg8::try_from(opcode & 7)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("mov {}, {:X}h", reg, immediate));
                 self.set_reg(reg, immediate);
             }
             // B8-BF: move a 16-bit immediate into a 16-bit register
             0xB8..=0xBF => {
                 let reg = Reg16::try_from(opcode & 7)?;
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("mov {}, {:X}h", reg, immediate));
                 self.set_reg(reg, immediate);
             }
             0xC2 => {
                 // RET IMMED16 (intrasegment)
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("ret {:X}h", immediate));
                 self.ip = self.pop_from_stack(memory)?;
                 self.sp = self.sp.wrapping_add(immediate);
@@ -934,7 +933,7 @@ impl Cpu {
             }
             0xC4 => {
                 // LES: Load a far pointer into ES and a reg16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                     return Err(CpuError::UnsupportedRmField(parsed.rm_field));
@@ -948,7 +947,7 @@ impl Cpu {
             }
             0xC5 => {
                 // LDS: Load a far pointer into DS and a reg16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
                     return Err(CpuError::UnsupportedRmField(parsed.rm_field));
@@ -962,33 +961,33 @@ impl Cpu {
             }
             // MOV r/m8, imm8
             0xC6 => {
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 if parsed.reg_field != 0 {
                     // The register value is required to be 0
                     return Err(CpuError::UnsupportedRegisterField(opcode, parsed.reg_field));
                 }
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
 
                 self.print_instruction(&format_args!("mov {}, {}", rm, immediate));
                 self.write_operand(memory, &rm, immediate)?;
             }
             // MOV r/m16, imm16
             0xC7 => {
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 if parsed.reg_field != 0 {
                     // The register value is required to be 0
                     return Err(CpuError::UnsupportedRegisterField(opcode, parsed.reg_field));
                 }
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
 
                 self.print_instruction(&format_args!("mov {}, {:X}h", rm, immediate));
                 self.write_operand(memory, &rm, immediate)?;
             }
             0xCA => {
                 // Far return (pops IP *and* CS) + immed16
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("retf {:X}h", immediate));
                 let ip = self.pop_from_stack(memory)?;
                 let cs = self.pop_from_stack(memory)?;
@@ -1014,7 +1013,7 @@ impl Cpu {
             }
             0xCD => {
                 // INT
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("int {:X}h", operand));
                 return Ok(CpuStepResult::Interrupt {
                     vector: operand,
@@ -1043,7 +1042,7 @@ impl Cpu {
             0xD0 | 0xD2 => {
                 // 0xD0: Shift ops with R/M8, 1
                 // 0xD2: Shift ops with R/M8, CL
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!(
@@ -1066,7 +1065,7 @@ impl Cpu {
             0xD1 | 0xD3 => {
                 // 0xD1: Shift ops with R/M16, 1
                 // 0xD3: Shift ops with R/M16, CL
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!(
@@ -1088,7 +1087,7 @@ impl Cpu {
             }
             0xD4 => {
                 // AAM: ASCII Adjust after Multiply
-                let base = self.fetch_next_byte_and_advance_ip(memory);
+                let base = self.fetch_next_byte_and_advance_ip(memory)?;
                 if base == 0 {
                     return Ok(self.fault(0, context.start_ip));
                 }
@@ -1101,7 +1100,7 @@ impl Cpu {
             }
             0xD5 => {
                 // AAD: ASCII Adjust AX before Division
-                let base = self.fetch_next_byte_and_advance_ip(memory) as u16;
+                let base = self.fetch_next_byte_and_advance_ip(memory)? as u16;
                 self.print_instruction(&format_args!("aad {:X}h", base));
                 let al = self.reg(Reg8::Al) as u16;
                 let ah = self.reg(Reg8::Ah) as u16;
@@ -1120,7 +1119,7 @@ impl Cpu {
             }
             0xD8..=0xDF => {
                 // ESC: 8087 instruction
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 if let RegisterOrMemoryOperand::Memory(_, _) = rm {
                     // Perform dummy read of the word at that location
@@ -1129,7 +1128,7 @@ impl Cpu {
             }
             0xE0 => {
                 // LOOPNE rel8
-                let displacement = self.fetch_next_byte_and_advance_ip(memory);
+                let displacement = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("loopne {:X}h", displacement));
                 self.cx = self.cx.wrapping_sub(1);
                 if self.cx != 0 && !self.flag(Flag::Zero) {
@@ -1138,7 +1137,7 @@ impl Cpu {
             }
             0xE1 => {
                 // LOOPE rel8
-                let displacement = self.fetch_next_byte_and_advance_ip(memory);
+                let displacement = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("loope {:X}h", displacement));
                 self.cx = self.cx.wrapping_sub(1);
                 if self.cx != 0 && self.flag(Flag::Zero) {
@@ -1147,7 +1146,7 @@ impl Cpu {
             }
             0xE2 => {
                 // LOOP rel8
-                let displacement = self.fetch_next_byte_and_advance_ip(memory);
+                let displacement = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("loop {:X}h", displacement));
                 self.cx = self.cx.wrapping_sub(1);
                 if self.cx != 0 {
@@ -1156,7 +1155,7 @@ impl Cpu {
             }
             0xE3 => {
                 // JCXZ: Jump if CX is zero
-                let displacement = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let displacement = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jcxz {:X}h", displacement));
                 if self.cx == 0 {
                     self.ip = self.ip.wrapping_add_signed(displacement as i16);
@@ -1164,7 +1163,7 @@ impl Cpu {
             }
             0xE4 => {
                 // IN AL, imm8
-                let port = self.fetch_next_byte_and_advance_ip(memory);
+                let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("in al, {:X}h", port));
                 return Ok(CpuStepResult::PortRead8 {
                     port: port as u16,
@@ -1173,7 +1172,7 @@ impl Cpu {
             }
             0xE5 => {
                 // IN AX, imm8
-                let port = self.fetch_next_byte_and_advance_ip(memory);
+                let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("in ax, {:X}h", port));
                 return Ok(CpuStepResult::PortRead16 {
                     port: port as u16,
@@ -1182,7 +1181,7 @@ impl Cpu {
             }
             0xE6 => {
                 // OUT imm8, AL
-                let port = self.fetch_next_byte_and_advance_ip(memory);
+                let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("out {:X}h, al", port));
                 return Ok(CpuStepResult::PortWrite8 {
                     port: port as u16,
@@ -1191,7 +1190,7 @@ impl Cpu {
             }
             0xE7 => {
                 // OUT imm8, AX
-                let port = self.fetch_next_byte_and_advance_ip(memory);
+                let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("out {:X}h, ax", port));
                 return Ok(CpuStepResult::PortWrite16 {
                     port: port as u16,
@@ -1201,7 +1200,7 @@ impl Cpu {
             // CALL
             0xE8 => {
                 // Fetch 16-bit relative displacement
-                let displacement = self.fetch_next_word_and_advance_ip(memory);
+                let displacement = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("call {:X}h", displacement));
                 // Push the current IP - it now points after the entire CALL instruction
                 self.push_onto_stack(memory, self.ip)?;
@@ -1210,22 +1209,22 @@ impl Cpu {
             }
             0xE9 => {
                 // near relative JMP
-                let displacement = self.fetch_next_word_and_advance_ip(memory);
+                let displacement = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("jmp {:X}h", displacement));
                 // Add the displacement to IP with 16-bit wrapping
                 self.ip = self.ip.wrapping_add(displacement)
             }
             0xEA => {
                 // JMP FAR-LABEL
-                let offset = self.fetch_next_word_and_advance_ip(memory);
-                let segment = self.fetch_next_word_and_advance_ip(memory);
+                let offset = self.fetch_next_word_and_advance_ip(memory)?;
+                let segment = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("jmp {:04X}h:{:04X}h", segment, offset));
                 self.ip = offset;
                 self.set_segment_reg(SegmentReg::Cs, segment);
             }
             // JMP
             0xEB => {
-                let operand = self.fetch_next_byte_and_advance_ip(memory) as i8;
+                let operand = self.fetch_next_byte_and_advance_ip(memory)? as i8;
                 self.print_instruction(&format_args!("jmp {:X}h", operand));
                 self.ip = self.ip.wrapping_add_signed(operand as i16);
             }
@@ -1271,13 +1270,13 @@ impl Cpu {
             }
             0xF6 => {
                 // Does many things with REG8/MEM8(, IMMED8)
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
                 let operand = self.read_operand(memory, &rm)?;
                 match parsed.reg_field {
                     0b000 | 0b001 => {
                         // TEST R/M8, IMMED8
-                        let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                        let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                         self.print_instruction(&format_args!("test {}, {:X}h", rm, immediate));
                         let result = operand & immediate;
                         self.update_logic_flags(result);
@@ -1355,13 +1354,13 @@ impl Cpu {
             }
             0xF7 => {
                 // Does a lot of things! on REG16/MEM16 (and on IMMED16 for TEST only)
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let operand = self.read_operand(memory, &rm)?;
                 match parsed.reg_field {
                     0b000 | 0b001 => {
                         // TEST r/m 16, imm16
-                        let immediate = self.fetch_next_word_and_advance_ip(memory);
+                        let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                         self.print_instruction(&format_args!("test {}, {:X}h", rm, immediate));
                         let result = operand & immediate;
                         self.update_logic_flags(result);
@@ -1481,7 +1480,7 @@ impl Cpu {
             }
             // INC r/m8 or DEC r/m8
             0xFE => {
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
                 let is_inc = match parsed.reg_field {
                     0 => true,
@@ -1514,7 +1513,7 @@ impl Cpu {
             }
             0xFF => {
                 // Does a lot of things! on MEM16 and R/M16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 match parsed.reg_field {
                     0b000 => {

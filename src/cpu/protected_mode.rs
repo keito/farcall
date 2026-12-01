@@ -1,6 +1,9 @@
 use thiserror::Error;
 
-use crate::memory::{MemoryError, PhysAddr, read_buffer};
+use crate::{
+    cpu::MemoryAccess,
+    memory::{MemoryError, PhysAddr, read_buffer},
+};
 
 use super::Cpu;
 
@@ -37,6 +40,19 @@ impl SegmentDescriptor {
 
     pub(crate) fn is_writable_data(&self) -> bool {
         self.is_data() && (self.access & 0x2 != 0)
+    }
+
+    pub(crate) fn is_expand_down_data(&self) -> bool {
+        self.is_data() && (self.access & 0x04 != 0)
+    }
+
+    pub(super) fn can_access(&self, access: MemoryAccess) -> bool {
+        match access {
+            // Fetching must allow executeonly code and real mode CS access
+            MemoryAccess::Fetch => true,
+            MemoryAccess::Read => self.is_data() || self.is_readable_code(),
+            MemoryAccess::Write => self.is_writable_data(),
+        }
     }
 
     pub(crate) fn dpl(&self) -> u8 {

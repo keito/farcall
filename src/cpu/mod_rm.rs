@@ -67,7 +67,7 @@ impl Cpu {
                 // Memory without displacement
                 if fields.rm_field == 0b110 {
                     // Special case for direct memory [disp16]
-                    let word = self.fetch_next_word_and_advance_ip(memory);
+                    let word = self.fetch_next_word_and_advance_ip(memory)?;
                     let seg = segment_override.unwrap_or(SegmentReg::Ds);
                     Ok((seg, word))
                 } else {
@@ -78,7 +78,7 @@ impl Cpu {
                 // Memory with an 8-bit displacement
                 let (seg_reg, base_address) =
                     self.effective_address_base(fields.rm_field, segment_override)?;
-                let displacement = self.fetch_next_byte_and_advance_ip(memory);
+                let displacement = self.fetch_next_byte_and_advance_ip(memory)?;
                 Ok((
                     seg_reg,
                     base_address.wrapping_add_signed((displacement as i8) as i16),
@@ -88,7 +88,7 @@ impl Cpu {
                 // Memory with a 16-bit displacement
                 let (seg_reg, base_address) =
                     self.effective_address_base(fields.rm_field, segment_override)?;
-                let displacement = self.fetch_next_word_and_advance_ip(memory);
+                let displacement = self.fetch_next_word_and_advance_ip(memory)?;
                 Ok((
                     seg_reg,
                     base_address.wrapping_add_signed(displacement as i16),
@@ -132,7 +132,7 @@ impl Cpu {
     where
         R: GeneralReg + TryFrom<u8, Error = CpuError>,
     {
-        let fields = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+        let fields = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
 
         let reg = R::try_from(fields.reg_field)?;
         let rm = self.decode_rm_operand::<R>(memory, &fields, segment_override)?;

@@ -18,10 +18,10 @@ impl Cpu {
         memory: &mut [u8],
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
-        let second_opcode = self.fetch_next_byte_and_advance_ip(memory);
+        let second_opcode = self.fetch_next_byte_and_advance_ip(memory)?;
         match second_opcode {
             0x01 => {
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 match parsed.reg_field {
                     0..=3 => {
                         // /0 SGDT - Store Global Descriptor Table Register
@@ -208,15 +208,15 @@ impl Cpu {
             }
             0x68 => {
                 // 286: PUSH imm16
-                let operand = self.fetch_next_word_and_advance_ip(memory);
+                let operand = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("push {:X}h", operand));
                 self.push_onto_stack(memory, operand)?;
             }
             0x69 => {
                 // IMUL r16, r/m16, imm16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                let immediate = self.fetch_next_word_and_advance_ip(memory);
+                let immediate = self.fetch_next_word_and_advance_ip(memory)?;
                 let source = self.read_operand(memory, &rm)?;
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
 
@@ -229,15 +229,15 @@ impl Cpu {
             }
             0x6A => {
                 // 286: PUSH imm8
-                let operand = self.fetch_next_byte_and_advance_ip(memory);
+                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("push {:X}h", operand));
                 self.push_onto_stack(memory, operand as i8 as u16)?;
             }
             0x6B => {
                 // 286: IMUL r16, r/m16, imm8
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 let source = self.read_operand(memory, &rm)?;
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
 
@@ -389,10 +389,10 @@ impl Cpu {
             }
             0xC0 => {
                 // 286: Shift/rotate an 8-bit operand by an immediate count
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("{} {}, {}", op, rm, immediate));
 
                 let operand = self.read_operand(memory, &rm)?;
@@ -404,10 +404,10 @@ impl Cpu {
             }
             0xC1 => {
                 // 286: Shift/rotate a 16-bit operand by an immediate count
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory));
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 let op = ShiftOp::try_from(parsed.reg_field)?;
-                let immediate = self.fetch_next_byte_and_advance_ip(memory);
+                let immediate = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("{} {}, {}", op, rm, immediate));
 
                 let operand = self.read_operand(memory, &rm)?;
@@ -419,8 +419,8 @@ impl Cpu {
             }
             0xC8 => {
                 // ENTER imm16, imm8
-                let dyn_storage_size = self.fetch_next_word_and_advance_ip(memory);
-                let nesting_level = self.fetch_next_byte_and_advance_ip(memory) & 0x1F;
+                let dyn_storage_size = self.fetch_next_word_and_advance_ip(memory)?;
+                let nesting_level = self.fetch_next_byte_and_advance_ip(memory)? & 0x1F;
                 self.print_instruction(&format_args!(
                     "enter {}, {}",
                     dyn_storage_size, nesting_level

@@ -26,6 +26,7 @@ mod leave;
 mod lmsw;
 mod logic_modrm;
 mod memory_access;
+mod memory_reader;
 mod movs;
 mod mul;
 mod neg;
@@ -1730,7 +1731,9 @@ fn fetch_word_reads_little_endian_and_advances_ip() {
     cpu.ip = 2;
     let memory = [0xAA, 0xBB, 0x34, 0x12, 0xCC];
 
-    let word = cpu.fetch_next_word_and_advance_ip(&memory);
+    let word = cpu
+        .fetch_next_word_and_advance_ip(&memory)
+        .expect("fetching a word from backed real-mode memory should succeed");
 
     assert_eq!(word, 0x1234);
     assert_eq!(cpu.ip, 4);

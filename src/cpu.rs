@@ -1,5 +1,6 @@
 use crate::memory::{
-    MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_segmented_word, write_segmented_word,
+    MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_byte, read_segmented_word,
+    write_segmented_word,
 };
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
@@ -65,6 +66,8 @@ pub(crate) enum CpuError {
     UnsupportedShiftOp(u8),
     #[error("Protected mode not implemented")]
     ProtectedModeNotImplemented,
+    #[error("Segmented access fault")]
+    SegmentedAccessFault,
 }
 
 pub(crate) enum PortReadDest8 {
@@ -148,6 +151,12 @@ impl SegmentState {
     pub(crate) fn from_null_segment(value: u16) -> SegmentState {
         SegmentState { value, cache: None }
     }
+}
+
+enum MemoryAccess {
+    Read,
+    Write,
+    Fetch,
 }
 
 impl Cpu {
@@ -320,7 +329,7 @@ impl Cpu {
         let mut rep_prefix = None;
 
         loop {
-            byte = self.fetch_next_byte_and_advance_ip(memory);
+            byte = self.fetch_next_byte_and_advance_ip(memory)?;
 
             // Check for segment override prefix
             let prefix_segment = match byte {
@@ -346,8 +355,8 @@ impl Cpu {
 
         let context = InstructionContext {
             start_ip: instruction_ip,
-            segment_override: segment_override,
-            rep_prefix: rep_prefix,
+            segment_override,
+            rep_prefix,
         };
 
         match byte {
@@ -444,25 +453,64 @@ impl Cpu {
         Ok(value)
     }
 
-    fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> u8 {
-        let phys_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Cs), self.ip);
-        let byte = memory[phys_addr.as_usize()];
+    // TODO: Make this support words as well
+    fn read_memory(
+        &self,
+        memory: &[u8],
+        access: MemoryAccess,
+        segment: SegmentReg,
+        offset: u16,
+    ) -> Result<u8, CpuError> {
+        let state = match segment {
+            SegmentReg::Cs => &self.cs,
+            SegmentReg::Ds => &self.ds,
+            SegmentReg::Ss => &self.ss,
+            SegmentReg::Es => &self.es,
+        };
+        let Some(cache) = state.cache.as_ref() else {
+            // TODO: Need to deliver to guest
+            return Err(CpuError::SegmentedAccessFault);
+        };
+
+        if self.model == CpuModel::I80286 {
+            // Limit and permission checks
+            let within_limit = if cache.is_expand_down_data() {
+                offset > cache.limit
+            } else {
+                offset <= cache.limit
+            };
+            if !within_limit {
+                return Err(CpuError::SegmentedAccessFault);
+            }
+            if !cache.can_access(access) {
+                return Err(CpuError::SegmentedAccessFault);
+            }
+        }
+
+        let phys_addr = cache.base + u32::from(offset);
+        let byte = read_byte(memory, PhysAddr::from_u32(phys_addr))?;
+
+        Ok(byte)
+    }
+
+    fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
+        let byte = self.read_memory(memory, MemoryAccess::Fetch, SegmentReg::Cs, self.ip)?;
 
         if self.verbosity > 1 {
             self.instruction_bytes.push(byte);
         }
 
         self.ip = self.ip.wrapping_add(1);
-        byte
+        Ok(byte)
     }
 
-    fn fetch_next_word_and_advance_ip(&mut self, memory: &[u8]) -> u16 {
+    fn fetch_next_word_and_advance_ip(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
         // The next byte is the low-order byte (little endian)
-        let lob = self.fetch_next_byte_and_advance_ip(memory);
+        let lob = self.fetch_next_byte_and_advance_ip(memory)?;
         // The next byte is the high-order byte
-        let hob = self.fetch_next_byte_and_advance_ip(memory);
+        let hob = self.fetch_next_byte_and_advance_ip(memory)?;
 
-        u16::from_le_bytes([lob, hob])
+        Ok(u16::from_le_bytes([lob, hob]))
     }
 
     /// Implements shared functionality for subtracting an 8-bit rhs
