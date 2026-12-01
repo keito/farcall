@@ -1,4 +1,7 @@
-use crate::registers::{Reg8, Reg16, SegmentReg};
+use crate::{
+    cpu::SegmentState,
+    registers::{Reg8, Reg16, SegmentReg},
+};
 
 use super::{
     AluOp, Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
@@ -1206,8 +1209,19 @@ impl Cpu {
                 let offset = self.fetch_next_word_and_advance_ip(memory)?;
                 let segment = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("jmp {:04X}h:{:04X}h", segment, offset));
+
+                match self.model {
+                    CpuModel::I80286 if self.is_protected_mode() => {
+                        let descriptor =
+                            self.validate_cs_load(memory, segment, self.cpl(), offset)?;
+                        self.cs = SegmentState::from_protected_mode_descriptor(segment, descriptor);
+                    }
+                    CpuModel::I8088 | CpuModel::I80286 => {
+                        self.set_segment_reg(SegmentReg::Cs, segment);
+                    }
+                }
+
                 self.ip = offset;
-                self.set_segment_reg(SegmentReg::Cs, segment);
             }
             // JMP
             0xEB => {
@@ -1609,7 +1623,7 @@ impl Cpu {
         } else {
             offset_addr
                 .checked_add(2)
-                .ok_or(CpuFault::GeneralProtection)?
+                .ok_or_else(|| CpuFault::GeneralProtection(0))?
         };
         let segment = self.read_memory(memory, MemoryAccess::Read, segment_reg, second_offset)?;
         Ok(FarPointer { segment, offset })

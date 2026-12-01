@@ -58,26 +58,6 @@ fn gdt_lookup_all_null_selectors_return_none_without_table_or_memory_access() {
 }
 
 #[test]
-fn gdt_lookup_ldt_selectors_report_unsupported_before_bounds_or_memory_checks() {
-    for index_bits in [0x0000, 0x0008, 0x1230, 0xFFF8] {
-        for rpl in 0..=3 {
-            let selector = index_bits | 0x0004 | rpl;
-            for limit in [0, 0xFFFF] {
-                let cpu = setup(0xFFFFFF, limit);
-                match cpu.lookup_gdt_descriptor(&[], selector) {
-                    Err(DescriptorLookupError::LdtNotImplemented(actual)) => {
-                        assert_eq!(actual, selector)
-                    }
-                    _ => panic!(
-                        "selector={selector:04X}: expected LDT unsupported, including for 0004h..0007h"
-                    ),
-                }
-            }
-        }
-    }
-}
-
-#[test]
 fn gdt_lookup_uses_relocated_physical_base_including_unaligned_and_high_addresses() {
     // Each selected entry occupies base+8..base+15. The last case ends at
     // FFFFFh exactly; an entry may also cross a physical 64 KiB boundary.

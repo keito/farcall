@@ -70,8 +70,10 @@ pub(crate) enum CpuError {
 
 #[derive(Error, Debug)]
 pub(crate) enum CpuFault {
-    #[error("Segmented access fault")]
-    GeneralProtection,
+    #[error("Segmented access fault (error code: {0:#06X})")]
+    GeneralProtection(u16),
+    #[error("Segment not present (error code: {0:#06X})")]
+    SegmentNotPresent(u16),
     #[error("Undefined Opcode")]
     UndefinedOpcode,
 }
@@ -382,7 +384,7 @@ impl Cpu {
         }();
 
         match result {
-            Err(CpuError::Fault(CpuFault::GeneralProtection)) => {
+            Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
                 return Ok(self.fault(13, instruction_ip));
             }
             Err(CpuError::Fault(CpuFault::UndefinedOpcode)) => {
@@ -479,14 +481,14 @@ impl Cpu {
         };
 
         let Some(cache) = state.cache.as_ref() else {
-            return Err(CpuFault::GeneralProtection.into());
+            return Err(CpuFault::GeneralProtection(0).into());
         };
 
         if self.model == CpuModel::I80286 {
             // Reject words that cross the boundary at 0xFFFF
             let last_offset = u32::from(offset) + size as u32 - 1;
             if last_offset > 0xFFFF {
-                return Err(CpuFault::GeneralProtection.into());
+                return Err(CpuFault::GeneralProtection(0).into());
             }
 
             // Limit and permission checks
@@ -496,11 +498,11 @@ impl Cpu {
                 last_offset <= u32::from(cache.limit)
             };
             if !within_limit {
-                return Err(CpuFault::GeneralProtection.into());
+                return Err(CpuFault::GeneralProtection(0).into());
             }
 
             if !cache.can_access(access) {
-                return Err(CpuFault::GeneralProtection.into());
+                return Err(CpuFault::GeneralProtection(0).into());
             }
         }
 
@@ -558,7 +560,7 @@ impl Cpu {
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
         // If the instruction fetch previously wrapped, we generate a fault on the 286
         if self.model == CpuModel::I80286 && self.instruction_fetch_wrapped {
-            return Err(CpuFault::GeneralProtection.into());
+            return Err(CpuFault::GeneralProtection(0).into());
         }
 
         let byte = self.read_memory(memory, MemoryAccess::Fetch, SegmentReg::Cs, self.ip)?;

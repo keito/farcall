@@ -30,7 +30,7 @@ fn install(cpu: &mut Cpu, segment: SegmentReg, base: u32, limit: u16, access: u8
 
 fn assert_access_fault<T: std::fmt::Debug>(result: Result<T, CpuError>) {
     assert!(
-        matches!(result, Err(CpuError::Fault(CpuFault::GeneralProtection))),
+        matches!(result, Err(CpuError::Fault(CpuFault::GeneralProtection(0)))),
         "expected a segment-access fault, got {result:?}"
     );
 }

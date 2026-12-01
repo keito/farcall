@@ -1,8 +1,9 @@
 use thiserror::Error;
 
 use crate::{
-    cpu::MemoryAccess,
+    cpu::{CpuError, CpuFault, MemoryAccess},
     memory::{MemoryError, PhysAddr, read_buffer},
+    registers::SegmentReg,
 };
 
 use super::Cpu;
@@ -66,27 +67,20 @@ impl SegmentDescriptor {
 
 #[derive(Debug, Error)]
 pub(crate) enum DescriptorLookupError {
-    #[error("LDT not implemented for selector: {0:#06X}")]
-    LdtNotImplemented(u16),
     #[error("Outside GDT limit for selector: {0:#06X}")]
     OutsideGdtLimit(u16),
     #[error(transparent)]
     Memory(#[from] MemoryError),
 }
 
-#[derive(Debug, Error)]
-pub(crate) enum SegmentLoadError {
-    #[error(transparent)]
-    DescriptorLookup(#[from] DescriptorLookupError),
-    #[error("General Protection Fault for selector {selector:#06X}")]
-    GeneralProtection { selector: u16 },
-    #[error("Segment not present: {selector:#06X}")]
-    SegmentNotPresent { selector: u16 },
-    #[error("Stack Segment Fault: {selector:#06X}")]
-    StackSegmentFault { selector: u16 },
-}
-
 impl Cpu {
+    pub(crate) fn cpl(&self) -> u8 {
+        // TODO: Upon entering protected mode, this is not always valid.
+        // So we need to track a flag to check if we've set a CS after we've entered PE
+        // If not, we should return 0
+        (self.segment_reg(SegmentReg::Cs) & 0b11) as u8
+    }
+
     pub(crate) fn lookup_gdt_descriptor(
         &self,
         memory: &[u8],
@@ -99,7 +93,7 @@ impl Cpu {
 
         // Read TI bit
         if selector & 0x0004 != 0 {
-            return Err(DescriptorLookupError::LdtNotImplemented(selector));
+            panic!("LDT not implemented");
         }
 
         // Read index
@@ -121,67 +115,51 @@ impl Cpu {
         Ok(Some(SegmentDescriptor::decode(bytes)))
     }
 
-    fn validate_ds_es_load(
+    pub(crate) fn is_protected_mode(&self) -> bool {
+        self.msw & 0b1 != 0
+    }
+
+    pub(crate) fn validate_cs_load(
         &self,
         memory: &[u8],
         selector: u16,
         cpl: u8,
-    ) -> Result<Option<SegmentDescriptor>, SegmentLoadError> {
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
-            return Ok(None);
+        offset: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        let descriptor = match self.lookup_gdt_descriptor(memory, selector) {
+            Err(DescriptorLookupError::OutsideGdtLimit(_)) => {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+            }
+            Err(DescriptorLookupError::Memory(err)) => return Err(CpuError::MemoryError(err)),
+            Ok(Some(descriptor)) => descriptor,
+            Ok(None) => return Err(CpuFault::GeneralProtection(0))?,
         };
 
-        // Reject descriptors that are neither data nor readable code
-        if !descriptor.is_data() && !descriptor.is_readable_code() {
-            return Err(SegmentLoadError::GeneralProtection { selector });
+        if !descriptor.is_code() {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
         }
 
-        if !descriptor.is_conforming_code() {
-            // Data or non-conforming code
-            // DPL must be at least both CPL and the selector's RPL
+        let dpl = descriptor.dpl();
+        if descriptor.is_conforming_code() {
+            // DPL <= CPL
+            if dpl > cpl {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+            }
+        } else {
+            // DPL == CPL and RPL <= CPL
             let rpl = (selector & 0x3) as u8;
-            let dpl = descriptor.dpl();
-            if dpl < cpl || dpl < rpl {
-                return Err(SegmentLoadError::GeneralProtection { selector });
+            if dpl != cpl || rpl > cpl {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
             }
         }
 
         if !descriptor.is_present() {
-            return Err(SegmentLoadError::SegmentNotPresent { selector });
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC))?;
         }
 
-        Ok(Some(descriptor))
-    }
-
-    fn validate_ss_load(
-        &self,
-        memory: &[u8],
-        selector: u16,
-        cpl: u8,
-    ) -> Result<SegmentDescriptor, SegmentLoadError> {
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
-            return Err(SegmentLoadError::GeneralProtection { selector });
-        };
-
-        // Selector's RPL must equal CPL
-        let rpl = (selector & 0x3) as u8;
-        if rpl != cpl {
-            return Err(SegmentLoadError::GeneralProtection { selector });
-        }
-
-        // Descriptor must be writable data
-        if !descriptor.is_writable_data() {
-            return Err(SegmentLoadError::GeneralProtection { selector });
-        }
-
-        // Descriptor's DPL must equal CPL
-        if descriptor.dpl() != cpl {
-            return Err(SegmentLoadError::GeneralProtection { selector });
-        }
-
-        // Descriptor must be present; otherwise, stack-segment fault, vector 12
-        if !descriptor.is_present() {
-            return Err(SegmentLoadError::StackSegmentFault { selector });
+        // Check Destination offset <= descriptor limit
+        if offset > descriptor.limit {
+            return Err(CpuFault::GeneralProtection(0))?;
         }
 
         Ok(descriptor)

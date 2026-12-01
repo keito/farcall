@@ -1353,7 +1353,7 @@ fn i286_push_onto_stack_preserves_sp_and_memory_on_segment_limit_fault() {
 
         assert!(matches!(
             cpu.push_onto_stack(&mut memory, 0x1234),
-            Err(CpuError::Fault(CpuFault::GeneralProtection))
+            Err(CpuError::Fault(CpuFault::GeneralProtection(0)))
         ));
 
         assert_eq!(cpu.sp, initial_sp, "a rejected push must not consume space");
