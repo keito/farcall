@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // 286 SGDT (0F 01 /0) and LGDT (0F 01 /2), in real mode.
 // The six-byte operand is limit16, base24, and one extra byte. LGDT ignores
@@ -12,8 +13,18 @@ use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -28,7 +39,10 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x2345, 0x3456, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020,
     ];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.msw = 0xFFFE; // PE=0; MP, EM, and TS must be preserved.
     cpu.flags = 0x0FD7;
@@ -290,7 +304,10 @@ fn i286_sgdt_and_lgdt_truncated_operands_report_host_memory_errors() {
         let required = if load { 5 } else { 6 };
         for available in 0..required {
             let (mut cpu, _) = setup(&[]);
-            [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0, 0, 0, 0];
+            cpu.set_segment_reg(SegmentReg::Cs, 0);
+            cpu.set_segment_reg(SegmentReg::Ds, 0);
+            cpu.set_segment_reg(SegmentReg::Es, 0);
+            cpu.set_segment_reg(SegmentReg::Ss, 0);
             cpu.ip = 0;
             let mut memory = vec![0xCC; 0x0200 + available];
             memory[..5].copy_from_slice(&[0x0F, 0x01, if load { 0x16 } else { 0x06 }, 0x00, 0x02]);
@@ -326,7 +343,10 @@ fn i286_sgdt_and_lgdt_consume_exact_opcode_modrm_and_displacement_bytes() {
                     .chain(operand[1..].iter().copied())
                     .collect();
                 let (mut cpu, _) = setup(&[]);
-                [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0, 0, 0, 0];
+                cpu.set_segment_reg(SegmentReg::Cs, 0);
+                cpu.set_segment_reg(SegmentReg::Ds, 0);
+                cpu.set_segment_reg(SegmentReg::Es, 0);
+                cpu.set_segment_reg(SegmentReg::Ss, 0);
                 cpu.si = 0x0200;
                 cpu.bp = 0x0210;
                 cpu.ip = 0x4000 - instruction.len() as u16;
@@ -411,7 +431,10 @@ fn i286_sgdt_and_lgdt_register_operand_ud_entry_and_iret_preserve_the_restart_ad
         cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
         // Real-mode exception frame is IP, CS, FLAGS, with no error word.
         expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
-        assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));
+        assert_eq!(
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+            (0x5000, 0x0400, 0x07FA)
+        );
         assert_eq!(cpu.flags, 0x0CD7);
         assert!(memory == expected_memory);
 

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // Intel SDM, Architecture Compatibility, PUSH SP: the 8088 pushes the
 // decremented SP; the 286 pushes the original SP. Both decrement SP by two.
@@ -46,13 +47,25 @@ fn check_push_sp(
         for initial_flags in [0x0002, 0x0FD7] {
             [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
                 [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-            [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x1000, 0x2000, 0x3000, 0x4000];
+            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
             cpu.sp = initial_sp;
             cpu.ip = 0x0100;
             cpu.flags = initial_flags;
             let other_registers = [
-                cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss,
-                cpu.es,
+                cpu.ax,
+                cpu.cx,
+                cpu.dx,
+                cpu.bx,
+                cpu.bp,
+                cpu.si,
+                cpu.di,
+                cpu.segment_reg(SegmentReg::Cs),
+                cpu.segment_reg(SegmentReg::Ds),
+                cpu.segment_reg(SegmentReg::Ss),
+                cpu.segment_reg(SegmentReg::Es),
             ];
             let mut memory = vec![0xCC; 0x50000];
             memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
@@ -68,8 +81,17 @@ fn check_push_sp(
             assert_eq!(cpu.flags, initial_flags, "PUSH preserves every flag");
             assert_eq!(
                 [
-                    cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss,
-                    cpu.es,
+                    cpu.ax,
+                    cpu.cx,
+                    cpu.dx,
+                    cpu.bx,
+                    cpu.bp,
+                    cpu.si,
+                    cpu.di,
+                    cpu.segment_reg(SegmentReg::Cs),
+                    cpu.segment_reg(SegmentReg::Ds),
+                    cpu.segment_reg(SegmentReg::Ss),
+                    cpu.segment_reg(SegmentReg::Es),
                 ],
                 other_registers
             );

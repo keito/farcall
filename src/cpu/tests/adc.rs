@@ -1,9 +1,20 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss,
-        cpu.es,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Es),
     ]
 }
 
@@ -135,7 +146,8 @@ fn check_memory(opcode: u8, mut cpu: Cpu, instruction: &[u8], address: usize, hi
     let mut memory = vec![0xCC; 0x100000];
     for (i, &byte) in instruction.iter().enumerate() {
         let offset = cpu.ip.wrapping_add(i as u16);
-        memory[((usize::from(cpu.cs) << 4) + usize::from(offset)) & 0xFFFFF] = byte;
+        memory[((usize::from(cpu.segment_reg(SegmentReg::Cs)) << 4) + usize::from(offset))
+            & 0xFFFFF] = byte;
     }
     memory[address] = 1;
     if word {
@@ -182,7 +194,10 @@ fn adc_memory_direction_addressing_and_segment_overrides() {
                 (Some(0x3E), 0x20000),
             ] {
                 let mut cpu = Cpu::new(CpuModel::I8088, 0);
-                [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x1000, 0x2000, 0x3000, 0x4000];
+                cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+                cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+                cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+                cpu.set_segment_reg(SegmentReg::Es, 0x4000);
                 [cpu.bx, cpu.si, cpu.bp, cpu.di] = [0x0100, 0x0020, 0x0300, 0x0040];
                 cpu.ip = 0x0800;
                 let mut instruction = Vec::new();
@@ -210,8 +225,8 @@ fn adc_wraps_instruction_fetch_operand_offsets_and_physical_addresses() {
                 (0xFFFF, 0x0020, 0x00010, 0x00011),
             ] {
                 let mut cpu = Cpu::new(CpuModel::I8088, 0);
-                cpu.cs = 0x1000;
-                cpu.es = segment;
+                cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+                cpu.set_segment_reg(SegmentReg::Es, segment);
                 cpu.ip = ip;
                 let [low, high] = offset.to_le_bytes();
                 let modrm = if opcode & 1 == 0 { 0x26 } else { 0x06 };

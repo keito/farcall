@@ -1,11 +1,12 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.cs = 0x1000;
-    cpu.ds = 0x2000;
-    cpu.ss = 0x3000;
-    cpu.es = 0x4000;
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
     cpu.ip = 0x0100;
     cpu.ax = 0xA55A;
     cpu.bx = 0x0200;
@@ -24,7 +25,12 @@ fn step(cpu: &mut Cpu, memory: &mut [u8]) {
 }
 
 fn segments(cpu: &Cpu) -> [u16; 4] {
-    [cpu.cs, cpu.ds, cpu.ss, cpu.es]
+    [
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Es),
+    ]
 }
 
 #[test]
@@ -132,7 +138,7 @@ fn check_mod_rm_mov(opcode: u8) {
         memory[0x10000 + offset..0x10002 + offset].copy_from_slice(&[0x73, 0xE2]);
         let mut expected = memory.clone();
         let mut expected_ax = cpu.ax;
-        let mut expected_es = cpu.es;
+        let mut expected_es = cpu.segment_reg(SegmentReg::Es);
         match opcode {
             0x8A => expected_ax = 0xA573, // MOV AL, [CS:...]
             0x8E => expected_es = 0xE273, // MOV ES, [CS:...]
@@ -223,14 +229,14 @@ fn prefix_on_register_only_instruction_does_not_leak_into_next_memory_access() {
 fn lea_still_returns_only_the_offset_without_reading_memory() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.flags = 0x0FD7;
-    cpu.ds = 0x2000;
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
     let mut memory = [0x2E, 0x8D, 0x06, 0xFF, 0xFF]; // LEA AX, [FFFFh]
     step(&mut cpu, &mut memory);
     assert_eq!(cpu.ax, 0xFFFF, "no data exists at this offset");
     assert_eq!(cpu.ip, 5);
     assert_eq!(cpu.flags, 0x0FD7);
-    assert_eq!(cpu.ds, 0x2000);
-    assert_eq!(cpu.cs, 0);
+    assert_eq!(cpu.segment_reg(SegmentReg::Ds), 0x2000);
+    assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0);
 }
 
 #[test]
@@ -280,7 +286,7 @@ fn instruction_fetch_wraps_ip_between_prefix_opcode_and_offset_bytes() {
         step(&mut cpu, &mut memory);
         assert_eq!(cpu.ax, 0xA573);
         assert_eq!(cpu.ip, next);
-        assert_eq!(cpu.cs, 0x1000);
+        assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0x1000);
         assert_eq!(cpu.flags, 0x0FD7);
     }
 }
@@ -288,9 +294,9 @@ fn instruction_fetch_wraps_ip_between_prefix_opcode_and_offset_bytes() {
 #[test]
 fn cs_word_store_wraps_at_the_twenty_bit_bus_boundary() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.cs = 0xFFFF;
+    cpu.set_segment_reg(SegmentReg::Cs, 0xFFFF);
     cpu.ip = 0x0100;
-    cpu.ds = 0x2000;
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
     cpu.ax = 0xA55A;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x100000];
@@ -309,7 +315,7 @@ fn cs_word_store_wraps_at_the_twenty_bit_bus_boundary() {
 #[test]
 fn failed_cs_access_does_not_leave_an_override_on_the_next_instruction() {
     let (mut cpu, mut memory) = setup(&[0x2E, 0xA0, 0x00, 0x02, 0xA0, 0x00, 0x02]);
-    cpu.ds = 0;
+    cpu.set_segment_reg(SegmentReg::Ds, 0);
     memory.truncate(0x10200); // Instruction fetch succeeds; CS:0200 is missing.
     memory[0x0200] = 0x19;
     let original = memory.clone();

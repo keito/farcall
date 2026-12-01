@@ -2,6 +2,7 @@ use super::{
     BiosKeyboard, CgaVideo, Cpu, CpuModel, Dma, Fdc, KeyboardInputMode, LoadMode, Machine,
     MachineStepResult, PcKeyboard, Pic, Pit, Ppi,
 };
+use crate::registers::SegmentReg;
 
 // Test complete guest instructions through Machine: INSB's input value arrives
 // after CPU decoding, so these tests do not prescribe a port-event API.
@@ -17,8 +18,18 @@ const INPUT_BYTES: [u8; 7] = [0xA5, 0xB6, 0xC7, 0xD8, 0xE9, 0xFA, 0x0B];
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -57,12 +68,10 @@ fn machine_for(instruction: &[u8]) -> Machine {
     ] = [
         0x5A3C, 0x2345, 0x0021, 0x3456, 0x0800, 0x4567, 0x6789, 0x0200,
     ];
-    [
-        machine.cpu.cs,
-        machine.cpu.ds,
-        machine.cpu.es,
-        machine.cpu.ss,
-    ] = [0x1000, 0x2000, 0x3000, 0x4000];
+    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    machine.cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+    machine.cpu.set_segment_reg(SegmentReg::Ss, 0x4000);
     machine.cpu.ip = 0x0100;
     machine.memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     machine
@@ -81,7 +90,8 @@ fn check_input(machine: &mut Machine, value: u8, final_di: u16, final_cx: u16, f
     expected_registers[7] = final_di;
     let flags = machine.cpu.flags;
     let mut expected_memory = machine.memory.clone();
-    let address = usize::from(machine.cpu.es) * 16 + usize::from(machine.cpu.di);
+    let address =
+        usize::from(machine.cpu.segment_reg(SegmentReg::Es)) * 16 + usize::from(machine.cpu.di);
     expected_memory[address] = value;
 
     step(machine);
@@ -190,7 +200,7 @@ fn i286_insb_consumes_only_its_opcode_and_writes_only_one_destination_byte() {
         let instruction: Vec<u8> = prefixes.iter().copied().chain([0x6C]).collect();
         let mut machine = machine_for(&[]);
         machine.cpu.ip = 0x4000 - instruction.len() as u16;
-        machine.cpu.es = 0;
+        machine.cpu.set_segment_reg(SegmentReg::Es, 0);
         machine.memory.truncate(0x14000);
         machine.memory[0x10000 + usize::from(machine.cpu.ip)..].copy_from_slice(&instruction);
         machine.write_port8(0x21, 0x80).unwrap();
@@ -199,10 +209,10 @@ fn i286_insb_consumes_only_its_opcode_and_writes_only_one_destination_byte() {
     }
 
     let mut machine = machine_for(&[0x6C]);
-    machine.cpu.es = 0;
+    machine.cpu.set_segment_reg(SegmentReg::Es, 0);
     machine.cpu.di = 0x13FF;
     machine.memory.truncate(0x1400); // Move code to CS=0; last byte is the destination.
-    machine.cpu.cs = 0;
+    machine.cpu.set_segment_reg(SegmentReg::Cs, 0);
     machine.memory[0x0100] = 0x6C;
     machine.write_port8(0x21, 0xA5).unwrap();
     check_input(&mut machine, 0xA5, 0x1400, 0x2345, 0x0101);

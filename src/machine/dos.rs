@@ -4,7 +4,7 @@ use crate::{
     cpu::{Cpu, Flag},
     machine::{BiosKeyboard, CgaVideo, InterruptResult, MachineStepResult},
     memory::{MemoryError, SegmentedAddr, read_buffer, read_byte, validate_buffer, write_buffer},
-    registers::{Reg8, Reg16},
+    registers::{Reg8, Reg16, SegmentReg},
 };
 
 pub(super) struct Dos {
@@ -196,7 +196,7 @@ impl Dos {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, DosError> {
-        let mut segmented_addr = SegmentedAddr::new(cpu.ds, cpu.dx);
+        let mut segmented_addr = SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx);
         let mut buf = vec![];
         let mut found_dollar = false;
         for _ in 0..memory.len() {
@@ -298,7 +298,8 @@ impl Dos {
                 "Unsupported resource".to_string(),
             ));
         }
-        let dest_buffer = normalize_addr(SegmentedAddr::new(cpu.ds, cpu.dx));
+        let dest_buffer =
+            normalize_addr(SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
         // Limit size of write to 0x10000 - offset
         let max_bytes = (cpu.cx as usize).min(0x10000 - dest_buffer.offset as usize);
         validate_buffer(memory, dest_buffer.to_physical(), max_bytes)?;
@@ -325,7 +326,7 @@ impl Dos {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, DosError> {
-        let start_pos = normalize_addr(SegmentedAddr::new(cpu.ds, cpu.dx));
+        let start_pos = normalize_addr(SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
         // Limit size of write to 0x10000 - offset
         let num_bytes = (cpu.cx as usize).min(0x10000 - start_pos.offset as usize);
         let dest = cpu.bx;

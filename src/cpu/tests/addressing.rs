@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 fn address_test_cpu() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -18,8 +19,18 @@ fn address_test_cpu() -> Cpu {
 // AX, CX, DX, BX, SP, BP, SI, DI, ES, CS, SS, DS.
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -34,7 +45,7 @@ fn assert_memory_form(mod_rm: u8, displacement: &[u8], address: u16, word: bool)
     };
     for &opcode in opcodes {
         let mut cpu = address_test_cpu();
-        cpu.es = if opcode == 0x8C { 0xBEEF } else { 0 };
+        cpu.set_segment_reg(SegmentReg::Es, if opcode == 0x8C { 0xBEEF } else { 0 });
         let mut expected_registers = registers(&cpu);
         let mut memory = vec![0xCC; 0x10000];
         memory[0x0100] = opcode;

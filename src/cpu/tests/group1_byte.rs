@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // Expected flags are literal x86 flag bits, not computed by CPU helpers.
 // (initial operand, immediate, result, CF/PF/AF/ZF/SF/OF)
@@ -6,8 +7,18 @@ type Case = (u8, u8, u8, u16);
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -195,8 +206,8 @@ fn immediate_follows_displacement_and_memory_uses_segments_and_wrapping() {
             cpu.ip = 0x0100;
             cpu.si = 0x0800;
             cpu.bp = 1;
-            cpu.ds = ds;
-            cpu.ss = 0x2000;
+            cpu.set_segment_reg(SegmentReg::Ds, ds);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
             cpu.flags = 0x0FD7;
             let original_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x100000];
@@ -227,7 +238,7 @@ fn immediate_follows_displacement_and_memory_uses_segments_and_wrapping() {
 fn group1_byte_fetches_immediate_across_ip_wrap_using_cs() {
     for (extension, expected, flags) in OPERATIONS {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.cs = 0x1000;
+        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
         cpu.ip = 0xFFFE;
         cpu.ax = 0xA512;
         cpu.flags = 0x0FD7;
@@ -362,8 +373,8 @@ fn check_carry_destinations(extension: u8) {
             cpu.ip = 0x0100;
             cpu.si = 0x0800;
             cpu.bp = 1;
-            cpu.ds = ds;
-            cpu.ss = 0x2000;
+            cpu.set_segment_reg(SegmentReg::Ds, ds);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
             let initial_flags = 0x0FD6 | incoming;
             cpu.flags = initial_flags;
             let mut memory = vec![0xCC; 0x100000];

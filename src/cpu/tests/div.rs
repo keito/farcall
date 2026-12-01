@@ -1,9 +1,20 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -161,8 +172,8 @@ fn div_word_reads_segmented_memory_with_displacements_and_bus_wrapping() {
         cpu.dx = 1;
         cpu.si = 0x0800;
         cpu.bp = 0x0800;
-        cpu.ds = ds;
-        cpu.ss = 0x2000;
+        cpu.set_segment_reg(SegmentReg::Ds, ds);
+        cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
@@ -191,8 +202,8 @@ fn div_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
     let instruction = [0xF7, 0x36, 0x34, 0x12];
     for (ip, next_ip) in [(0xFFFC, 0), (0xFFFD, 1), (0xFFFE, 2), (0xFFFF, 3)] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.cs = 0x3000;
-        cpu.ds = 0x1000;
+        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
+        cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
         cpu.ip = ip;
         cpu.ax = 10;
         cpu.flags = 0x0FD7;
@@ -426,9 +437,9 @@ fn idiv_memory_operands_use_the_right_width_segment_and_wrapping() {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
             cpu.ax = 0xFFF9; // -7.
             cpu.dx = if opcode == 0xF6 { 0xBEEF } else { 0xFFFF };
-            cpu.ds = ds;
-            cpu.ss = 0x2000;
-            cpu.es = 0x3000;
+            cpu.set_segment_reg(SegmentReg::Ds, ds);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x3000);
             cpu.si = 0x0800;
             cpu.bp = 0x0800;
             cpu.ip = 0x0100;
@@ -489,7 +500,10 @@ fn check_idiv_quotient_limit(
                 0x6666,
                 0x7777,
             ];
-            [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x4000, 0x5000, 0x3000];
+            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+            cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x5000);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
             if opcode == 0xF6 {
                 cpu.bx = 0x5500 | u16::from(divisor as u8); // Only BL is the byte divisor.
             } else {

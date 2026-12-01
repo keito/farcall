@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // Intel SDM: the 8088 uses all eight count bits; the 286 masks to five.
 // https://cdrdv2-public.intel.com/789581/325383-sdm-vol-2abcd.pdf
@@ -297,8 +298,18 @@ const TARGETS: [Target; 12] = [
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss,
-        cpu.es,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Es),
     ]
 }
 
@@ -380,7 +391,10 @@ fn check_case(
         0x0040,
         0x0080,
     ];
-    [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x0100, 0x0200, 0x0300, 0x0400];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x0100);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x0200);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x0300);
+    cpu.set_segment_reg(SegmentReg::Es, 0x0400);
     cpu.ip = 0x0100;
     cpu.flags = (if is_286 { 0x0002 } else { 0xF002 }) | flag_pattern;
     let initial_flags = cpu.flags;

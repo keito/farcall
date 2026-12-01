@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // In 286 real mode, IDTR.base locates the four-byte IP:CS vector entries.
 // The 8088 always uses the IVT at physical zero, irrespective of the IDTR
@@ -12,7 +13,10 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666, 0x7777];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x4000, 0x5000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.msw = 0xFFFE; // Real mode, with MP/EM/TS set to detect accidental changes.
@@ -23,7 +27,16 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
 
 fn other_registers(cpu: &Cpu) -> [u16; 10] {
     [
-        cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di, cpu.ds, cpu.es, cpu.ss,
+        cpu.ax,
+        cpu.bx,
+        cpu.cx,
+        cpu.dx,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -68,7 +81,7 @@ fn check_entry(model: CpuModel, base: u32, vector: u8, flags: u16, vector_addres
     cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
 
     assert_eq!(
-        (cpu.cs, cpu.ip),
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip),
         (0x9ABC, 0x1357),
         "IDTR.base={base:06X}, vector={vector:02X}, expected address={vector_address:06X}"
     );
@@ -173,7 +186,10 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             let mut expected_memory = memory.clone();
 
             step(&mut cpu, &mut memory); // LIDT.
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0106, 0x0800));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0106, 0x0800)
+            );
             assert_eq!(
                 system_registers(&cpu),
                 (0xFFFE, 0xABCDEF, 0x1234, base, 0x03FF)
@@ -188,7 +204,10 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 cpu.step(&mut memory).unwrap(),
                 CpuStepResult::Interrupt { vector: 0x60, .. }
             ));
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0108, 0x0800));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0108, 0x0800)
+            );
             assert_eq!(cpu.flags, flags);
             assert!(memory == expected_memory, "decoding does not push a frame");
 
@@ -196,20 +215,29 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             let [flags_low, flags_high] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[0x08, 0x01, 0x00, 0x10, flags_low, flags_high]);
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x6000, 0x0400, 0x07FA)
+            );
             assert_eq!(cpu.flags, flags & !0x0300);
             assert_eq!(other_registers(&cpu), expected_registers);
             assert!(memory == expected_memory);
 
             step(&mut cpu, &mut memory); // MOV AX,BEEFh.
             expected_registers[0] = 0xBEEF;
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0403, 0x07FA));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x6000, 0x0403, 0x07FA)
+            );
             assert_eq!(cpu.flags, flags & !0x0300);
             assert_eq!(other_registers(&cpu), expected_registers);
             assert!(memory == expected_memory);
 
             step(&mut cpu, &mut memory); // IRET.
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0108, 0x0800));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0108, 0x0800)
+            );
             assert_eq!(cpu.flags, flags);
             assert_eq!(other_registers(&cpu), expected_registers);
             assert!(
@@ -218,7 +246,10 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             );
 
             step(&mut cpu, &mut memory); // Resume the caller's NOP.
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0109, 0x0800));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0109, 0x0800)
+            );
             assert_eq!(cpu.flags, flags);
             assert_eq!(other_registers(&cpu), expected_registers);
             assert_eq!(
@@ -260,7 +291,10 @@ fn i286_int_int3_and_into_deliver_through_the_relocated_table() {
         expected_memory[0x307FA..0x30800]
             .copy_from_slice(&[ip_low, ip_high, 0x00, 0x10, 0xD7, 0x0E]);
 
-        assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
+        assert_eq!(
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+            (0x6000, 0x0400, 0x07FA)
+        );
         assert_eq!(cpu.flags, 0x0CD7);
         assert_eq!(other_registers(&cpu), saved);
         assert_eq!(system_registers(&cpu), saved_system);
@@ -287,18 +321,27 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
         cpu.step(&mut memory).unwrap(),
         CpuStepResult::Interrupt { vector: 6, .. }
     ));
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0100, 0x0800));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x1000, 0x0100, 0x0800)
+    );
     assert_eq!(cpu.flags, 0x0ED7);
     assert!(memory == expected_memory);
     cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0E]);
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x6000, 0x0400, 0x07FA)
+    );
     assert_eq!(cpu.flags, 0x0CD7);
     assert!(memory == expected_memory);
 
     step(&mut cpu, &mut memory);
 
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0100, 0x0800));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x1000, 0x0100, 0x0800)
+    );
     assert_eq!(cpu.flags, 0x0ED7);
     assert_eq!(other_registers(&cpu), saved);
     assert_eq!(system_registers(&cpu), saved_system);
@@ -310,7 +353,7 @@ fn i286_truncated_relocated_vectors_report_host_memory_errors() {
     for available in 0..4 {
         let (mut cpu, mut memory) = setup(CpuModel::I80286);
         cpu.idtr.base = 0x20000;
-        cpu.ss = 0x1000; // The entire stack frame fits below the truncated IVT.
+        cpu.set_segment_reg(SegmentReg::Ss, 0x1000); // The entire stack frame fits below the truncated IVT.
         cpu.flags = 0x0ED7;
         memory[0x00180..0x00184].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
         memory.truncate(0x20180 + available);
@@ -358,7 +401,7 @@ fn check_limit_entry(base: u32, vector: u8, limit: u16, fault: bool, restart_ip:
         (0x7000, 0x0500)
     };
     assert_eq!(
-        (cpu.cs, cpu.ip),
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip),
         handler,
         "base={base:X}, vector={vector:X}, limit={limit:X}"
     );
@@ -423,7 +466,10 @@ fn idtr_limit_fault_does_not_read_the_rejected_vector_from_host_memory() {
 
     cpu.enter_interrupt(&mut memory, 0xFF, 0x1234).unwrap();
 
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x6000, 0x0400, 0x07FA));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x6000, 0x0400, 0x07FA)
+    );
     assert_eq!(&memory[0x307FA..0x307FE], &[0x34, 0x12, 0x00, 0x10]);
 }
 
@@ -444,7 +490,10 @@ fn idtr_limit_8088_ignores_limit_and_saves_normal_return_ip() {
 
             cpu.enter_interrupt(&mut memory, vector, 0x1234).unwrap();
 
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x7000, 0x0500, 0x07FA));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x7000, 0x0500, 0x07FA)
+            );
             assert_eq!(cpu.flags, 0xFCD7);
             assert_eq!((cpu.idtr.base, cpu.idtr.limit), (0xFFFFFF, limit));
             assert!(
@@ -489,7 +538,7 @@ fn idtr_limit_software_int_fault_restarts_at_first_prefix_including_ip_wrap() {
                 cpu.enter_interrupt(&mut memory, actual, restart_ip)
                     .unwrap();
                 assert_eq!(
-                    (cpu.cs, cpu.ip),
+                    (cpu.segment_reg(SegmentReg::Cs), cpu.ip),
                     if fault {
                         (0x6000, 0x0400)
                     } else {
@@ -500,7 +549,7 @@ fn idtr_limit_software_int_fault_restarts_at_first_prefix_including_ip_wrap() {
                 assert_eq!(&memory[0x307FA..0x307FC], &saved_ip.to_le_bytes());
                 step(&mut cpu, &mut memory); // IRET proves there is no error word.
                 assert_eq!(
-                    (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+                    (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
                     (0x1000, saved_ip, 0x0800, 0x0ED7)
                 );
             }
@@ -533,7 +582,7 @@ fn idtr_limit_lidt_int_exception_8_iret_retries_after_handler_repairs_limit() {
         (0x23, (0x6000, 0x0400), 0x0106u16),
         (0x3FF, (0x7000, 0x0500), 0x010A),
     ] {
-        assert_eq!((cpu.cs, cpu.ip), (0x1000, 0x0106));
+        assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x1000, 0x0106));
         assert_eq!(cpu.idtr.limit, expected_limit);
         let CpuStepResult::Interrupt { vector, restart_ip } = cpu.step(&mut memory).unwrap() else {
             panic!("expected INT 60h")
@@ -541,7 +590,7 @@ fn idtr_limit_lidt_int_exception_8_iret_retries_after_handler_repairs_limit() {
         assert_eq!((vector, restart_ip, cpu.ip), (0x60, 0x0106, 0x010A));
         cpu.enter_interrupt(&mut memory, vector, restart_ip)
             .unwrap();
-        assert_eq!((cpu.cs, cpu.ip), handler);
+        assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), handler);
         assert_eq!(cpu.sp, 0x07FA);
         assert_eq!(
             &memory[0x307FA..0x30800],
@@ -550,7 +599,7 @@ fn idtr_limit_lidt_int_exception_8_iret_retries_after_handler_repairs_limit() {
         step(&mut cpu, &mut memory); // Repair limit, or MOV AX,BEEFh.
         step(&mut cpu, &mut memory); // IRET.
         assert_eq!(
-            (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x1000, saved_ip, 0x0800, 0x0ED7)
         );
     }

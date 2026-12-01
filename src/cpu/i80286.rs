@@ -275,7 +275,10 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead8 {
                     port: self.dx,
-                    dest: PortReadDest8::Memory(PhysAddr::new(self.es, original_di)),
+                    dest: PortReadDest8::Memory(PhysAddr::new(
+                        self.segment_reg(SegmentReg::Es),
+                        original_di,
+                    )),
                 });
             }
             0x6D => {
@@ -310,7 +313,10 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead16 {
                     port: self.dx,
-                    dest: PortReadDest16::Memory(SegmentedAddr::new(self.es, original_di)),
+                    dest: PortReadDest16::Memory(SegmentedAddr::new(
+                        self.segment_reg(SegmentReg::Es),
+                        original_di,
+                    )),
                 });
             }
             0x6E => {
@@ -426,8 +432,10 @@ impl Cpu {
                 if nesting_level > 0 {
                     for _ in 1..nesting_level {
                         self.bp = self.bp.wrapping_sub(2);
-                        let pointer =
-                            read_segmented_word(memory, SegmentedAddr::new(self.ss, self.bp))?;
+                        let pointer = read_segmented_word(
+                            memory,
+                            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.bp),
+                        )?;
                         self.push_onto_stack(memory, pointer)?;
                     }
                     self.push_onto_stack(memory, frame_ptr)?;

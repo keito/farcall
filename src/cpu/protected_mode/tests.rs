@@ -1,4 +1,5 @@
 use super::{Cpu, DescriptorLookupError, SegmentDescriptor, SegmentLoadError};
+use crate::registers::SegmentReg;
 use crate::{cpu::CpuModel, memory::MemoryError};
 
 // Intel 80286/80287 PRM (1987), PDF page 269, printed B-61:
@@ -10,14 +11,26 @@ use crate::{cpu::CpuModel, memory::MemoryError};
 // set descriptor accessed bits, or deliver protected-mode exceptions.
 // All descriptor fetches stay within the currently supported 20-bit range.
 
+fn segment_snapshots(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
+    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
+        (
+            state.value,
+            state
+                .cache
+                .as_ref()
+                .map(|cache| (cache.base, cache.limit, cache.access)),
+        )
+    })
+}
+
 fn setup(access: u8) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
     cpu.gdtr.base = 0x20000;
     cpu.gdtr.limit = 0x000F;
-    cpu.cs = 0x1000;
-    cpu.ds = 0x4000;
-    cpu.es = 0x5000;
-    cpu.ss = 0x3000;
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.flags = 0x0FD7;
@@ -273,10 +286,7 @@ fn ds_es_validation_returns_candidate_without_loading_segments_or_setting_access
     let (cpu, memory) = setup(0x92); // Accessed bit starts clear.
     let original_memory = memory.clone();
     let before = (
-        cpu.cs,
-        cpu.ds,
-        cpu.es,
-        cpu.ss,
+        segment_snapshots(&cpu),
         cpu.ip,
         cpu.sp,
         cpu.flags,
@@ -291,10 +301,7 @@ fn ds_es_validation_returns_candidate_without_loading_segments_or_setting_access
 
     assert_eq!(
         (
-            cpu.cs,
-            cpu.ds,
-            cpu.es,
-            cpu.ss,
+            segment_snapshots(&cpu),
             cpu.ip,
             cpu.sp,
             cpu.flags,

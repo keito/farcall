@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 #[test]
 fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
@@ -7,9 +8,21 @@ fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
     cpu.flags = 0xF702; // Set TF/IF/DF to check their preservation.
     [cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di] =
         [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-    [cpu.ds, cpu.ss, cpu.es] = [0x2000, 0x3000, 0x4000];
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
     let other_registers = [
-        cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss, cpu.es,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Es),
     ];
     let mut memory = [0x04, 0x01, 0x27]; // ADD AL, 1; DAA.
 
@@ -38,7 +51,17 @@ fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
     assert_eq!(cpu.flags & 0xF72A, 0xF702);
     assert_eq!(
         [
-            cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.ss, cpu.es,
+            cpu.cx,
+            cpu.dx,
+            cpu.bx,
+            cpu.sp,
+            cpu.bp,
+            cpu.si,
+            cpu.di,
+            cpu.segment_reg(SegmentReg::Cs),
+            cpu.segment_reg(SegmentReg::Ds),
+            cpu.segment_reg(SegmentReg::Ss),
+            cpu.segment_reg(SegmentReg::Es),
         ],
         other_registers
     );

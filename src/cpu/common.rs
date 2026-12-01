@@ -93,38 +93,41 @@ impl Cpu {
             0x06 => {
                 // PUSH ES
                 self.print_instruction(&format_args!("push es"));
-                self.push_onto_stack(memory, self.es)?;
+                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Es))?;
             }
             0x07 => {
                 // POP ES
                 self.print_instruction(&format_args!("pop es"));
-                self.es = self.pop_from_stack(memory)?;
+                let value = self.pop_from_stack(memory)?;
+                self.set_segment_reg(SegmentReg::Es, value);
             }
             0x0E => {
                 // PUSH CS
                 self.print_instruction(&format_args!("push cs"));
-                self.push_onto_stack(memory, self.cs)?;
+                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
             }
             0x16 => {
                 // PUSH SS
                 self.print_instruction(&format_args!("push ss"));
-                self.push_onto_stack(memory, self.ss)?;
+                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Ss))?;
             }
             0x17 => {
                 // POP SS
                 self.print_instruction(&format_args!("pop ss"));
-                self.ss = self.pop_from_stack(memory)?;
+                let value = self.pop_from_stack(memory)?;
+                self.set_segment_reg(SegmentReg::Ss, value);
                 // TODO: delay interrupt recognition until after next instruction
             }
             0x1E => {
                 // PUSH DS
                 self.print_instruction(&format_args!("push ds"));
-                self.push_onto_stack(memory, self.ds)?;
+                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Ds))?;
             }
             0x1F => {
                 // POP DS
                 self.print_instruction(&format_args!("pop ds"));
-                self.ds = self.pop_from_stack(memory)?;
+                let value = self.pop_from_stack(memory)?;
+                self.set_segment_reg(SegmentReg::Ds, value);
             }
             0x27 => {
                 // Decimal Adjust AL After Addition
@@ -566,9 +569,9 @@ impl Cpu {
                 let segment = self.fetch_next_word_and_advance_ip(memory);
                 self.print_instruction(&format_args!("call far {:04X}h:{:04X}h", segment, offset));
 
-                self.push_onto_stack(memory, self.cs)?;
+                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
                 self.push_onto_stack(memory, self.ip)?;
-                self.cs = segment;
+                self.set_segment_reg(SegmentReg::Cs, segment);
                 self.ip = offset;
             }
             0x9C => {
@@ -941,7 +944,7 @@ impl Cpu {
                 let seg_addr = self.segment_reg(seg_reg);
                 let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(dest_reg, pointer.offset);
-                self.es = pointer.segment;
+                self.set_segment_reg(SegmentReg::Es, pointer.segment);
             }
             0xC5 => {
                 // LDS: Load a far pointer into DS and a reg16
@@ -955,7 +958,7 @@ impl Cpu {
                 let seg_addr = self.segment_reg(seg_reg);
                 let pointer = read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
                 self.set_reg(dest_reg, pointer.offset);
-                self.ds = pointer.segment;
+                self.set_segment_reg(SegmentReg::Ds, pointer.segment);
             }
             // MOV r/m8, imm8
             0xC6 => {
@@ -990,7 +993,7 @@ impl Cpu {
                 let ip = self.pop_from_stack(memory)?;
                 let cs = self.pop_from_stack(memory)?;
                 self.ip = ip;
-                self.cs = cs;
+                self.set_segment_reg(SegmentReg::Cs, cs);
                 self.sp = self.sp.wrapping_add(immediate);
             }
             0xCB => {
@@ -999,7 +1002,7 @@ impl Cpu {
                 let ip = self.pop_from_stack(memory)?;
                 let cs = self.pop_from_stack(memory)?;
                 self.ip = ip;
-                self.cs = cs;
+                self.set_segment_reg(SegmentReg::Cs, cs);
             }
             0xCC => {
                 // INT3
@@ -1032,7 +1035,8 @@ impl Cpu {
                 // IRET
                 self.print_instruction(&format_args!("iret"));
                 self.ip = self.pop_from_stack(memory)?;
-                self.cs = self.pop_from_stack(memory)?;
+                let value = self.pop_from_stack(memory)?;
+                self.set_segment_reg(SegmentReg::Cs, value);
                 let flags = self.pop_from_stack(memory)?;
                 self.flags = self.normalize_flags(flags);
             }
@@ -1217,7 +1221,7 @@ impl Cpu {
                 let segment = self.fetch_next_word_and_advance_ip(memory);
                 self.print_instruction(&format_args!("jmp {:04X}h:{:04X}h", segment, offset));
                 self.ip = offset;
-                self.cs = segment;
+                self.set_segment_reg(SegmentReg::Cs, segment);
             }
             // JMP
             0xEB => {
@@ -1549,9 +1553,9 @@ impl Cpu {
                         let seg_addr = self.segment_reg(seg_reg);
                         let pointer =
                             read_far_pointer(memory, SegmentedAddr::new(seg_addr, mem_addr))?;
-                        self.push_onto_stack(memory, self.cs)?;
+                        self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
                         self.push_onto_stack(memory, self.ip)?;
-                        self.cs = pointer.segment;
+                        self.set_segment_reg(SegmentReg::Cs, pointer.segment);
                         self.ip = pointer.offset;
                     }
                     0b100 => {
@@ -1574,7 +1578,7 @@ impl Cpu {
                             target_cs, target_ip
                         ));
                         self.ip = target_ip;
-                        self.cs = target_cs;
+                        self.set_segment_reg(SegmentReg::Cs, target_cs);
                     }
                     0b110 | 0b111 => {
                         // PUSH r/m16

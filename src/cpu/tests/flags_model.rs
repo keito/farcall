@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // Intel SDM, Processor Identification: FLAGS bits 12..15 read as ones on
 // 8088, and zeros on 286 in real mode. Bit 1 is fixed at one on both.
@@ -24,14 +25,26 @@ const FLAG_CASES: &[(u16, u16, u16)] = &[
 
 fn registers(cpu: &Cpu) -> [u16; 10] {
     [
-        cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di, cpu.ds, cpu.es, cpu.ss,
+        cpu.ax,
+        cpu.bx,
+        cpu.cx,
+        cpu.dx,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
 fn prepare(cpu: &mut Cpu, instruction: &[u8], sp: u16) -> Vec<u8> {
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = sp;
     let mut memory = vec![0xCC; 0x50000];
@@ -63,7 +76,10 @@ fn check_initial_pushf(mut cpu: Cpu, expected_flags: u16) {
         ));
 
         assert_eq!(cpu.flags, expected_flags, "PUSHF preserves FLAGS");
-        assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0101, final_sp));
+        assert_eq!(
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+            (0x1000, 0x0101, final_sp)
+        );
         assert_eq!(registers(&cpu), saved_registers);
         assert!(
             memory == expected_memory,
@@ -114,7 +130,10 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
                 cpu.flags, expected_flags,
                 "POPF stack word={stack_word:04X}"
             );
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0101, popped_sp));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0101, popped_sp)
+            );
             assert_eq!(registers(&cpu), saved_registers);
             assert!(memory == expected_memory, "POPF leaves memory intact");
 
@@ -125,7 +144,10 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
 
             expected_memory[address..address + 2].copy_from_slice(&expected_flags.to_le_bytes());
             assert_eq!(cpu.flags, expected_flags, "PUSHF preserves restored FLAGS");
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0102, sp));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x1000, 0x0102, sp)
+            );
             assert_eq!(registers(&cpu), saved_registers);
             assert!(memory == expected_memory, "PUSHF exposes normalized FLAGS");
         }
@@ -179,7 +201,10 @@ fn check_iret(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_flags:
                 cpu.flags, expected_flags,
                 "IRET stack word={stack_word:04X}"
             );
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5678, 0x2468, final_sp));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x5678, 0x2468, final_sp)
+            );
             assert_eq!(registers(&cpu), saved_registers);
             assert!(memory == original_memory, "IRET leaves its frame intact");
         }
@@ -221,6 +246,9 @@ fn check_guest_probe(mut cpu: Cpu, expected_ax: u16) {
     }
 
     assert_eq!(cpu.ax, expected_ax);
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0109, 0x1000));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x1000, 0x0109, 0x1000)
+    );
     assert_eq!(registers(&cpu), expected_registers);
 }

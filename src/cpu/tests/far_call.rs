@@ -1,11 +1,22 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 const POINTER: [u8; 4] = [0x34, 0x12, 0x78, 0x56]; // 5678:1234, offset first.
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -16,7 +27,10 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x1234, 0x5678, 0x0100, 0x0900, 0x0800, 0x0200, 0x0400,
     ];
-    [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x1000, 0x2000, 0x3000, 0x4000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
     cpu.ip = ip;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x60000];
@@ -38,12 +52,17 @@ fn check_round_trip(mut cpu: Cpu, mut memory: Vec<u8>, instruction_len: u16) {
     let next_sp = cpu.sp.wrapping_sub(4);
     let mut expected_memory = memory.clone();
     // Return IP must be on top of the stack, with caller CS in the next word.
-    for (offset, word) in [(next_sp, return_ip), (next_sp.wrapping_add(2), cpu.cs)] {
-        let address = (usize::from(cpu.ss) * 16 + usize::from(offset)) & 0xFFFFF;
+    for (offset, word) in [
+        (next_sp, return_ip),
+        (next_sp.wrapping_add(2), cpu.segment_reg(SegmentReg::Cs)),
+    ] {
+        let address =
+            (usize::from(cpu.segment_reg(SegmentReg::Ss)) * 16 + usize::from(offset)) & 0xFFFFF;
         let [low, high] = word.to_le_bytes();
         expected_memory[address] = low;
-        let high_address =
-            (usize::from(cpu.ss) * 16 + usize::from(offset.wrapping_add(1))) & 0xFFFFF;
+        let high_address = (usize::from(cpu.segment_reg(SegmentReg::Ss)) * 16
+            + usize::from(offset.wrapping_add(1)))
+            & 0xFFFFF;
         expected_memory[high_address] = high;
     }
     let mut expected = original;
@@ -145,7 +164,7 @@ fn indirect_far_call_reads_a_pointer_across_the_twenty_bit_address_boundary() {
     ] {
         let [low, high] = offset.to_le_bytes();
         let (mut cpu, mut memory) = setup(&[0xFF, 0x1E, low, high], 0x0100);
-        cpu.ds = 0xFFFF;
+        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
         memory.resize(0x100000, 0xCC);
         for (address, byte) in addresses.into_iter().zip(POINTER) {
             memory[address] = byte;

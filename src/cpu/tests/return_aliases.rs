@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // On 8088, C0 aliases C2 (RET imm16) and C1 aliases C3 (RET).
 // Microcode analysis: https://www.righto.com/2023/07/undocumented-8086-instructions.html
@@ -55,7 +56,17 @@ fn check_plain_ret(is_286: bool, opcode: u8) {
 
 fn other_registers(cpu: &Cpu) -> [u16; 11] {
     [
-        cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es, cpu.ss,
+        cpu.ax,
+        cpu.bx,
+        cpu.cx,
+        cpu.dx,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -75,7 +86,10 @@ fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
             let mut cpu = Cpu::new(model, 0);
             [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
                 [0xA55A, 0x2345, 0xC533, 0x4567, 0x5678, 0x6789, 0x789A];
-            [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
             cpu.ip = ip;
             cpu.sp = sp;
             cpu.flags = (if is_286 { 0x0002 } else { 0xF002 }) | pattern;
@@ -133,7 +147,10 @@ fn i8088_c1_does_not_fetch_a_modrm_or_immediate_byte() {
         CpuStepResult::Continue
     ));
 
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0, 0x0042, 0x0102));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0, 0x0042, 0x0102)
+    );
     assert_eq!(cpu.flags, flags);
     assert!(memory == original_memory);
 }

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // restart_ip is the emulator's event contract: it identifies the first byte,
 // including prefixes, independently of the IP used for normal delivery.
@@ -18,8 +19,8 @@ fn setup(is_286: bool, start_ip: u16, instruction: &[u8], prefix: &[u8]) -> (Cpu
         },
         0,
     );
-    cpu.cs = 0x1000;
-    cpu.ss = 0x3000;
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.sp = 0x0800;
     cpu.ip = start_ip;
     cpu.flags = if !is_286 { 0xFAD7 } else { 0x0AD7 }; // OF/IF set, TF clear.
@@ -61,7 +62,7 @@ fn check_restart_event(instruction: &[u8], vector: u8, ax: u16, dx: u16, bx: u16
                 }
                 // For 286 #DE, allow either rewinding IP in the decoder or
                 // selecting restart_ip during delivery; test the frame below.
-                assert_eq!((cpu.cs, cpu.sp), (0x1000, 0x0800));
+                assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.sp), (0x1000, 0x0800));
                 assert!(memory == before, "reporting an event does not push a frame");
             }
         }
@@ -141,7 +142,10 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
             let expected_ip = if is_286 { start_ip } else { after_ip };
             let [lo, hi] = expected_ip.to_le_bytes();
             let [fl, fh] = flags.to_le_bytes();
-            assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x2000, 0x0400, 0x07FA));
+            assert_eq!(
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+                (0x2000, 0x0400, 0x07FA)
+            );
             assert_eq!(
                 &memory[0x307FA..0x30800],
                 &[lo, hi, 0x00, 0x10, fl, fh],
@@ -153,7 +157,7 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
                 CpuStepResult::Continue
             ));
             assert_eq!(
-                (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+                (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
                 (0x1000, expected_ip, 0x0800, flags)
             );
         }

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // Intel PUSHA/POPA: save AX,CX,DX,BX,original SP,BP,SI,DI; restore in
 // reverse order, skipping the saved-SP slot. Neither instruction changes FLAGS.
@@ -8,15 +9,28 @@ use super::{Cpu, CpuModel, CpuStepResult};
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
 fn seed_registers(cpu: &mut Cpu) {
     [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
         [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x1000;
 }
@@ -160,8 +174,8 @@ fn i286_popa_is_one_byte_and_does_not_fetch_a_displacement() {
 fn check_one_byte(opcode: u8, final_sp: u16) {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
     seed_registers(&mut cpu);
-    cpu.cs = 0;
-    cpu.ss = 0;
+    cpu.set_segment_reg(SegmentReg::Cs, 0);
+    cpu.set_segment_reg(SegmentReg::Ss, 0);
     cpu.ip = 0x3FFF;
     let flags = cpu.flags;
     let mut memory = vec![0xCC; 0x4000];
@@ -170,7 +184,10 @@ fn check_one_byte(opcode: u8, final_sp: u16) {
 
     step(&mut cpu, &mut memory);
 
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0, 0x4000, final_sp));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0, 0x4000, final_sp)
+    );
     assert_eq!(cpu.flags, flags);
 }
 

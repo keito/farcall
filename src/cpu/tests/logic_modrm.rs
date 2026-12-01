@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 #[derive(Clone, Copy, Debug)]
 enum Width {
@@ -83,8 +84,18 @@ const ENCODINGS: &[Encoding] = &[
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -96,7 +107,10 @@ fn setup() -> Cpu {
     ] = [
         0xA5F3, 0x5A0F, 0xC369, 0x0200, 0xE517, 0x0800, 0x0300, 0x0040,
     ];
-    [cpu.es, cpu.cs, cpu.ss, cpu.ds] = [0x3000, 0x4000, 0x2000, 0x1000];
+    cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+    cpu.set_segment_reg(SegmentReg::Cs, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
     cpu.ip = 0x0100;
     cpu
 }
@@ -138,7 +152,8 @@ fn instruction(enc: Encoding, reg: u8, addressing: &[u8], immediate: u16) -> Vec
 fn load_code(cpu: &Cpu, memory: &mut [u8], code: &[u8]) {
     for (i, &byte) in code.iter().enumerate() {
         let offset = cpu.ip.wrapping_add(i as u16);
-        memory[((usize::from(cpu.cs) * 16) + usize::from(offset)) & 0xFFFFF] = byte;
+        memory[((usize::from(cpu.segment_reg(SegmentReg::Cs)) * 16) + usize::from(offset))
+            & 0xFFFFF] = byte;
     }
 }
 
@@ -414,7 +429,7 @@ fn every_encoding_wraps_physical_addresses_at_the_twenty_bit_boundary() {
     for &enc in ENCODINGS {
         for (offset, low, high) in [(0x000Fu16, 0xFFFFF, 0), (0x0010, 0, 1)] {
             let mut cpu = setup();
-            cpu.ds = 0xFFFF;
+            cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
             let [lo, hi] = offset.to_le_bytes();
             check_memory_case(enc, cpu, &[0x06, lo, hi], None, low, high, 0x100000);
         }
@@ -425,8 +440,8 @@ fn every_encoding_wraps_physical_addresses_at_the_twenty_bit_boundary() {
 fn byte_forms_access_exactly_one_byte_at_the_end_of_memory() {
     for &enc in ENCODINGS.iter().filter(|enc| matches!(enc.1, Width::Byte)) {
         let mut cpu = setup();
-        cpu.cs = 0;
-        cpu.ds = 0;
+        cpu.set_segment_reg(SegmentReg::Cs, 0);
+        cpu.set_segment_reg(SegmentReg::Ds, 0);
         check_memory_case(enc, cpu, &[0x06, 0xFF, 0x01], None, 0x1FF, 0x200, 0x200);
     }
 }
@@ -437,8 +452,8 @@ fn missing_operands_do_not_partially_write_registers_memory_or_flags() {
         // No bytes available, and for word operations only one available.
         for available in 0..enc.1.bytes() {
             let mut cpu = setup();
-            cpu.cs = 0;
-            cpu.ds = 0;
+            cpu.set_segment_reg(SegmentReg::Cs, 0);
+            cpu.set_segment_reg(SegmentReg::Ds, 0);
             cpu.flags = 0xFFFF;
             let initial_regs = registers(&cpu);
             let offset = 0x0200u16 - available as u16;

@@ -211,14 +211,22 @@ fn ss_validation_returns_candidate_without_changing_segments_flags_or_memory() {
     let (cpu, memory) = setup(0x92);
     let original_memory = memory.clone();
     let saved = (
-        cpu.cs, cpu.ds, cpu.es, cpu.ss, cpu.ip, cpu.sp, cpu.flags, cpu.msw,
+        super::segment_snapshots(&cpu),
+        cpu.ip,
+        cpu.sp,
+        cpu.flags,
+        cpu.msw,
     );
 
     assert_candidate(cpu.validate_ss_load(&memory, 0x0008, 0).map(Some), 0x92);
 
     assert_eq!(
         (
-            cpu.cs, cpu.ds, cpu.es, cpu.ss, cpu.ip, cpu.sp, cpu.flags, cpu.msw
+            super::segment_snapshots(&cpu),
+            cpu.ip,
+            cpu.sp,
+            cpu.flags,
+            cpu.msw
         ),
         saved
     );

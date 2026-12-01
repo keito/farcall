@@ -29,10 +29,10 @@ pub(crate) struct Cpu {
     pub(crate) sp: u16,
     pub(crate) bp: u16,
     pub(crate) ip: u16,
-    pub(crate) cs: u16,
-    pub(crate) ds: u16,
-    pub(crate) es: u16,
-    pub(crate) ss: u16,
+    pub(crate) cs: SegmentState,
+    pub(crate) ds: SegmentState,
+    pub(crate) es: SegmentState,
+    pub(crate) ss: SegmentState,
     pub(crate) msw: u16,
     pub(crate) gdtr: DescriptorTableRegister,
     pub(crate) idtr: DescriptorTableRegister,
@@ -162,10 +162,10 @@ impl Cpu {
             sp: 0x0,
             bp: 0x0,
             ip: 0x0,
-            cs: 0x0,
-            ds: 0x0,
-            es: 0x0,
-            ss: 0x0,
+            cs: SegmentState::from_real_mode_value(0),
+            ds: SegmentState::from_real_mode_value(0),
+            es: SegmentState::from_real_mode_value(0),
+            ss: SegmentState::from_real_mode_value(0),
             msw: 0xFFF0,
             gdtr: DescriptorTableRegister { base: 0, limit: 0 },
             idtr: DescriptorTableRegister {
@@ -220,19 +220,19 @@ impl Cpu {
 
     pub(crate) fn set_segment_reg(&mut self, reg: SegmentReg, value: u16) {
         match reg {
-            SegmentReg::Es => self.es = value,
-            SegmentReg::Cs => self.cs = value,
-            SegmentReg::Ss => self.ss = value,
-            SegmentReg::Ds => self.ds = value,
+            SegmentReg::Es => self.es = SegmentState::from_real_mode_value(value),
+            SegmentReg::Cs => self.cs = SegmentState::from_real_mode_value(value),
+            SegmentReg::Ss => self.ss = SegmentState::from_real_mode_value(value),
+            SegmentReg::Ds => self.ds = SegmentState::from_real_mode_value(value),
         }
     }
 
     pub(crate) fn segment_reg(&self, reg: SegmentReg) -> u16 {
         match reg {
-            SegmentReg::Es => self.es,
-            SegmentReg::Cs => self.cs,
-            SegmentReg::Ss => self.ss,
-            SegmentReg::Ds => self.ds,
+            SegmentReg::Es => self.es.value,
+            SegmentReg::Cs => self.cs.value,
+            SegmentReg::Ss => self.ss.value,
+            SegmentReg::Ds => self.ds.value,
         }
     }
 
@@ -388,7 +388,7 @@ impl Cpu {
         self.set_flag(Flag::InterruptEnable, false);
         self.set_flag(Flag::Trap, false);
         // Push CS
-        self.push_onto_stack(memory, self.cs)?;
+        self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
         // Push the return IP
         self.push_onto_stack(memory, return_ip)?;
 
@@ -398,17 +398,20 @@ impl Cpu {
                 let address = PhysAddr::from_u32(self.idtr.base + u32::from(interrupt) * 4);
                 let bytes = read_buffer(memory, address, 4)?;
                 self.ip = u16::from_le_bytes([bytes[0], bytes[1]]);
-                self.cs = u16::from_le_bytes([bytes[2], bytes[3]]);
+                self.set_segment_reg(SegmentReg::Cs, u16::from_le_bytes([bytes[2], bytes[3]]));
             }
             CpuModel::I8088 => {
                 let ip_vec_offset = (interrupt as u16) * 4;
                 let cs_vec_offset = (interrupt as u16) * 4 + 2;
                 self.ip = read_segmented_word(memory, SegmentedAddr::new(0, ip_vec_offset))?;
-                self.cs = read_segmented_word(memory, SegmentedAddr::new(0, cs_vec_offset))?;
+                self.set_segment_reg(
+                    SegmentReg::Cs,
+                    read_segmented_word(memory, SegmentedAddr::new(0, cs_vec_offset))?,
+                );
             }
         }
 
-        if self.ip == 0 && self.cs == 0 && self.verbosity > 0 {
+        if self.ip == 0 && self.segment_reg(SegmentReg::Cs) == 0 && self.verbosity > 0 {
             eprintln!("Warning: INT {interrupt:02X}h vector points to 0000:0000");
         }
 
@@ -427,19 +430,22 @@ impl Cpu {
         self.sp = self.sp.wrapping_sub(2);
         Ok(write_segmented_word(
             memory,
-            SegmentedAddr::new(self.ss, self.sp),
+            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.sp),
             word,
         )?)
     }
 
     fn pop_from_stack(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
-        let value = read_segmented_word(memory, SegmentedAddr::new(self.ss, self.sp))?;
+        let value = read_segmented_word(
+            memory,
+            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.sp),
+        )?;
         self.sp = self.sp.wrapping_add(2);
         Ok(value)
     }
 
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> u8 {
-        let phys_addr = SegmentedAddr::new(self.cs, self.ip);
+        let phys_addr = SegmentedAddr::new(self.segment_reg(SegmentReg::Cs), self.ip);
         let byte = memory[phys_addr.as_usize()];
 
         if self.verbosity > 1 {
@@ -855,10 +861,10 @@ impl Debug for Cpu {
             .field("sp", &format_args!("{:#06X}", self.sp))
             .field("bp", &format_args!("{:#06X}", self.bp))
             .field("ip", &format_args!("{:#06X}", self.ip))
-            .field("cs", &format_args!("{:#06X}", self.cs))
-            .field("ds", &format_args!("{:#06X}", self.ds))
-            .field("es", &format_args!("{:#06X}", self.es))
-            .field("ss", &format_args!("{:#06X}", self.ss))
+            .field("cs", &format_args!("{:#06X}", self.cs.value))
+            .field("ds", &format_args!("{:#06X}", self.ds.value))
+            .field("es", &format_args!("{:#06X}", self.es.value))
+            .field("ss", &format_args!("{:#06X}", self.ss.value))
             .field("flags", &format_args!("{:09b}", self.flags))
             .finish()
     }

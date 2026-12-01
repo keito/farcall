@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // INT saves FLAGS, CS, IP; IRET restores IP, CS, FLAGS. These tests cover
 // software interrupt mechanics, not delivery of hardware IRQs or debug traps.
@@ -7,7 +8,16 @@ use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 
 fn other_registers(cpu: &Cpu) -> [u16; 10] {
     [
-        cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di, cpu.ds, cpu.es, cpu.ss,
+        cpu.ax,
+        cpu.bx,
+        cpu.cx,
+        cpu.dx,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -15,10 +25,10 @@ fn cpu_with_distinct_registers() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666, 0x7777];
-    cpu.cs = 0x1000;
-    cpu.ds = 0x4000;
-    cpu.es = 0x5000;
-    cpu.ss = 0x3000;
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.sp = 0x0800;
     cpu.ip = 0x0100;
     cpu
@@ -43,7 +53,7 @@ fn cli_clears_only_interrupt_enable_and_advances_ip_including_wrap() {
 
             assert_eq!(cpu.flags, flags & !0x0200, "CLI changes only IF");
             assert_eq!(cpu.ip, next_ip);
-            assert_eq!(cpu.cs, 0x1000);
+            assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0x1000);
             assert_eq!(cpu.sp, 0x0800);
             assert_eq!(other_registers(&cpu), original_registers);
             assert!(memory == original_memory);
@@ -93,7 +103,7 @@ fn int_decoder_reports_unsigned_vector_and_advances_return_ip_including_wrap() {
             assert!(matches!(cpu.step(&mut memory).unwrap(),
                 CpuStepResult::Interrupt { vector: n, .. } if n == interrupt));
             assert_eq!(cpu.ip, next_ip);
-            assert_eq!(cpu.cs, 0x1000);
+            assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0x1000);
             assert_eq!(cpu.sp, 0x0800, "decoding must not push a second frame");
             assert_eq!(cpu.flags, 0xFFD7);
             assert_eq!(other_registers(&cpu), original_registers);
@@ -123,7 +133,7 @@ fn interrupt_entry_reads_both_vector_words_and_saves_original_flags_cs_ip() {
 
             cpu.enter_interrupt(&mut memory, interrupt, cpu.ip).unwrap();
 
-            assert_eq!((cpu.cs, cpu.ip), (0x5678, 0x1234));
+            assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x5678, 0x1234));
             assert_eq!(cpu.sp, 0x07FA);
             assert_eq!(cpu.flags, flags & !0x0300, "only IF and TF clear");
             assert_eq!(other_registers(&cpu), original_registers);
@@ -153,7 +163,7 @@ fn iret_restores_a_prebuilt_frame_in_ip_cs_flags_order_without_writing_memory() 
         ));
 
         assert_eq!(
-            (cpu.cs, cpu.ip),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip),
             (0x1357, 0xBEEF),
             "do not advance restored IP"
         );
@@ -173,7 +183,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
         (0xFFFF, 0x0011, 0x000B, [0xFFFFB, 0xFFFFD, 0xFFFFF]),
     ] {
         let mut cpu = cpu_with_distinct_registers();
-        cpu.ss = ss;
+        cpu.set_segment_reg(SegmentReg::Ss, ss);
         cpu.sp = sp;
         cpu.ip = 0x3456;
         cpu.flags = 0xFFD7;
@@ -193,7 +203,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
 
         cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
         assert_eq!(
-            (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x2000, 0x0100, frame_sp, 0xFCD7)
         );
         assert!(
@@ -206,7 +216,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
             CpuStepResult::Continue
         ));
         assert_eq!(
-            (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x1000, 0x3456, sp, 0xFFD7)
         );
         assert_eq!(other_registers(&cpu), original_registers);
@@ -249,7 +259,7 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
         CpuStepResult::Continue
     ));
     assert_eq!(
-        (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
         (0x2000, 0x0202, 0x07FA, 0xF4D7)
     );
     assert!(matches!(
@@ -257,7 +267,7 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
         CpuStepResult::Continue
     ));
     assert_eq!(
-        (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
         (0x1000, 0x1234, 0x0800, 0xF6D7)
     );
     assert_eq!(other_registers(&cpu), original_registers);

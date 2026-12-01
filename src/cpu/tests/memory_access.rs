@@ -1,10 +1,21 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult};
 use crate::memory::{MemoryError, SegmentedAddr};
+use crate::registers::SegmentReg;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -18,9 +29,9 @@ fn cpu_for_memory_access() -> Cpu {
     cpu.si = 0x0800;
     cpu.di = 0x0500;
     cpu.sp = 0x9000;
-    cpu.es = 0xBEEF;
-    cpu.ds = 0x1000;
-    cpu.ss = 0x2000;
+    cpu.set_segment_reg(SegmentReg::Es, 0xBEEF);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
     cpu
@@ -36,8 +47,8 @@ fn a0_reads_one_byte_from_ds_preserving_ah_flags_and_other_registers() {
         for value in [0x00u8, 0x80, 0xFF] {
             for flags in [0x0000, 0x0FD7] {
                 let mut cpu = cpu_for_memory_access();
-                cpu.cs = 0x3000;
-                cpu.ds = ds;
+                cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
+                cpu.set_segment_reg(SegmentReg::Ds, ds);
                 cpu.flags = flags;
                 let mut expected_registers = registers(&cpu);
                 expected_registers[0] = 0xA500 | u16::from(value);
@@ -69,7 +80,7 @@ fn a0_fetches_both_offset_bytes_across_ip_wrap() {
         (0xFFFF, 0x30000, 0x30001, 0x0002),
     ] {
         let mut cpu = cpu_for_memory_access();
-        cpu.cs = 0x3000;
+        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
         cpu.ip = ip;
         let mut expected_registers = registers(&cpu);
         expected_registers[0] = 0xA57E;
@@ -96,7 +107,7 @@ fn a0_fetches_both_offset_bytes_across_ip_wrap() {
 fn a0_accepts_the_last_available_byte_and_reports_missing_operands() {
     for offset in [0x01FFu16, 0x0200] {
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0;
+        cpu.set_segment_reg(SegmentReg::Ds, 0);
         let mut expected_registers = registers(&cpu);
         let [low, high] = offset.to_le_bytes();
         let mut memory = vec![0xCC; 0x0200];
@@ -131,7 +142,7 @@ fn accumulator_stores_use_ds_and_preserve_registers_and_flags() {
         ] {
             for flags in [0x0000, 0x0FD7] {
                 let mut cpu = cpu_for_memory_access();
-                cpu.cs = 0x3000; // Instruction bytes come from CS, the destination uses DS.
+                cpu.set_segment_reg(SegmentReg::Cs, 0x3000); // Instruction bytes come from CS, the destination uses DS.
                 cpu.ax = ax;
                 cpu.flags = flags;
                 let original_registers = registers(&cpu);
@@ -170,7 +181,7 @@ fn accumulator_stores_fetch_word_offsets_across_ip_wrap() {
             (0xFFFF, 0x30000, 0x30001, 0x0002),
         ] {
             let mut cpu = cpu_for_memory_access();
-            cpu.cs = 0x3000;
+            cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
             cpu.ip = ip;
             let original_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x50000];
@@ -208,7 +219,7 @@ fn accumulator_stores_wrap_at_the_twenty_bit_bus_boundary() {
             (0x0020u16, 0x00010, 0x00011), // The starting address itself wraps.
         ] {
             let mut cpu = cpu_for_memory_access();
-            cpu.ds = 0xFFFF;
+            cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
             let original_registers = registers(&cpu);
             let [low, high] = offset.to_le_bytes();
             let mut memory = vec![0xCC; 0x100000];
@@ -238,7 +249,7 @@ fn accumulator_stores_wrap_at_the_twenty_bit_bus_boundary() {
 #[test]
 fn a2_can_write_the_last_available_byte_without_accessing_a_second_byte() {
     let mut cpu = cpu_for_memory_access();
-    cpu.ds = 0;
+    cpu.set_segment_reg(SegmentReg::Ds, 0);
     let original_registers = registers(&cpu);
     let mut memory = vec![0xCC; 0x0200];
     memory[0x0100..0x0103].copy_from_slice(&[0xA2, 0xFF, 0x01]);
@@ -260,7 +271,7 @@ fn a2_can_write_the_last_available_byte_without_accessing_a_second_byte() {
 fn accumulator_store_bounds_errors_preserve_memory_registers_and_flags() {
     for (opcode, offset) in [(0xA2, 0x0200u16), (0xA3, 0x01FF), (0xA3, 0x0200)] {
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0;
+        cpu.set_segment_reg(SegmentReg::Ds, 0);
         let original_registers = registers(&cpu);
         let [low, high] = offset.to_le_bytes();
         let mut memory = vec![0xCC; 0x0200];
@@ -368,7 +379,7 @@ fn c7_fetches_mod_rm_displacement_and_immediate_across_ip_wrap_using_cs() {
         (0xFFFF, 0x0005),
     ] {
         let mut cpu = cpu_for_memory_access();
-        cpu.cs = 0x3000;
+        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
         cpu.ip = ip;
         let original_registers = registers(&cpu);
         let mut memory = vec![0xCC; 0x50000];
@@ -399,7 +410,7 @@ fn c7_memory_destination_wraps_at_the_twenty_bit_bus_boundary() {
         (0x0020u16, 0x00010, 0x00011), // The starting address wraps.
     ] {
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0xFFFF;
+        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
         let original_registers = registers(&cpu);
         let [low, high] = offset.to_le_bytes();
         let mut memory = vec![0xCC; 0x100000];
@@ -451,7 +462,7 @@ fn c7_bounds_errors_preserve_registers_flags_and_both_destination_bytes() {
     for offset in [0x01FFu16, 0x0200] {
         // First the high byte is missing, then both destination bytes are missing.
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0;
+        cpu.set_segment_reg(SegmentReg::Ds, 0);
         let original_registers = registers(&cpu);
         let [low, high] = offset.to_le_bytes();
         let mut memory = vec![0xCC; 0x0200];
@@ -623,7 +634,7 @@ fn assert_bus_boundary(opcode: u8) {
         (0x0010, 0x00000, 0x00001), // Segment + offset itself wraps to zero.
     ] {
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0xFFFF;
+        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
         cpu.si = offset;
         assert_access(cpu, opcode, &[0x04], low, high);
     }
@@ -637,7 +648,7 @@ fn assert_bounds_error(opcode: u8) {
     };
     for &offset in offsets {
         let mut cpu = cpu_for_memory_access();
-        cpu.ds = 0x0010;
+        cpu.set_segment_reg(SegmentReg::Ds, 0x0010);
         cpu.si = offset;
         let original_registers = registers(&cpu);
         // DS:0100 -> physical 0200, just outside the host buffer.

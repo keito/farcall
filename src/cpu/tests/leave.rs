@@ -1,5 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult};
 use crate::memory::MemoryError;
+use crate::registers::SegmentReg;
 
 // LEAVE: SP <- BP, then BP <- Pop(); FLAGS are unchanged.
 // https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf
@@ -8,8 +9,18 @@ use crate::memory::MemoryError;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -20,7 +31,10 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     ] = [
         0x1234, 0x2345, 0x3456, 0x4567, 0x0800, 0x0FF0, 0x6789, 0x789A,
     ];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     (cpu, vec![0xCC; 0x50000])
 }
@@ -254,7 +268,7 @@ fn c9_consumes_only_one_byte_on_both_models() {
         step(&mut cpu, &mut memory);
 
         assert_eq!(
-            (cpu.cs, cpu.ip, cpu.sp, cpu.bp),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.bp),
             if is_286 {
                 (0, 0x4000, 0x0202, 0x5678)
             } else {

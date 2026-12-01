@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // Intel 286 BOUND: signed, inclusive word limits; #BR=5, register operand #UD=6,
 // and real-mode four-byte operand crossing FFFFh #GP=13. Fault IP includes prefixes.
@@ -8,8 +9,18 @@ use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -18,7 +29,10 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     [
         cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
     ] = [5, 6, 7, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     (cpu, vec![0xCC; 0x60000])
 }
@@ -42,9 +56,10 @@ fn check_step(cpu: &mut Cpu, memory: &mut [u8], vector: Option<u8>, expected_ip:
         _ => panic!("BOUND/JB must not request port I/O"),
     };
     assert_eq!(
-        actual_vector, vector,
+        actual_vector,
+        vector,
         "CS:IP={:04X}:{start_ip:04X}; None means Continue",
-        cpu.cs
+        cpu.segment_reg(SegmentReg::Cs)
     );
     assert_eq!(cpu.ip, expected_ip);
     assert_eq!(
@@ -317,7 +332,10 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
 
         cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
 
-        assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));
+        assert_eq!(
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+            (0x5000, 0x0400, 0x07FA)
+        );
         assert_eq!(cpu.flags, 0x0CD7, "entry clears IF/TF after saving FLAGS");
         assert!(memory == expected_memory);
         assert!(matches!(

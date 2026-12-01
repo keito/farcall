@@ -1,5 +1,6 @@
 use super::super::protected_mode::DescriptorLookupError;
 use super::{Cpu, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // Intel 80286/80287 PRM (1987), PDF page 131 (printed 7-5): the GDT limit
 // identifies its last valid byte. PDF page 269 (printed B-61): selectors
@@ -17,7 +18,10 @@ fn setup(base: u32, limit: u16) -> Cpu {
     ] = [
         0x1111, 0x2222, 0x3333, 0x4444, 0x0800, 0x5555, 0x6666, 0x7777,
     ];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x4000, 0x5000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
     cpu.msw = 0xFFFE; // The helper can be tested before protected execution exists.
@@ -217,7 +221,10 @@ fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
     );
     check_lookup(&cpu, &memory, 0x000B, (0xABCDEF, 0x1234, 0x92));
     assert_eq!((cpu.msw, cpu.flags), (old_msw, old_flags));
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x0105, 0x0800));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x1000, 0x0105, 0x0800)
+    );
     assert!(matches!(
         cpu.lookup_gdt_descriptor(&memory, 0x0010),
         Err(DescriptorLookupError::OutsideGdtLimit(0x0010))

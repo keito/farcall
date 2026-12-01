@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 // 286 SMSW (0F 01 /4) stores MSW into r/m16, without changing FLAGS or MSW.
 // In real mode a memory destination at FFFFh raises interrupt 13, restarting
@@ -7,8 +8,18 @@ use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.cs, cpu.ds, cpu.es,
-        cpu.ss,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ds),
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Ss),
     ]
 }
 
@@ -19,7 +30,10 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x2345, 0x3456, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020,
     ];
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x3000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     let mut memory = vec![0xCC; 0x60000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
@@ -256,7 +270,10 @@ fn i286_smsw_boundary_fault_entry_and_iret_preserve_the_restart_address() {
 
     cpu.enter_interrupt(&mut memory, 13, cpu.ip).unwrap();
 
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x5000, 0x0400, 0x07FA));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x5000, 0x0400, 0x07FA)
+    );
     assert_eq!(cpu.flags, 0x0CD7);
     assert!(memory == expected_memory);
     step(&mut cpu, &mut memory);

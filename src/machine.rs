@@ -4,12 +4,14 @@ use std::fs::{self, OpenOptions};
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-use crate::cpu::{Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16};
+use crate::cpu::{
+    Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
+};
 use crate::memory::{
     MemoryError, PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer, write_byte,
     write_segmented_word,
 };
-use crate::registers::{Reg8, Reg16};
+use crate::registers::{Reg8, Reg16, SegmentReg};
 use bios::{Bios, BiosError};
 use bios_keyboard::{BiosKeyStroke, BiosKeyboard};
 use cga_video::CgaVideo;
@@ -706,10 +708,10 @@ impl Machine {
 
         // Initialize registers
         self.cpu.sp = 0xFFFE; // Make room for the 2 bytes above
-        self.cpu.cs = segment;
-        self.cpu.ds = segment;
-        self.cpu.es = segment;
-        self.cpu.ss = segment;
+        self.cpu.set_segment_reg(SegmentReg::Cs, segment);
+        self.cpu.set_segment_reg(SegmentReg::Ds, segment);
+        self.cpu.set_segment_reg(SegmentReg::Es, segment);
+        self.cpu.set_segment_reg(SegmentReg::Ss, segment);
 
         // Load binary into segment at offset 0x100, by convention
         let prog_offset = 0x100;
@@ -744,7 +746,7 @@ impl Machine {
         // Copy first 512 bytes of the boot sector to 0000:7C00h
         let validated_buffer = validate_buffer(&mut self.memory, PhysAddr::new(0, 0x7C00), 512)?;
         write_buffer(validated_buffer, &bytes[0..512])?;
-        self.cpu.cs = 0;
+        self.cpu.cs = SegmentState::from_real_mode_value(0);
         self.cpu.ip = 0x7C00;
         // Pretend we loaded the boot sector from the first floppy drive
         self.cpu.set_reg(Reg8::Dl, 0);
@@ -797,7 +799,7 @@ impl Machine {
         // Copy 8192 bytes of the ROM to 0000h:FE000h
         let validated_buffer = validate_buffer(&mut self.memory, PhysAddr::new(0xFE00, 0), 8192)?;
         write_buffer(validated_buffer, &bytes)?;
-        self.cpu.cs = 0xFFFF;
+        self.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
         self.cpu.ip = 0x0000;
 
         Ok(())

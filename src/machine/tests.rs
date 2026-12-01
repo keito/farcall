@@ -3,6 +3,7 @@ use crate::machine::bios::Bios;
 use crate::machine::bios_keyboard::{BiosKeyStroke, BiosKeyboard};
 use crate::machine::dos::Dos;
 use crate::machine::{Dma, Fdc, KeyboardInputMode, PcKeyboard, Pic, Pit, Ppi};
+use crate::registers::SegmentReg;
 
 use super::{CgaVideo, Cpu, InterruptResult, LoadMode, Machine, MachineStepResult};
 
@@ -48,11 +49,11 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     ppi: Ppi::new(),
                     cga_video: CgaVideo::new(),
                 };
-                machine.cpu.cs = 0x1000;
+                machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
                 machine.cpu.ip = ip;
-                machine.cpu.ss = 0x3000;
+                machine.cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
                 machine.cpu.sp = 0x0800;
-                machine.cpu.ds = 0x4000;
+                machine.cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
                 machine.cpu.ax = ax;
                 machine.cpu.dx = dx;
                 machine.cpu.bx = divisor;
@@ -80,7 +81,11 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 ));
 
                 assert_eq!(
-                    (machine.cpu.cs, machine.cpu.ip, machine.cpu.sp),
+                    (
+                        machine.cpu.segment_reg(SegmentReg::Cs),
+                        machine.cpu.ip,
+                        machine.cpu.sp
+                    ),
                     (0x2000, 0x0200, 0x07FA)
                 );
                 let saved_flags =
@@ -112,7 +117,13 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     "push exactly one interrupt frame through SS"
                 );
                 assert_eq!((machine.cpu.bx, machine.cpu.si), (divisor, 0));
-                assert_eq!((machine.cpu.ss, machine.cpu.ds), (0x3000, 0x4000));
+                assert_eq!(
+                    (
+                        machine.cpu.segment_reg(SegmentReg::Ss),
+                        machine.cpu.segment_reg(SegmentReg::Ds)
+                    ),
+                    (0x3000, 0x4000)
+                );
 
                 assert!(matches!(
                     machine.step().unwrap(),
@@ -124,7 +135,11 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     MachineStepResult::Continue
                 )); // IRET.
                 assert_eq!(
-                    (machine.cpu.cs, machine.cpu.ip, machine.cpu.sp),
+                    (
+                        machine.cpu.segment_reg(SegmentReg::Cs),
+                        machine.cpu.ip,
+                        machine.cpu.sp
+                    ),
                     (0x1000, return_ip, 0x0800)
                 );
                 assert_eq!(machine.cpu.flags, saved_flags);
@@ -172,11 +187,11 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         ppi: Ppi::new(),
         cga_video: CgaVideo::new(),
     };
-    machine.cpu.cs = 0x1000;
+    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
-    machine.cpu.ss = 0x3000;
+    machine.cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     machine.cpu.sp = 0x0800;
-    machine.cpu.ds = 0x4000; // The vector table must not depend on DS.
+    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x4000); // The vector table must not depend on DS.
     machine.cpu.flags = 0xF6D7;
     machine.memory[0x180..0x184].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
     // INT 60h; MOV BX,BEEFh; INT 20h (existing hosted DOS exit).
@@ -189,7 +204,11 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         MachineStepResult::Continue
     ));
     assert_eq!(
-        (machine.cpu.cs, machine.cpu.ip, machine.cpu.sp),
+        (
+            machine.cpu.segment_reg(SegmentReg::Cs),
+            machine.cpu.ip,
+            machine.cpu.sp
+        ),
         (0x2000, 0x0200, 0x07FA)
     );
     assert_eq!(machine.cpu.flags, 0xF4D7);
@@ -216,7 +235,11 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         MachineStepResult::Continue
     )); // IRET
     assert_eq!(
-        (machine.cpu.cs, machine.cpu.ip, machine.cpu.sp),
+        (
+            machine.cpu.segment_reg(SegmentReg::Cs),
+            machine.cpu.ip,
+            machine.cpu.sp
+        ),
         (0x1000, 0x0102, 0x0800)
     );
     assert_eq!(machine.cpu.flags, 0xF6D7);
@@ -224,7 +247,13 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         machine.cpu.ax, 0x1234,
         "IRET does not restore general registers"
     );
-    assert_eq!((machine.cpu.ss, machine.cpu.ds), (0x3000, 0x4000));
+    assert_eq!(
+        (
+            machine.cpu.segment_reg(SegmentReg::Ss),
+            machine.cpu.segment_reg(SegmentReg::Ds)
+        ),
+        (0x3000, 0x4000)
+    );
 
     assert!(matches!(
         machine.step().unwrap(),
@@ -345,9 +374,9 @@ fn machine_for_pending_read(max_bytes: u16) -> Machine {
         ppi: Ppi::new(),
         cga_video: CgaVideo::new(),
     };
-    machine.cpu.cs = 0x1000;
+    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
-    machine.cpu.ds = 0x2000;
+    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
     machine.cpu.dx = 0x1234;
     machine.cpu.cx = max_bytes;
     machine.cpu.bx = 0;
@@ -373,7 +402,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
     // Both pointers normalize to 2000:000F, so three bytes fit without wrapping.
     for (ds, dx) in [(0x2000, 0x000F), (0x1001, 0xFFFF)] {
         let mut machine = machine_for_pending_read(3);
-        machine.cpu.ds = ds;
+        machine.cpu.set_segment_reg(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine
             .dos
@@ -410,7 +439,10 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
 
         assert_eq!(machine.cpu.ax, 3);
         assert_eq!(machine.cpu.flags, 0x0242);
-        assert_eq!((machine.cpu.ds, machine.cpu.dx), (ds, dx));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Ds), machine.cpu.dx),
+            (ds, dx)
+        );
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         assert!(machine.dos.as_ref().unwrap().console_read_buffer.is_empty());
         assert!(
@@ -428,7 +460,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
         let mut machine = machine_for_pending_read(2);
         machine.cpu.ax = 0x4000;
         machine.cpu.bx = 1;
-        machine.cpu.ds = ds;
+        machine.cpu.set_segment_reg(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine.memory[0x2000F..0x20011].copy_from_slice(b"AB");
         machine.memory[0x10010] = b'Z'; // Wrong byte if the original DX wraps.
@@ -452,7 +484,10 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
 
         assert_eq!(machine.cpu.ax, 2);
         assert_eq!(machine.cpu.flags, 0x0242);
-        assert_eq!((machine.cpu.ds, machine.cpu.dx), (ds, dx));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Ds), machine.cpu.dx),
+            (ds, dx)
+        );
         assert!(
             machine.memory == expected,
             "DS:DX={ds:04X}:{dx:04X}: stdout must receive AB, not AZ"
@@ -466,7 +501,7 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
     // https://github.com/microsoft/MS-DOS/blob/main/v4.0/src/DOS/CPMIO.ASM#L209-L229
     let mut machine = machine_for_pending_read(0);
     machine.cpu.ax = 0x0900;
-    machine.cpu.ds = 0x1001;
+    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
     machine.cpu.dx = 0xFFFF;
     machine.memory[0x2000F] = b'A';
     machine.memory[0x10010..0x10012].copy_from_slice(b"Z$");
@@ -491,7 +526,10 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
 
     assert_eq!(machine.cpu.ax, 0x0924);
     assert_eq!(machine.cpu.flags, 0x0243);
-    assert_eq!((machine.cpu.ds, machine.cpu.dx), (0x1001, 0xFFFF));
+    assert_eq!(
+        (machine.cpu.segment_reg(SegmentReg::Ds), machine.cpu.dx),
+        (0x1001, 0xFFFF)
+    );
     assert!(
         machine.memory == expected,
         "AH=09h should print AZ from the original segment"
@@ -511,7 +549,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
         (0xFFFF, 0xFFFF, 0xFFF1, 0x2000F),
     ] {
         let mut machine = machine_for_pending_read(requested);
-        machine.cpu.ds = 0x1001;
+        machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // Preloaded input avoids keyboard echo and guest loops.
         machine
@@ -552,7 +590,10 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
             "DX={dx:04X}, CX={requested:04X}"
         );
         assert_eq!(machine.cpu.cx, requested);
-        assert_eq!((machine.cpu.ds, machine.cpu.dx), (0x1001, dx));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Ds), machine.cpu.dx),
+            (0x1001, dx)
+        );
         assert_eq!(machine.cpu.flags, 0x0242);
         assert_eq!(
             machine.dos.as_ref().unwrap().console_read_buffer.len(),
@@ -579,7 +620,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
         let mut machine = machine_for_pending_read(requested);
         machine.cpu.ax = 0x4000;
         machine.cpu.bx = 1;
-        machine.cpu.ds = 0x1001;
+        machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // NUL has no display effect; L identifies the segment's final byte.
         machine.memory[start..0x30000].fill(0);
@@ -612,7 +653,10 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
             "DX={dx:04X}, CX={requested:04X}"
         );
         assert_eq!(machine.cpu.cx, requested);
-        assert_eq!((machine.cpu.ds, machine.cpu.dx), (0x1001, dx));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Ds), machine.cpu.dx),
+            (0x1001, dx)
+        );
         assert_eq!(machine.cpu.flags, 0x0242);
         assert!(
             machine.memory == expected_memory,
@@ -632,7 +676,10 @@ fn dos_read_waits_without_advancing_the_cpu_or_modifying_memory() {
             machine.step().unwrap(),
             MachineStepResult::WaitingForInput
         ));
-        assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+            (0x1000, 0x0102)
+        );
         assert_eq!(machine.cpu.bx, 0);
         assert_eq!(machine.cpu.ax, 0x3F00, "no result until the read completes");
         assert_eq!(machine.cpu.flags, 0x0243);
@@ -661,7 +708,10 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
         ));
         assert!(machine.bios.as_ref().unwrap().pending_keyboard_read());
         assert!(machine.dos.is_none());
-        assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+            (0x1000, 0x0102)
+        );
         assert_eq!((machine.cpu.ax, machine.cpu.bx), (0, 0x1234));
         assert_eq!(machine.cpu.flags, 0x0043);
         assert!(machine.memory == original_memory);
@@ -681,7 +731,10 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
     assert!(machine.dos.is_none());
     assert_eq!(machine.cpu.ax, 0x3B00);
     assert_eq!(machine.cpu.flags, 0x0043);
-    assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+    assert_eq!(
+        (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+        (0x1000, 0x0102)
+    );
     assert_eq!(machine.cpu.bx, 0x1234, "the following MOV must wait");
     assert!(machine.memory == original_memory, "BIOS reads do not echo");
     assert_eq!(machine.bios_keyboard.pop().unwrap().ascii, Some(b'q'));
@@ -710,7 +763,10 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
         ));
         assert!(machine.dos.as_ref().unwrap().has_pending_input());
         assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
-        assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+            (0x1000, 0x0102)
+        );
         assert_eq!((machine.cpu.ax, machine.cpu.bx), (0x0100, 0x1234));
         assert_eq!(machine.cpu.flags, 0x0043);
         assert!(machine.memory == expected_memory);
@@ -726,7 +782,10 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
     assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
     assert_eq!(machine.cpu.ax as u8, b'k');
     assert_eq!(machine.cpu.flags, 0x0043);
-    assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+    assert_eq!(
+        (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+        (0x1000, 0x0102)
+    );
     assert_eq!(machine.cpu.bx, 0x1234, "the following MOV must wait");
     expected_memory[0xB8000] = b'k';
     assert!(
@@ -794,7 +853,10 @@ fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         assert_eq!(machine.cpu.ax, 4);
         assert_eq!(machine.cpu.flags, 0x0242, "clear only carry on success");
-        assert_eq!((machine.cpu.cs, machine.cpu.ip), (0x1000, 0x0102));
+        assert_eq!(
+            (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
+            (0x1000, 0x0102)
+        );
         assert_eq!(machine.cpu.bx, 0, "do not execute the following MOV yet");
 
         expected_memory[0xB8002] = b'i';

@@ -1,9 +1,20 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::registers::SegmentReg;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
@@ -33,7 +44,9 @@ fn neg_word_updates_every_register_and_all_arithmetic_flags() {
                 [
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = values;
-                [cpu.es, cpu.ss, cpu.ds] = [0x1000, 0x2000, 0x3000];
+                cpu.set_segment_reg(SegmentReg::Es, 0x1000);
+                cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+                cpu.set_segment_reg(SegmentReg::Ds, 0x3000);
                 cpu.flags = flags;
                 let mut expected = registers(&cpu);
                 expected[reg] = result;
@@ -76,7 +89,10 @@ fn neg_word_memory_uses_default_and_overridden_segments_and_writes_only_two_byte
             (Some(0x3E), 0x20000),
         ] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x1000, 0x2000, 0x3000, 0x4000];
+            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
             [cpu.bx, cpu.bp, cpu.si] = [0x0200, 0x0300, 0x0040];
             cpu.ax = 0xA55A;
             cpu.ip = 0x0100;
@@ -107,7 +123,7 @@ fn neg_word_memory_uses_default_and_overridden_segments_and_writes_only_two_byte
 #[test]
 fn neg_word_reads_and_writes_across_the_twenty_bit_bus_boundary() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.ds = 0xFFFF;
+    cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
     let original_registers = registers(&cpu);
@@ -135,8 +151,8 @@ fn neg_word_fetches_prefix_opcode_mod_rm_and_displacement_across_ip_wrap() {
     let instruction = [0x26, 0xF7, 0x1E, 0x34, 0x12]; // NEG word [ES:1234].
     for ip in 0xFFFBu16..=0xFFFF {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.cs = 0x3000;
-        cpu.es = 0x1000;
+        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
+        cpu.set_segment_reg(SegmentReg::Es, 0x1000);
         cpu.ip = ip;
         cpu.flags = 0x0FD7;
         let original_registers = registers(&cpu);

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 // 8088 word accesses wrap the OFFSET, independently of the 20-bit bus wrap.
 // Hardware traces: https://martypc.blogspot.com/2025/06/exploring-16-bit-bus-access-on-pcat.html
@@ -7,7 +8,10 @@ use super::{Cpu, CpuModel, CpuStepResult};
 // deliberately different high byte. Each test executes a bounded single step.
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    [cpu.cs, cpu.ds, cpu.es, cpu.ss] = [0x1000, 0x2000, 0x4000, 0x6000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x6000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.si = 0xFFFF;
@@ -61,13 +65,20 @@ word_load!(
     0x40000,
     ax
 );
-word_load!(
-    mov_8e_load_ds_uses_old_ds_for_both_bytes,
-    [0x8E, 0x1C],
-    0x2FFFF,
-    0x20000,
-    ds
-);
+#[test]
+fn mov_8e_load_ds_uses_old_ds_for_both_bytes() {
+    let (mut cpu, mut memory) = setup(&[0x8E, 0x1C]);
+    memory[0x2FFFF] = 0x78;
+    memory[0x20000] = 0x56;
+    let expected = memory.clone();
+
+    step(&mut cpu, &mut memory);
+
+    assert_eq!(cpu.segment_reg(SegmentReg::Ds), 0x5678);
+    assert_eq!(cpu.flags, 0xF603);
+    assert_eq!(cpu.ip, 0x0102);
+    assert_memory(&memory, &expected);
+}
 
 macro_rules! word_store {
     ($name:ident, $bytes:expr, $low:expr, $high:expr, $value:expr) => {
@@ -118,7 +129,7 @@ fn xor_81_6_reproduces_single_step_tests_case_3931() {
     // 81.6.json.gz, hash 7b308c3f0652c9ab6fe43173df1b023c680790c7.
     // XOR word [ES:SI-3D60h],7009h: 84C5 XOR 7009 = F4CC.
     let (mut cpu, mut memory) = setup(&[0x26, 0x81, 0xB4, 0xA0, 0xC2, 0x09, 0x70]);
-    cpu.es = 0x8BB0;
+    cpu.set_segment_reg(SegmentReg::Es, 0x8BB0);
     cpu.si = 0x3D5F;
     memory[0x9BAFF] = 0xC5;
     memory[0x8BB00] = 0x84;
@@ -129,7 +140,10 @@ fn xor_81_6_reproduces_single_step_tests_case_3931() {
     step(&mut cpu, &mut memory);
     assert_memory(&memory, &expected);
     assert_eq!(cpu.flags & !0x0010, 0xF686, "AF is undefined for XOR");
-    assert_eq!((cpu.es, cpu.si, cpu.ip), (0x8BB0, 0x3D5F, 0x0107));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Es), cpu.si, cpu.ip),
+        (0x8BB0, 0x3D5F, 0x0107)
+    );
 }
 
 macro_rules! group1 {
@@ -311,7 +325,10 @@ fn pop_register_segment_flags_and_memory_wrap_the_stack_word() {
         step(&mut cpu, &mut memory);
         assert_eq!(cpu.sp, 1);
         assert_eq!(cpu.ax, if bytes[0] == 0x58 { 0xFBD7 } else { 0x1234 });
-        assert_eq!(cpu.ds, if bytes[0] == 0x1F { 0xFBD7 } else { 0x2000 });
+        assert_eq!(
+            cpu.segment_reg(SegmentReg::Ds),
+            if bytes[0] == 0x1F { 0xFBD7 } else { 0x2000 }
+        );
         assert_eq!(cpu.flags, if bytes[0] == 0x9D { 0xFBD7 } else { 0xF603 });
         assert_memory(&memory, &expected);
     }
@@ -328,7 +345,10 @@ fn near_call_e8_and_ff_2_wrap_the_return_address_write() {
         expected[0x6FFFF] = bytes.len() as u8;
         expected[0x60000] = 0x01;
         step(&mut cpu, &mut memory);
-        assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x1234, 0xFFFF));
+        assert_eq!(
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+            (0x1000, 0x1234, 0xFFFF)
+        );
         assert_eq!(cpu.flags, 0xF603);
         assert_memory(&memory, &expected);
     }
@@ -341,7 +361,10 @@ fn near_jump_ff_4_wraps_the_target_read() {
     memory[0x20000] = 0x12;
     let expected = memory.clone();
     step(&mut cpu, &mut memory);
-    assert_eq!((cpu.cs, cpu.ip, cpu.sp), (0x1000, 0x1234, 0x0800));
+    assert_eq!(
+        (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
+        (0x1000, 0x1234, 0x0800)
+    );
     assert_eq!(cpu.flags, 0xF603);
     assert_memory(&memory, &expected);
 }
@@ -372,7 +395,10 @@ fn ret_c3_retf_ca_cb_and_iret_cf_wrap_each_stack_word() {
             let expected = memory.clone();
             step(&mut cpu, &mut memory);
             assert_eq!(cpu.ip, 0x1234);
-            assert_eq!(cpu.cs, if words > 1 { 0x5678 } else { 0x1000 });
+            assert_eq!(
+                cpu.segment_reg(SegmentReg::Cs),
+                if words > 1 { 0x5678 } else { 0x1000 }
+            );
             assert_eq!(cpu.flags, if words == 3 { 0xFBD7 } else { 0xF603 });
             assert_eq!(
                 cpu.sp,
@@ -403,12 +429,18 @@ fn check_far_pointer(opcode: u8, modrm: u8) {
         }
         step(&mut cpu, &mut memory);
         if opcode == 0xFF {
-            assert_eq!((cpu.cs, cpu.ip), (0x5678, 0x1234));
+            assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x5678, 0x1234));
             assert_eq!(cpu.sp, if modrm == 0x1C { 0x07FC } else { 0x0800 });
         } else {
             assert_eq!(cpu.ax, 0x1234);
-            assert_eq!(cpu.ds, if opcode == 0xC5 { 0x5678 } else { 0x2000 });
-            assert_eq!(cpu.es, if opcode == 0xC4 { 0x5678 } else { 0x4000 });
+            assert_eq!(
+                cpu.segment_reg(SegmentReg::Ds),
+                if opcode == 0xC5 { 0x5678 } else { 0x2000 }
+            );
+            assert_eq!(
+                cpu.segment_reg(SegmentReg::Es),
+                if opcode == 0xC4 { 0x5678 } else { 0x4000 }
+            );
             assert_eq!(cpu.ip, 0x0102);
         }
         assert_eq!(cpu.flags, 0xF603);
@@ -456,7 +488,7 @@ fn int_cd_entry_wraps_each_saved_stack_word() {
         ));
         cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
         assert_eq!(
-            (cpu.cs, cpu.ip, cpu.sp, cpu.flags),
+            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x5678, 0x1234, sp.wrapping_sub(6), 0xF403)
         );
         assert_memory(&memory, &expected);
@@ -475,7 +507,7 @@ fn a1_and_a3_distinguish_offset_wrap_from_physical_bus_wrap() {
         for opcode in [0xA1, 0xA3] {
             let [lo, hi] = offset.to_le_bytes();
             let (mut cpu, mut memory) = setup(&[opcode, lo, hi]);
-            cpu.ds = segment;
+            cpu.set_segment_reg(SegmentReg::Ds, segment);
             memory[low] = 0x78;
             memory[high] = 0x56;
             let mut expected = memory.clone();

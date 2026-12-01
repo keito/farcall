@@ -1,16 +1,30 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::registers::SegmentReg;
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di, cpu.es, cpu.cs, cpu.ss,
-        cpu.ds,
+        cpu.ax,
+        cpu.cx,
+        cpu.dx,
+        cpu.bx,
+        cpu.sp,
+        cpu.bp,
+        cpu.si,
+        cpu.di,
+        cpu.segment_reg(SegmentReg::Es),
+        cpu.segment_reg(SegmentReg::Cs),
+        cpu.segment_reg(SegmentReg::Ss),
+        cpu.segment_reg(SegmentReg::Ds),
     ]
 }
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp] = [0xA55A, 3, 0x1234, 0x5678, 0x0800, 0x0900];
-    [cpu.cs, cpu.ds, cpu.ss, cpu.es] = [0x1000, 0x2000, 0x3000, 0x4000];
+    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
     cpu.si = 0x2000;
     cpu.di = 0x3000;
     cpu.ip = ip;
@@ -212,8 +226,8 @@ fn repeated_cmpsb_with_zero_cx_does_not_read_either_operand_or_change_flags() {
     for prefix in [0xF2, 0xF3] {
         for flags in [0, 0x0FD7] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.ds = 0x2000;
-            cpu.es = 0x4000;
+            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
             cpu.si = 0xFFFF;
             cpu.di = 0xFFFF;
             cpu.flags = flags;
