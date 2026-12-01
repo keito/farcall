@@ -1,5 +1,6 @@
 use crate::{
     cpu::SegmentState,
+    memory::{PhysAddr, read_byte, write_byte},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -533,7 +534,31 @@ impl Cpu {
                 self.print_instruction(&format_args!("mov {}, {}", dest_segment, rm));
 
                 let value = self.read_operand(memory, &rm)?;
-                self.set_segment_reg(dest_segment, value);
+
+                match (self.is_protected_mode(), dest_segment) {
+                    (true, SegmentReg::Ds | SegmentReg::Es) => {
+                        let state =
+                            if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
+                                // Set accessed bit in the in-memory copy of the descriptor
+                                let base = if value & 0x4 != 0 {
+                                    unimplemented!("use self.ldtr.base")
+                                } else {
+                                    self.gdtr.base
+                                };
+                                let rights_byte_addr =
+                                    PhysAddr::from_u32(base + (value as u32 & 0xFFF8) + 5);
+                                let rights_byte = read_byte(memory, rights_byte_addr)?;
+                                write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
+
+                                SegmentState::from_protected_mode_descriptor(value, descriptor)
+                            } else {
+                                SegmentState::from_null_segment(value)
+                            };
+                        self.set_segment_state(dest_segment, state);
+                    }
+                    // TODO: Implement setting Ss on protected mode
+                    _ => self.set_segment_reg(dest_segment, value),
+                }
             }
             0x8F => {
                 // POP R/M16

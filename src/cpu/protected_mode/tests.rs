@@ -1,6 +1,8 @@
 use super::SegmentDescriptor;
 
 mod cs;
+mod ds_es;
+mod mov_ds_es;
 
 #[test]
 fn descriptor_is_data_requires_s_set_and_executable_clear() {

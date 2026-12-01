@@ -1,8 +1,6 @@
-use thiserror::Error;
-
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess},
-    memory::{MemoryError, PhysAddr, read_buffer},
+    memory::{PhysAddr, read_buffer},
 };
 
 use super::Cpu;
@@ -64,20 +62,12 @@ impl SegmentDescriptor {
     }
 }
 
-#[derive(Debug, Error)]
-pub(crate) enum DescriptorLookupError {
-    #[error("Outside GDT limit for selector: {0:#06X}")]
-    OutsideGdtLimit(u16),
-    #[error(transparent)]
-    Memory(#[from] MemoryError),
-}
-
 impl Cpu {
     pub(crate) fn lookup_gdt_descriptor(
         &self,
         memory: &[u8],
         selector: u16,
-    ) -> Result<Option<SegmentDescriptor>, DescriptorLookupError> {
+    ) -> Result<Option<SegmentDescriptor>, CpuError> {
         // 0000h..0003h are null (ignore RPL = last 2 bits)
         if selector & 0xFFFC == 0 {
             return Ok(None);
@@ -91,7 +81,7 @@ impl Cpu {
         // Read index
         let offset = selector & 0xFFF8;
         if offset + 7 > self.gdtr.limit {
-            return Err(DescriptorLookupError::OutsideGdtLimit(selector));
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
         }
 
         let address = self.gdtr.base + u32::from(offset);
@@ -117,30 +107,61 @@ impl Cpu {
         selector: u16,
         offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
-        let descriptor = match self.lookup_gdt_descriptor(memory, selector) {
-            Err(DescriptorLookupError::OutsideGdtLimit(_)) => {
-                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
-            }
-            Err(DescriptorLookupError::Memory(err)) => return Err(CpuError::MemoryError(err)),
-            Ok(Some(descriptor)) => descriptor,
-            Ok(None) => return Err(CpuFault::GeneralProtection(0))?,
+        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+            return Err(CpuFault::GeneralProtection(0).into());
         };
 
         if !descriptor.is_code() {
-            return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
         let dpl = descriptor.dpl();
         if descriptor.is_conforming_code() {
             // DPL <= CPL
             if dpl > self.cpl {
-                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
             }
         } else {
             // DPL == CPL and RPL <= CPL
             let rpl = (selector & 0x3) as u8;
             if dpl != self.cpl || rpl > self.cpl {
-                return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+            }
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC).into());
+        }
+
+        // Check Destination offset <= descriptor limit
+        if offset > descriptor.limit {
+            return Err(CpuFault::GeneralProtection(0).into());
+        }
+
+        Ok(descriptor)
+    }
+
+    pub(crate) fn validate_ds_es_load(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<Option<SegmentDescriptor>, CpuError> {
+        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+            return Ok(None);
+        };
+
+        // Reject descriptors that are neither data nor readable code
+        if !descriptor.is_data() && !descriptor.is_readable_code() {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        if !descriptor.is_conforming_code() {
+            // Data or non-conforming code
+            // DPL must be at least both CPL and the selector's RPL
+            let rpl = (selector & 0x3) as u8;
+            let dpl = descriptor.dpl();
+            if dpl < self.cpl || dpl < rpl {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
             }
         }
 
@@ -148,12 +169,7 @@ impl Cpu {
             return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC))?;
         }
 
-        // Check Destination offset <= descriptor limit
-        if offset > descriptor.limit {
-            return Err(CpuFault::GeneralProtection(0))?;
-        }
-
-        Ok(descriptor)
+        Ok(Some(descriptor))
     }
 }
 

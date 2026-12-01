@@ -250,6 +250,15 @@ impl Cpu {
         }
     }
 
+    pub(crate) fn set_segment_state(&mut self, reg: SegmentReg, value: SegmentState) {
+        match reg {
+            SegmentReg::Es => self.es = value,
+            SegmentReg::Cs => self.cs = value,
+            SegmentReg::Ss => self.ss = value,
+            SegmentReg::Ds => self.ds = value,
+        }
+    }
+
     pub(crate) fn segment_reg(&self, reg: SegmentReg) -> u16 {
         match reg {
             SegmentReg::Es => self.es.value,

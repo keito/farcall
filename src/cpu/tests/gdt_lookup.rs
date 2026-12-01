@@ -1,5 +1,4 @@
-use super::super::protected_mode::DescriptorLookupError;
-use super::{Cpu, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
 use crate::registers::SegmentReg;
 
 // Intel 80286/80287 PRM (1987), PDF page 131 (printed 7-5): the GDT limit
@@ -7,7 +6,7 @@ use crate::registers::SegmentReg;
 // 0000h..0003h are null. Lookup reports these separately from segment loading.
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
 // Successful descriptor fetches stay below 1 MiB. The temporary panic for
-// unsupported physical addresses is deliberately outside this test scope.
+// unsupported physical addresses and LDT selectors is outside this test scope.
 
 const DESCRIPTOR: [u8; 8] = [0x34, 0x12, 0xEF, 0xCD, 0xAB, 0x92, 0, 0];
 
@@ -24,7 +23,7 @@ fn setup(base: u32, limit: u16) -> Cpu {
     cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
-    cpu.msw = 0xFFFE; // The helper can be tested before protected execution exists.
+    cpu.msw = 0xFFFE; // Descriptor lookup is independent of the current PE bit.
     cpu.gdtr.base = base;
     cpu.gdtr.limit = limit;
     cpu.idtr.base = 0x654321; // A different table, not used by this lookup.
@@ -104,8 +103,8 @@ fn gdt_lookup_inclusive_limit_requires_all_eight_descriptor_bytes() {
             for missing in 1..=8 {
                 let cpu = setup(0x20000, last_byte - missing);
                 match cpu.lookup_gdt_descriptor(&memory, selector) {
-                    Err(DescriptorLookupError::OutsideGdtLimit(actual)) => {
-                        assert_eq!(actual, selector)
+                    Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
+                        assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
                     }
                     _ => panic!(
                         "selector={selector:04X}, missing={missing}: incomplete descriptor must fail the table limit check"
@@ -126,7 +125,9 @@ fn gdt_lookup_table_limit_error_precedes_physical_address_and_host_memory_checks
     ] {
         let cpu = setup(0xFFFFFF, limit);
         match cpu.lookup_gdt_descriptor(&[], selector) {
-            Err(DescriptorLookupError::OutsideGdtLimit(actual)) => assert_eq!(actual, selector),
+            Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
+                assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
+            }
             _ => panic!(
                 "selector={selector:04X}: table limit must be checked before physical addressing"
             ),
@@ -145,9 +146,7 @@ fn gdt_lookup_truncated_valid_entry_returns_host_memory_error() {
         assert!(
             matches!(
                 cpu.lookup_gdt_descriptor(&memory, 0x000B),
-                Err(DescriptorLookupError::Memory(
-                    MemoryError::OutOfBoundsAccess(_)
-                ))
+                Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ),
             "available={available}: require a complete eight-byte source"
         );
@@ -207,6 +206,6 @@ fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
     );
     assert!(matches!(
         cpu.lookup_gdt_descriptor(&memory, 0x0010),
-        Err(DescriptorLookupError::OutsideGdtLimit(0x0010))
+        Err(CpuError::Fault(CpuFault::GeneralProtection(0x0010)))
     ));
 }
