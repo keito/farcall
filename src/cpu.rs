@@ -455,10 +455,7 @@ impl Cpu {
     }
 
     fn pop_from_stack(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
-        let value = read_segmented_word(
-            memory,
-            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.sp),
-        )?;
+        let value = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
         self.sp = self.sp.wrapping_add(2);
         Ok(value)
     }

@@ -1,8 +1,6 @@
 use crate::{
-    memory::{
-        PhysAddr, SegmentedAddr, read_buffer, read_byte, read_segmented_word, validate_buffer,
-        write_buffer,
-    },
+    cpu::MemoryAccess,
+    memory::{PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -191,9 +189,11 @@ impl Cpu {
                     return Ok(self.fault(13, context.start_ip));
                 }
 
-                let address = SegmentedAddr::new(self.segment_reg(segment), offset);
-                let lower_word = read_segmented_word(memory, address)? as i16;
-                let upper_word = read_segmented_word(memory, address.wrapping_add(2))? as i16;
+                let lower_word =
+                    self.read_memory::<u16>(memory, MemoryAccess::Read, segment, offset)? as i16;
+                let upper_word =
+                    self.read_memory::<u16>(memory, MemoryAccess::Read, segment, offset + 2)?
+                        as i16;
                 let index = self.reg16(reg) as i16;
 
                 if index < lower_word || index > upper_word {
@@ -329,7 +329,7 @@ impl Cpu {
                 }
 
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let value = read_byte(memory, PhysAddr::new(self.segment_reg(seg), self.si))?;
+                let value = self.read_memory(memory, MemoryAccess::Read, seg, self.si)?;
                 if self.flag(Flag::Direction) {
                     self.si = self.si.wrapping_sub(1);
                 } else {
@@ -358,16 +358,8 @@ impl Cpu {
                     return Ok(CpuStepResult::Continue);
                 }
 
-                if self.si == 0xFFFF {
-                    // Cannot supply a complete word
-                    return Ok(self.fault(13, context.start_ip));
-                }
-
                 let seg = segment_override.unwrap_or(SegmentReg::Ds);
-                let value = read_segmented_word(
-                    memory,
-                    SegmentedAddr::new(self.segment_reg(seg), self.si),
-                )?;
+                let value = self.read_memory(memory, MemoryAccess::Read, seg, self.si)?;
                 if self.flag(Flag::Direction) {
                     self.si = self.si.wrapping_sub(2);
                 } else {
@@ -432,10 +424,8 @@ impl Cpu {
                 if nesting_level > 0 {
                     for _ in 1..nesting_level {
                         self.bp = self.bp.wrapping_sub(2);
-                        let pointer = read_segmented_word(
-                            memory,
-                            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.bp),
-                        )?;
+                        let pointer =
+                            self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.bp)?;
                         self.push_onto_stack(memory, pointer)?;
                     }
                     self.push_onto_stack(memory, frame_ptr)?;
