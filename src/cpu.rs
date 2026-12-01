@@ -1,6 +1,5 @@
 use crate::memory::{
     MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_byte, read_segmented_word, write_byte,
-    write_segmented_word,
 };
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
@@ -303,7 +302,7 @@ impl Cpu {
     ) -> Result<(), CpuError> {
         match operand {
             RegisterOrMemoryOperand::Memory(seg_reg, addr) => {
-                self.write_memory(memory, MemoryAccess::Write, *seg_reg, *addr, value)?;
+                self.write_memory(memory, *seg_reg, *addr, value)?;
             }
             RegisterOrMemoryOperand::Register(reg) => self.set_reg(*reg, value),
         };
@@ -445,12 +444,10 @@ impl Cpu {
     }
 
     fn push_onto_stack(&mut self, memory: &mut [u8], word: u16) -> Result<(), CpuError> {
-        self.sp = self.sp.wrapping_sub(2);
-        Ok(write_segmented_word(
-            memory,
-            SegmentedAddr::new(self.segment_reg(SegmentReg::Ss), self.sp),
-            word,
-        )?)
+        let new_sp = self.sp.wrapping_sub(2);
+        self.write_memory(memory, SegmentReg::Ss, new_sp, word)?;
+        self.sp = new_sp;
+        Ok(())
     }
 
     fn pop_from_stack(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
@@ -522,12 +519,11 @@ impl Cpu {
     fn write_memory<T: CpuValue>(
         &self,
         memory: &mut [u8],
-        access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
         value: T,
     ) -> Result<(), CpuError> {
-        let cache = self.resolve_segment_descriptor::<T>(access, segment, offset)?;
+        let cache = self.resolve_segment_descriptor::<T>(MemoryAccess::Write, segment, offset)?;
 
         let bytes = value.to_le_bytes();
 

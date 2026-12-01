@@ -1323,6 +1323,44 @@ fn push_ax_wraps_sp_from_zero_to_fffe() {
 }
 
 #[test]
+fn i286_push_onto_stack_preserves_sp_and_memory_on_segment_limit_fault() {
+    use super::{SegmentState, protected_mode::SegmentDescriptor};
+
+    for (limit, initial_sp) in [
+        (0x0100, 0x0102), // Only the high byte exceeds the limit.
+        (0x00FF, 0x0102), // Both bytes exceed the limit.
+        (0xFFFF, 0x0001), // The word at FFFFh crosses the segment boundary.
+    ] {
+        let mut cpu = Cpu::new(CpuModel::I80286, 0);
+        cpu.sp = initial_sp;
+        cpu.ip = 0x0100;
+        cpu.flags = 0x0FD7;
+        // Install a cache directly to isolate stack-access validation from
+        // segment loading and exception delivery. Both physical bytes exist.
+        cpu.ss = SegmentState::from_protected_mode_descriptor(
+            0x0028,
+            SegmentDescriptor {
+                base: 0x10000,
+                limit,
+                access: 0x93,
+            },
+        );
+        let mut memory = vec![0xCC; 0x20000];
+        let original_memory = memory.clone();
+
+        assert!(matches!(
+            cpu.push_onto_stack(&mut memory, 0x1234),
+            Err(CpuError::SegmentedAccessFault)
+        ));
+
+        assert_eq!(cpu.sp, initial_sp, "a rejected push must not consume space");
+        assert_eq!(cpu.ip, 0x0100);
+        assert_eq!(cpu.flags, 0x0FD7);
+        assert!(memory == original_memory, "a rejected push must not write");
+    }
+}
+
+#[test]
 fn push_ax_returns_a_bounds_error_without_partially_writing_memory() {
     // Only one byte available, neither byte available, and a wrapped SP outside RAM.
     for initial_sp in [0x0201, 0x0202, 0x0000] {
