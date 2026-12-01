@@ -1,5 +1,5 @@
 use super::super::{MemoryAccess, SegmentState, protected_mode::SegmentDescriptor};
-use super::{Cpu, CpuError, CpuModel, CpuStepResult};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult};
 use crate::{memory::MemoryError, registers::SegmentReg};
 
 mod words;
@@ -30,7 +30,7 @@ fn install(cpu: &mut Cpu, segment: SegmentReg, base: u32, limit: u16, access: u8
 
 fn assert_access_fault<T: std::fmt::Debug>(result: Result<T, CpuError>) {
     assert!(
-        matches!(result, Err(CpuError::SegmentedAccessFault)),
+        matches!(result, Err(CpuError::Fault(CpuFault::GeneralProtection))),
         "expected a segment-access fault, got {result:?}"
     );
 }

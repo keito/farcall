@@ -64,10 +64,14 @@ pub(crate) enum CpuError {
     UnsupportedShiftOp(u8),
     #[error("Protected mode not implemented")]
     ProtectedModeNotImplemented,
+    #[error(transparent)]
+    Fault(#[from] CpuFault),
+}
 
-    // Guest exceptions
+#[derive(Error, Debug)]
+pub(crate) enum CpuFault {
     #[error("Segmented access fault")]
-    SegmentedAccessFault,
+    GeneralProtection,
     #[error("Undefined Opcode")]
     UndefinedOpcode,
 }
@@ -378,8 +382,12 @@ impl Cpu {
         }();
 
         match result {
-            Err(CpuError::SegmentedAccessFault) => return Ok(self.fault(13, instruction_ip)),
-            Err(CpuError::UndefinedOpcode) => return Ok(self.fault(6, instruction_ip)),
+            Err(CpuError::Fault(CpuFault::GeneralProtection)) => {
+                return Ok(self.fault(13, instruction_ip));
+            }
+            Err(CpuError::Fault(CpuFault::UndefinedOpcode)) => {
+                return Ok(self.fault(6, instruction_ip));
+            }
             _ => result,
         }
     }
@@ -471,14 +479,14 @@ impl Cpu {
         };
 
         let Some(cache) = state.cache.as_ref() else {
-            return Err(CpuError::SegmentedAccessFault);
+            return Err(CpuFault::GeneralProtection.into());
         };
 
         if self.model == CpuModel::I80286 {
             // Reject words that cross the boundary at 0xFFFF
             let last_offset = u32::from(offset) + size as u32 - 1;
             if last_offset > 0xFFFF {
-                return Err(CpuError::SegmentedAccessFault);
+                return Err(CpuFault::GeneralProtection.into());
             }
 
             // Limit and permission checks
@@ -488,11 +496,11 @@ impl Cpu {
                 last_offset <= u32::from(cache.limit)
             };
             if !within_limit {
-                return Err(CpuError::SegmentedAccessFault);
+                return Err(CpuFault::GeneralProtection.into());
             }
 
             if !cache.can_access(access) {
-                return Err(CpuError::SegmentedAccessFault);
+                return Err(CpuFault::GeneralProtection.into());
             }
         }
 
@@ -550,7 +558,7 @@ impl Cpu {
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
         // If the instruction fetch previously wrapped, we generate a fault on the 286
         if self.model == CpuModel::I80286 && self.instruction_fetch_wrapped {
-            return Err(CpuError::SegmentedAccessFault);
+            return Err(CpuFault::GeneralProtection.into());
         }
 
         let byte = self.read_memory(memory, MemoryAccess::Fetch, SegmentReg::Cs, self.ip)?;

@@ -1,4 +1,4 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult};
 use crate::{memory::MemoryError, registers::SegmentReg};
 
 // A 286 instruction must not wrap around the end of its code segment.
@@ -52,7 +52,7 @@ fn i286_byte_fetch_accepts_ffff_then_rejects_another_fetch_before_reading_memory
     // No backing memory is provided: boundary detection must happen first.
     assert!(matches!(
         cpu.fetch_next_byte_and_advance_ip(&[]),
-        Err(CpuError::SegmentedAccessFault)
+        Err(CpuError::Fault(CpuFault::GeneralProtection))
     ));
     assert_eq!(cpu.ip, 0, "a failed fetch must not advance IP");
     assert_eq!(
@@ -71,7 +71,7 @@ fn i286_word_fetch_propagates_the_fault_when_its_second_byte_would_wrap() {
 
     assert!(matches!(
         cpu.fetch_next_word_and_advance_ip(&memory),
-        Err(CpuError::SegmentedAccessFault)
+        Err(CpuError::Fault(CpuFault::GeneralProtection))
     ));
 
     assert_eq!(cpu.ip, 0);

@@ -1,7 +1,7 @@
 use crate::registers::{Reg8, Reg16, SegmentReg};
 
 use super::{
-    AluOp, Cpu, CpuError, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
+    AluOp, Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
     MemoryAccess, PortReadDest8, PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand,
     parse_mod_rm,
 };
@@ -519,7 +519,9 @@ impl Cpu {
                     CpuModel::I80286 => {
                         // CS and 100-111 generate exceptions
                         match SegmentReg::try_from(parsed.reg_field) {
-                            Ok(SegmentReg::Cs) | Err(_) => return Err(CpuError::UndefinedOpcode),
+                            Ok(SegmentReg::Cs) | Err(_) => {
+                                return Err(CpuFault::UndefinedOpcode.into());
+                            }
                             Ok(segment) => segment,
                         }
                     }
@@ -1607,7 +1609,7 @@ impl Cpu {
         } else {
             offset_addr
                 .checked_add(2)
-                .ok_or(CpuError::SegmentedAccessFault)?
+                .ok_or(CpuFault::GeneralProtection)?
         };
         let segment = self.read_memory(memory, MemoryAccess::Read, segment_reg, second_offset)?;
         Ok(FarPointer { segment, offset })
