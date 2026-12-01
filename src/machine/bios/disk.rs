@@ -1,7 +1,7 @@
 use crate::{
     cpu::{Cpu, Flag},
     machine::{Bios, FloppyDisk, bios::BiosError},
-    memory::{SegmentedAddr, validate_buffer, write_buffer},
+    memory::{RealModeAddr, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -52,7 +52,7 @@ impl Bios {
         let sector_num = cpu.reg(Reg8::Cl) as usize;
         let head = cpu.reg(Reg8::Dh) as usize;
         let dest =
-            SegmentedAddr::new(cpu.segment_reg(SegmentReg::Es), cpu.reg(Reg16::Bx)).to_physical();
+            RealModeAddr::new(cpu.segment_reg(SegmentReg::Es), cpu.reg(Reg16::Bx)).to_physical();
 
         let Some(disk) = &floppy_images[drive as usize] else {
             cpu.set_reg(Reg8::Ah, 0x80);

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::{
     cpu::{Cpu, Flag},
     machine::{BiosKeyboard, CgaVideo, InterruptResult, MachineStepResult},
-    memory::{MemoryError, SegmentedAddr, read_buffer, read_byte, validate_buffer, write_buffer},
+    memory::{MemoryError, RealModeAddr, read_buffer, read_byte, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -196,7 +196,7 @@ impl Dos {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, DosError> {
-        let mut segmented_addr = SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx);
+        let mut segmented_addr = RealModeAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx);
         let mut buf = vec![];
         let mut found_dollar = false;
         for _ in 0..memory.len() {
@@ -299,7 +299,7 @@ impl Dos {
             ));
         }
         let dest_buffer =
-            normalize_addr(SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
+            normalize_addr(RealModeAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
         // Limit size of write to 0x10000 - offset
         let max_bytes = (cpu.cx as usize).min(0x10000 - dest_buffer.offset as usize);
         validate_buffer(memory, dest_buffer.to_physical(), max_bytes)?;
@@ -326,7 +326,7 @@ impl Dos {
         memory: &mut [u8],
         video: &mut CgaVideo,
     ) -> Result<InterruptResult, DosError> {
-        let start_pos = normalize_addr(SegmentedAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
+        let start_pos = normalize_addr(RealModeAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
         // Limit size of write to 0x10000 - offset
         let num_bytes = (cpu.cx as usize).min(0x10000 - start_pos.offset as usize);
         let dest = cpu.bx;
@@ -391,7 +391,7 @@ enum PendingInput {
 }
 
 struct PendingRead {
-    pub(super) destination: SegmentedAddr,
+    pub(super) destination: RealModeAddr,
     pub(super) max_bytes: usize,
     pub(super) bytes: Vec<u8>,
 }
@@ -415,8 +415,8 @@ pub enum DosError {
 /// Normalize a segmented address, similar to what DOS 2.0 does, by moving
 /// multiples of 16 from the offset to the segment. This allows more room
 /// for higher offsets in segmented instructions.
-fn normalize_addr(addr: SegmentedAddr) -> SegmentedAddr {
-    SegmentedAddr {
+fn normalize_addr(addr: RealModeAddr) -> RealModeAddr {
+    RealModeAddr {
         segment: addr.segment.wrapping_add(addr.offset >> 4),
         offset: addr.offset & 0x000F,
     }

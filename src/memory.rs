@@ -13,7 +13,7 @@ pub(crate) enum MemoryError {
 pub(crate) struct PhysAddr(u32);
 
 #[derive(Copy, Clone)]
-pub(crate) struct SegmentedAddr {
+pub(crate) struct RealModeAddr {
     pub(crate) segment: u16,
     pub(crate) offset: u16,
 }
@@ -42,7 +42,7 @@ impl std::fmt::UpperHex for PhysAddr {
     }
 }
 
-impl SegmentedAddr {
+impl RealModeAddr {
     pub(crate) fn new(segment: u16, offset: u16) -> Self {
         Self { segment, offset }
     }
@@ -63,7 +63,7 @@ impl SegmentedAddr {
     }
 }
 
-impl std::fmt::UpperHex for SegmentedAddr {
+impl std::fmt::UpperHex for RealModeAddr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::UpperHex::fmt(&self.as_usize(), f)
     }

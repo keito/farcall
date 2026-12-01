@@ -8,7 +8,7 @@ use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
 use crate::memory::{
-    MemoryError, PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer, write_byte,
+    MemoryError, PhysAddr, RealModeAddr, read_buffer, validate_buffer, write_buffer, write_byte,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
 use bios::{Bios, BiosError};
@@ -720,7 +720,7 @@ impl Machine {
         }
         let validated_buffer = validate_buffer(
             &mut self.memory,
-            SegmentedAddr::new(segment, prog_offset as u16).to_physical(),
+            RealModeAddr::new(segment, prog_offset as u16).to_physical(),
             bytes.len(),
         )?;
         write_buffer(validated_buffer, bytes)?;

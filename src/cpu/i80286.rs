@@ -1,6 +1,6 @@
 use crate::{
     cpu::MemoryAccess,
-    memory::{PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer},
+    memory::{PhysAddr, RealModeAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -40,7 +40,7 @@ impl Cpu {
                                 return Ok(self.fault(13, context.start_ip));
                             }
                             RegisterOrMemoryOperand::Memory(segment, offset) => {
-                                SegmentedAddr::new(self.segment_reg(segment), offset)
+                                RealModeAddr::new(self.segment_reg(segment), offset)
                             }
                         };
 

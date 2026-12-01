@@ -1,6 +1,6 @@
 use crate::memory::read_buffer;
 
-use super::{MemoryError, PhysAddr, SegmentedAddr};
+use super::{MemoryError, PhysAddr, RealModeAddr};
 
 #[test]
 fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
@@ -82,7 +82,7 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
 #[test]
 fn read_buffer_with_zero_length_does_not_access_memory() {
     for memory in [&[][..], &[0xAA][..]] {
-        for address in [SegmentedAddr::new(0, 0), SegmentedAddr::new(0xFFFF, 0x000F)] {
+        for address in [RealModeAddr::new(0, 0), RealModeAddr::new(0xFFFF, 0x000F)] {
             assert!(
                 read_buffer(memory, address.to_physical(), 0)
                     .unwrap()
