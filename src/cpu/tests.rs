@@ -30,6 +30,7 @@ mod lmsw;
 mod logic_modrm;
 mod memory_access;
 mod memory_reader;
+mod mov_cs;
 mod movs;
 mod mul;
 mod neg;

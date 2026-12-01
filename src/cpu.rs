@@ -64,8 +64,12 @@ pub(crate) enum CpuError {
     UnsupportedShiftOp(u8),
     #[error("Protected mode not implemented")]
     ProtectedModeNotImplemented,
+
+    // Guest exceptions
     #[error("Segmented access fault")]
     SegmentedAccessFault,
+    #[error("Undefined Opcode")]
+    UndefinedOpcode,
 }
 
 pub(crate) enum PortReadDest8 {
@@ -373,10 +377,11 @@ impl Cpu {
             }
         }();
 
-        if let Err(CpuError::SegmentedAccessFault) = result {
-            return Ok(self.fault(13, instruction_ip));
+        match result {
+            Err(CpuError::SegmentedAccessFault) => return Ok(self.fault(13, instruction_ip)),
+            Err(CpuError::UndefinedOpcode) => return Ok(self.fault(6, instruction_ip)),
+            _ => result,
         }
-        result
     }
 
     /// On 286, `restart_ip` defines the IP to return to when the provided

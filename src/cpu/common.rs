@@ -511,8 +511,19 @@ impl Cpu {
                 // MOV SEGREG, REG16/MEM16
                 let operand = self.fetch_next_byte_and_advance_ip(memory)?;
                 let parsed = parse_mod_rm(operand);
-                // 8088 ignores the high order bit of the reg field
-                let dest_segment = SegmentReg::try_from(parsed.reg_field & 3)?;
+                let dest_segment = match self.model {
+                    CpuModel::I8088 => {
+                        // 8088 ignores the high order bit of the reg field
+                        SegmentReg::try_from(parsed.reg_field & 3)?
+                    }
+                    CpuModel::I80286 => {
+                        // CS and 100-111 generate exceptions
+                        match SegmentReg::try_from(parsed.reg_field) {
+                            Ok(SegmentReg::Cs) | Err(_) => return Err(CpuError::UndefinedOpcode),
+                            Ok(segment) => segment,
+                        }
+                    }
+                };
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 self.print_instruction(&format_args!("mov {}, {}", dest_segment, rm));
 
