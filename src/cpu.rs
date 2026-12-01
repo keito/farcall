@@ -1,5 +1,5 @@
 use crate::memory::{
-    MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_byte, read_segmented_word,
+    MemoryError, PhysAddr, SegmentedAddr, read_buffer, read_byte, read_segmented_word, write_byte,
     write_segmented_word,
 };
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
@@ -303,8 +303,7 @@ impl Cpu {
     ) -> Result<(), CpuError> {
         match operand {
             RegisterOrMemoryOperand::Memory(seg_reg, addr) => {
-                let seg_addr = self.segment_reg(*seg_reg);
-                value.write(memory, SegmentedAddr::new(seg_addr, *addr))?
+                self.write_memory(memory, MemoryAccess::Write, *seg_reg, *addr, value)?;
             }
             RegisterOrMemoryOperand::Register(reg) => self.set_reg(*reg, value),
         };
@@ -460,19 +459,19 @@ impl Cpu {
         Ok(value)
     }
 
-    fn read_memory<T: CpuValue>(
+    fn resolve_segment_descriptor<T: CpuValue>(
         &self,
-        memory: &[u8],
         access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
-    ) -> Result<T, CpuError> {
+    ) -> Result<&SegmentDescriptor, CpuError> {
         let state = match segment {
             SegmentReg::Cs => &self.cs,
             SegmentReg::Ds => &self.ds,
             SegmentReg::Ss => &self.ss,
             SegmentReg::Es => &self.es,
         };
+
         let Some(cache) = state.cache.as_ref() else {
             return Err(CpuError::SegmentedAccessFault);
         };
@@ -499,6 +498,18 @@ impl Cpu {
             }
         }
 
+        Ok(cache)
+    }
+
+    fn read_memory<T: CpuValue>(
+        &self,
+        memory: &[u8],
+        access: MemoryAccess,
+        segment: SegmentReg,
+        offset: u16,
+    ) -> Result<T, CpuError> {
+        let cache = self.resolve_segment_descriptor::<T>(access, segment, offset)?;
+
         let mut bytes = [0u8; 2];
         for (i, byte) in bytes[..T::BYTE_LEN].iter_mut().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
@@ -506,6 +517,36 @@ impl Cpu {
             *byte = read_byte(memory, address)?;
         }
         Ok(T::from_le_bytes(&bytes[..T::BYTE_LEN]))
+    }
+
+    fn write_memory<T: CpuValue>(
+        &self,
+        memory: &mut [u8],
+        access: MemoryAccess,
+        segment: SegmentReg,
+        offset: u16,
+        value: T,
+    ) -> Result<(), CpuError> {
+        let cache = self.resolve_segment_descriptor::<T>(access, segment, offset)?;
+
+        let bytes = value.to_le_bytes();
+
+        for i in 0..T::BYTE_LEN {
+            let byte_offset = offset.wrapping_add(i as u16);
+            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            let Some(_) = memory.get(address.as_usize()) else {
+                return Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(
+                    format!("Out of bound memory write: {address:#X}"),
+                )));
+            };
+        }
+
+        for (i, &byte) in bytes.as_ref().iter().enumerate() {
+            let byte_offset = offset.wrapping_add(i as u16);
+            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            write_byte(memory, address, byte)?;
+        }
+        Ok(())
     }
 
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {

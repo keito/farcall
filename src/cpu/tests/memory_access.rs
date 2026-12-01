@@ -458,6 +458,34 @@ fn c7_rejects_nonzero_opcode_extensions_without_writing() {
 }
 
 #[test]
+fn c7_wraps_word_offset_with_only_64_kib_of_backing_memory_on_8088() {
+    let mut cpu = cpu_for_memory_access();
+    cpu.set_segment_reg(SegmentReg::Ds, 0);
+    let original_registers = registers(&cpu);
+    let original_flags = cpu.flags;
+    let mut memory = vec![0xCC; 0x10000];
+    // MOV word [FFFFh], 1234h. The high byte wraps to DS:0000,
+    // so physical address 10000h need not exist in the backing slice.
+    memory[0x0100..0x0106].copy_from_slice(&[0xC7, 0x06, 0xFF, 0xFF, 0x34, 0x12]);
+    let mut expected_memory = memory.clone();
+    expected_memory[0xFFFF] = 0x34;
+    expected_memory[0x0000] = 0x12;
+
+    assert!(matches!(
+        cpu.step(&mut memory).unwrap(),
+        CpuStepResult::Continue
+    ));
+
+    assert_eq!(registers(&cpu), original_registers);
+    assert_eq!(cpu.flags, original_flags);
+    assert_eq!(cpu.ip, 0x0106);
+    assert!(
+        memory == expected_memory,
+        "only the two wrapped destination bytes should change"
+    );
+}
+
+#[test]
 fn c7_bounds_errors_preserve_registers_flags_and_both_destination_bytes() {
     for offset in [0x01FFu16, 0x0200] {
         // First the high byte is missing, then both destination bytes are missing.
