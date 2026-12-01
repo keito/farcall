@@ -1,14 +1,14 @@
+use super::super::{SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 use crate::registers::Reg16;
 use crate::registers::SegmentReg;
 
-// LMSW r/m16: 0F 01 /6. Intel 286 PRM (1987), B-67:
+// LMSW r/m16: 0F 01 /6. Intel 286 PRM (1987), PDF page 275, printed B-67:
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=275
 // FLAGS are unchanged; a word at FFFFh raises interrupt 13 in real mode.
-// These tests keep both initial and source PE clear. Successful loads assert
-// the four functional MSW bits, without specifying reserved bits 15..4.
-// Entering protected mode and attempting to clear an already-set PE are outside
-// this milestone.
+// LMSW can set PE, but cannot clear an already-set PE. Successful loads assert
+// the four functional MSW bits, without specifying reserved bits 15..4. Setting
+// PE does not reload segment registers or their cached descriptors.
 
 fn registers(cpu: &Cpu) -> [u16; 12] {
     [
@@ -54,6 +54,196 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
 
 fn step(cpu: &mut Cpu, memory: &mut [u8]) {
     assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
+}
+
+fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
+    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
+        (
+            state.value,
+            state
+                .cache
+                .as_ref()
+                .map(|cache| (cache.base, cache.limit, cache.access)),
+        )
+    })
+}
+
+fn install_protected_segments(cpu: &mut Cpu) {
+    // Start at CPL 0 with PE already set, independently of LMSW mode entry.
+    // Distinct cache contents catch accidental reloading from selector << 4.
+    cpu.cs = SegmentState::from_protected_mode_descriptor(
+        0x0008,
+        SegmentDescriptor {
+            base: 0x10000,
+            limit: 0x2345,
+            access: 0x9B,
+        },
+    );
+    cpu.ds = SegmentState::from_protected_mode_descriptor(
+        0x0010,
+        SegmentDescriptor {
+            base: 0x21003,
+            limit: 0x3456,
+            access: 0x93,
+        },
+    );
+    cpu.es = SegmentState::from_null_segment(0);
+    cpu.ss = SegmentState::from_protected_mode_descriptor(
+        0x0018,
+        SegmentDescriptor {
+            base: 0x33007,
+            limit: 0x5678,
+            access: 0x93,
+        },
+    );
+}
+
+fn check_pe_load(cpu: &mut Cpu, memory: &mut [u8], expected_low_bits: u16, next_ip: u16) {
+    let saved = registers(cpu);
+    let saved_segments = segments(cpu);
+    let saved_tables = tables(cpu);
+    let flags = cpu.flags;
+    let original_memory = memory.to_vec();
+
+    step(cpu, memory);
+
+    assert_eq!(cpu.msw & 0x000F, expected_low_bits);
+    assert_eq!(cpu.ip, next_ip);
+    assert_eq!(cpu.flags, flags, "LMSW preserves every FLAGS bit");
+    assert_eq!(registers(cpu), saved);
+    assert_eq!(
+        segments(cpu),
+        saved_segments,
+        "LMSW must not reload segment caches"
+    );
+    assert_eq!(tables(cpu), saved_tables);
+    assert!(!cpu.halted);
+    assert!(memory == original_memory, "LMSW only reads its source");
+}
+
+#[test]
+fn i286_lmsw_register_sources_set_pe_and_preserve_flags_and_segment_caches() {
+    for source in 0..8u8 {
+        for initial in [0xFFF0, 0xFFFE] {
+            for control_bits in [
+                0x0001, 0x0003, 0x0005, 0x0007, 0x0009, 0x000B, 0x000D, 0x000F,
+            ] {
+                for flags in [0x0002, 0x0FD7] {
+                    let (mut cpu, mut memory) = setup(&[0x26, 0x0F, 0x01, 0xF0 | source]);
+                    cpu.msw = initial;
+                    cpu.flags = flags;
+                    cpu.set_reg(Reg16::try_from(source).unwrap(), 0xA5A0 | control_bits);
+
+                    check_pe_load(&mut cpu, &mut memory, control_bits, 0x0104);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn i286_lmsw_register_sources_cannot_clear_pe_but_replace_mp_em_and_ts() {
+    let cases = [
+        (0x0000, 0x0001),
+        (0x0002, 0x0003),
+        (0x0004, 0x0005),
+        (0x0006, 0x0007),
+        (0x0008, 0x0009),
+        (0x000A, 0x000B),
+        (0x000C, 0x000D),
+        (0x000E, 0x000F),
+    ];
+    for source in 0..8u8 {
+        for initial in [0xFFF1, 0xFFFF] {
+            for (operand, expected) in cases {
+                for flags in [0x0002, 0x0FD7] {
+                    let (mut cpu, mut memory) = setup(&[0x0F, 0x01, 0xF0 | source]);
+                    install_protected_segments(&mut cpu);
+                    cpu.msw = initial;
+                    cpu.flags = flags;
+                    cpu.set_reg(Reg16::try_from(source).unwrap(), operand);
+
+                    check_pe_load(&mut cpu, &mut memory, expected, 0x0103);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn i286_lmsw_memory_sources_set_pe_and_preserve_it_once_set() {
+    // Literal MSW/operand/result triples cover setting PE and both source PE
+    // values after entry, while also changing the other three control bits.
+    let cases: &[(u16, u16, u16)] = &[
+        (0xFFF0, 0xA5A1, 0x0001),
+        (0xFFFE, 0x0001, 0x0001),
+        (0xFFF1, 0xA5A0, 0x0001),
+        (0xFFFF, 0xA5A2, 0x0003),
+        (0xFFF3, 0xA5AE, 0x000F),
+        (0xFFF5, 0xA5A9, 0x0009),
+    ];
+    for &(initial, operand, expected) in cases {
+        for ss_override in [false, true] {
+            let instruction: &[u8] = if ss_override {
+                &[0x36, 0x0F, 0x01, 0x36, 0x00, 0x06] // LMSW [SS:0600h]
+            } else {
+                &[0x0F, 0x01, 0x36, 0x00, 0x06] // LMSW [DS:0600h]
+            };
+            let (mut cpu, mut memory) = setup(instruction);
+            let base = if initial & 1 != 0 {
+                install_protected_segments(&mut cpu);
+                if ss_override { 0x33007 } else { 0x21003 }
+            } else if ss_override {
+                0x30000
+            } else {
+                0x20000
+            };
+            cpu.msw = initial;
+            memory[base + 0x0600..base + 0x0602].copy_from_slice(&operand.to_le_bytes());
+
+            check_pe_load(
+                &mut cpu,
+                &mut memory,
+                expected,
+                0x0100 + instruction.len() as u16,
+            );
+        }
+    }
+}
+
+#[test]
+fn i286_lmsw_set_pe_then_clear_attempt_remains_visible_through_smsw() {
+    let (mut cpu, mut memory) = setup(&[
+        0x0F, 0x01, 0xF0, // LMSW AX: enter protected mode.
+        0xEB, 0x00, // JMP to the next instruction, flushing the instruction queue.
+        0x0F, 0x01, 0xE3, // SMSW BX: observe PE.
+        0x0F, 0x01, 0xF1, // LMSW CX: attempt PE=0, set MP/EM/TS.
+        0x0F, 0x01, 0xE2, // SMSW DX: observe PE still set.
+    ]);
+    cpu.msw = 0xFFF0;
+    cpu.ax = 0x0001;
+    cpu.cx = 0x000E;
+    let saved = registers(&cpu);
+    let saved_segments = segments(&cpu);
+    let flags = cpu.flags;
+    let original_memory = memory.clone();
+
+    check_pe_load(&mut cpu, &mut memory, 0x0001, 0x0103);
+    step(&mut cpu, &mut memory); // Near JMP keeps the existing CS cache.
+    step(&mut cpu, &mut memory);
+    assert_eq!(cpu.bx & 0x000F, 0x0001);
+    check_pe_load(&mut cpu, &mut memory, 0x000F, 0x010B);
+    step(&mut cpu, &mut memory);
+    assert_eq!(cpu.dx & 0x000F, 0x000F);
+
+    let mut expected = saved;
+    expected[3] = cpu.bx; // Ignore reserved MSW bits reported by SMSW.
+    expected[2] = cpu.dx;
+    assert_eq!(registers(&cpu), expected);
+    assert_eq!(segments(&cpu), saved_segments);
+    assert_eq!(cpu.flags, flags);
+    assert_eq!(cpu.ip, 0x010E);
+    assert!(memory == original_memory);
 }
 
 #[test]

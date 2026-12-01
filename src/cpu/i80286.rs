@@ -121,12 +121,16 @@ impl Cpu {
                         }
 
                         let msw_bits = self.read_operand(memory, &rm)?;
-                        if msw_bits & 0b1 != 0 {
-                            // Temporary until we support protected mode
-                            return Err(CpuError::ProtectedModeNotImplemented);
-                        }
-                        // Preserve upper 12 bits
-                        self.msw = (self.msw & 0xFFF0) | (msw_bits & 0xF);
+                        let bitmask = if msw_bits & 0b1 != 0 && !self.is_protected_mode() {
+                            // Entering protected mode
+                            0xF
+                        } else {
+                            // Don't overwrite PE bit once set
+                            0xE
+                        };
+
+                        // Preserve upper 12 bits and PE bit
+                        self.msw = (self.msw & 0xFFF1) | (msw_bits & bitmask);
                     }
                     _ => {
                         return Err(CpuError::UnsupportedRegisterField(0x01, parsed.reg_field));
