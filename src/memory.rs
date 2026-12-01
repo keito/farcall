@@ -88,18 +88,6 @@ pub(crate) fn read_byte(memory: &[u8], address: PhysAddr) -> Result<u8, MemoryEr
     Ok(*data)
 }
 
-pub(crate) fn write_segmented_word(
-    memory: &mut [u8],
-    address: SegmentedAddr,
-    value: u16,
-) -> Result<(), MemoryError> {
-    let (byte1, byte2) = calc_word_addr(memory, address)?;
-    let [low, high] = value.to_le_bytes();
-    memory[byte1] = low;
-    memory[byte2] = high;
-    Ok(())
-}
-
 pub(crate) fn read_segmented_word(
     memory: &[u8],
     address: SegmentedAddr,

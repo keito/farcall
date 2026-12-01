@@ -9,7 +9,6 @@ use crate::cpu::{
 };
 use crate::memory::{
     MemoryError, PhysAddr, SegmentedAddr, read_buffer, validate_buffer, write_buffer, write_byte,
-    write_segmented_word,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
 use bios::{Bios, BiosError};
@@ -231,12 +230,8 @@ impl Machine {
             let iret_addr = PhysAddr::new(0xF000, 0x0100);
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            write_segmented_word(&mut machine.memory, SegmentedAddr::new(0x0, 9 * 4), 0x0100)?; // Offset
-            write_segmented_word(
-                &mut machine.memory,
-                SegmentedAddr::new(0x0, 9 * 4 + 2),
-                0xF000,
-            )?; // Segment
+            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_u32(9 * 4), 4)?;
+            write_buffer(buffer, &[0x00, 0x01, 0x00, 0xF0])?; // Segment:Offset = F000:0100
         }
 
         Ok(machine)
