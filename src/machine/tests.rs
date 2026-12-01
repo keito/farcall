@@ -9,6 +9,7 @@ use super::{CgaVideo, Cpu, InterruptResult, LoadMode, Machine, MachineStepResult
 
 mod bios_video;
 mod disk;
+mod general_protection;
 mod insb;
 mod insw;
 mod xt_cf;

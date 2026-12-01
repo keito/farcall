@@ -478,7 +478,8 @@ fn check_idiv_quotient_limit(
     divisor: i16,
     expected: Option<(i16, i16)>, // Signed quotient and remainder; None means #DE.
 ) {
-    for start_ip in [0x0100u16, 0xFFFE] {
+    let boundary = if is_286 { 0xFFFC } else { 0xFFFE };
+    for start_ip in [0x0100u16, boundary] {
         for flags in [0x0002, 0x0FD7] {
             let mut cpu = Cpu::new(
                 if is_286 {
@@ -512,8 +513,9 @@ fn check_idiv_quotient_limit(
             cpu.ip = start_ip;
             cpu.flags = flags;
             let original = registers(&cpu);
-            // Two segment prefixes ensure faults restart at the first prefix,
-            // even when fetching the opcode crosses the 16-bit IP boundary.
+            // Two segment prefixes ensure faults restart at the first prefix.
+            // The 8088 fetch crosses the boundary; the 286 instruction ends
+            // exactly at FFFFh so a fetch fault cannot mask the IDIV behavior.
             let instruction = [0x26, 0x3E, opcode, 0xFB]; // IDIV BL or BX.
             let after_ip = start_ip.wrapping_add(4);
             let mut memory = vec![0xCC; 0x20000];

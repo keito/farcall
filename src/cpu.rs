@@ -41,6 +41,7 @@ pub(crate) struct Cpu {
     pub(crate) halted: bool,
     pub(crate) model: CpuModel,
     pub(crate) instruction_bytes: Vec<u8>,
+    pub(crate) instruction_fetch_wrapped: bool,
     pub(crate) verbosity: u8,
 }
 
@@ -184,6 +185,7 @@ impl Cpu {
             flags: 0,
             halted: false,
             instruction_bytes: vec![],
+            instruction_fetch_wrapped: false,
             model,
             verbosity,
         };
@@ -323,49 +325,58 @@ impl Cpu {
         }
 
         self.instruction_bytes.clear();
+        self.instruction_fetch_wrapped = false;
         let instruction_ip = self.ip;
-        let mut byte;
-        let mut segment_override = None;
-        let mut rep_prefix = None;
 
-        loop {
-            byte = self.fetch_next_byte_and_advance_ip(memory)?;
+        let result = || -> Result<CpuStepResult, CpuError> {
+            let mut byte;
+            let mut segment_override = None;
+            let mut rep_prefix = None;
 
-            // Check for segment override prefix
-            let prefix_segment = match byte {
-                0x2E => Some(SegmentReg::Cs),
-                0x26 => Some(SegmentReg::Es),
-                0x36 => Some(SegmentReg::Ss),
-                0x3E => Some(SegmentReg::Ds),
-                _ => None,
+            loop {
+                byte = self.fetch_next_byte_and_advance_ip(memory)?;
+
+                // Check for segment override prefix
+                let prefix_segment = match byte {
+                    0x2E => Some(SegmentReg::Cs),
+                    0x26 => Some(SegmentReg::Es),
+                    0x36 => Some(SegmentReg::Ss),
+                    0x3E => Some(SegmentReg::Ds),
+                    _ => None,
+                };
+                if let Some(seg) = prefix_segment {
+                    segment_override = Some(seg);
+                    continue;
+                }
+
+                // Check for REPE/REPNE prefix
+                if byte == 0xF2 || byte == 0xF3 {
+                    rep_prefix = Some(byte);
+                    continue;
+                }
+
+                break;
+            }
+
+            let context = InstructionContext {
+                start_ip: instruction_ip,
+                segment_override,
+                rep_prefix,
             };
-            if let Some(seg) = prefix_segment {
-                segment_override = Some(seg);
-                continue;
+
+            match byte {
+                0x0F | 0x60..=0x6F | 0xC0 | 0xC1 | 0xC8 | 0xC9 => match self.model {
+                    CpuModel::I8088 => self.execute_8088(byte, memory, &context),
+                    CpuModel::I80286 => self.execute_80286(byte, memory, &context),
+                },
+                _ => self.execute_common(byte, memory, &context),
             }
+        }();
 
-            // Check for REPE/REPNE prefix
-            if byte == 0xF2 || byte == 0xF3 {
-                rep_prefix = Some(byte);
-                continue;
-            }
-
-            break;
+        if let Err(CpuError::SegmentedAccessFault) = result {
+            return Ok(self.fault(13, instruction_ip));
         }
-
-        let context = InstructionContext {
-            start_ip: instruction_ip,
-            segment_override,
-            rep_prefix,
-        };
-
-        match byte {
-            0x0F | 0x60..=0x6F | 0xC0 | 0xC1 | 0xC8 | 0xC9 => match self.model {
-                CpuModel::I8088 => self.execute_8088(byte, memory, &context),
-                CpuModel::I80286 => self.execute_80286(byte, memory, &context),
-            },
-            _ => self.execute_common(byte, memory, &context),
-        }
+        result
     }
 
     /// On 286, `restart_ip` defines the IP to return to when the provided
@@ -468,7 +479,6 @@ impl Cpu {
             SegmentReg::Es => &self.es,
         };
         let Some(cache) = state.cache.as_ref() else {
-            // TODO: Need to deliver to guest
             return Err(CpuError::SegmentedAccessFault);
         };
 
@@ -494,6 +504,11 @@ impl Cpu {
     }
 
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
+        // If the instruction fetch previously wrapped, we generate a fault on the 286
+        if self.model == CpuModel::I80286 && self.instruction_fetch_wrapped {
+            return Err(CpuError::SegmentedAccessFault);
+        }
+
         let byte = self.read_memory(memory, MemoryAccess::Fetch, SegmentReg::Cs, self.ip)?;
 
         if self.verbosity > 1 {
@@ -501,6 +516,9 @@ impl Cpu {
         }
 
         self.ip = self.ip.wrapping_add(1);
+        if self.model == CpuModel::I80286 && self.ip == 0 {
+            self.instruction_fetch_wrapped = true;
+        }
         Ok(byte)
     }
 

@@ -505,9 +505,12 @@ fn idtr_limit_8088_ignores_limit_and_saves_normal_return_ip() {
 }
 
 #[test]
-fn idtr_limit_software_int_fault_restarts_at_first_prefix_including_ip_wrap() {
-    for start_ip in [0x0100u16, 0xFFFE] {
-        for instruction in [&[0xCD, 0x60][..], &[0x26, 0x3E, 0xCD, 0xFF][..]] {
+fn idtr_limit_software_int_fault_restarts_at_first_prefix_at_segment_end() {
+    for instruction in [&[0xCD, 0x60][..], &[0x26, 0x3E, 0xCD, 0xFF][..]] {
+        // End at FFFFh without crossing it, allowing the 286 to execute INT
+        // and reach the IDTR-limit check rather than fault during decoding.
+        let boundary = 0u16.wrapping_sub(instruction.len() as u16);
+        for start_ip in [0x0100u16, boundary] {
             for fault in [false, true] {
                 let (mut cpu, mut memory) = setup(CpuModel::I80286);
                 cpu.ip = start_ip;

@@ -40,10 +40,21 @@ fn interrupt_event(cpu: &mut Cpu, memory: &mut [u8]) -> (u8, u16) {
     }
 }
 
+fn boundary_start_ip(is_286: bool, length: usize) -> u16 {
+    // The 8088 may fetch one instruction across FFFFh -> 0000h. On the
+    // 286, keep the whole instruction in the segment, ending at FFFFh.
+    if is_286 {
+        0u16.wrapping_sub(length as u16)
+    } else {
+        0xFFFF
+    }
+}
+
 fn check_restart_event(instruction: &[u8], vector: u8, ax: u16, dx: u16, bx: u16) {
     for is_286 in [false, true] {
-        for start_ip in [0x0100, 0xFFFF] {
-            for prefix in [&[][..], &[0x26, 0x3E][..]] {
+        for prefix in [&[][..], &[0x26, 0x3E][..]] {
+            let boundary = boundary_start_ip(is_286, prefix.len() + instruction.len());
+            for start_ip in [0x0100, boundary] {
                 let (mut cpu, mut memory, after_ip) = setup(is_286, start_ip, instruction, prefix);
                 (cpu.ax, cpu.dx, cpu.bx) = (ax, dx, bx);
                 let before = memory.clone();
@@ -128,7 +139,8 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
     // Check the guest-visible frame separately: correct event metadata alone
     // must not hide delivery incorrectly using the advanced IP on a 286.
     for is_286 in [false, true] {
-        for start_ip in [0x0100, 0xFFFF] {
+        let boundary = boundary_start_ip(is_286, instruction.len() + 2);
+        for start_ip in [0x0100, boundary] {
             let (mut cpu, mut memory, after_ip) =
                 setup(is_286, start_ip, instruction, &[0x26, 0x3E]);
             (cpu.ax, cpu.dx, cpu.bx) = (ax, dx, bx);
@@ -196,7 +208,8 @@ fn aam_zero_error_delivery_saves_model_specific_return_ip() {
 #[test]
 fn into_without_overflow_does_not_report_an_interrupt() {
     for is_286 in [false, true] {
-        let (mut cpu, mut memory, after_ip) = setup(is_286, 0xFFFF, &[0xCE], &[0x26, 0x3E]);
+        let start_ip = boundary_start_ip(is_286, 3);
+        let (mut cpu, mut memory, after_ip) = setup(is_286, start_ip, &[0xCE], &[0x26, 0x3E]);
         cpu.flags &= !0x0800;
         let flags = cpu.flags;
         assert!(matches!(
@@ -211,8 +224,9 @@ fn into_without_overflow_does_not_report_an_interrupt() {
 fn aam_nonzero_base_completes_without_an_interrupt() {
     for is_286 in [false, true] {
         for (base, expected_ax) in [(10, 0x0402), (16, 0x020A)] {
+            let start_ip = boundary_start_ip(is_286, 4);
             let (mut cpu, mut memory, after_ip) =
-                setup(is_286, 0xFFFF, &[0xD4, base], &[0x26, 0x3E]);
+                setup(is_286, start_ip, &[0xD4, base], &[0x26, 0x3E]);
             cpu.ax = 42;
             assert!(matches!(
                 cpu.step(&mut memory).unwrap(),
