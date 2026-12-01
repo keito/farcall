@@ -2,6 +2,8 @@ use super::super::{MemoryAccess, SegmentState, protected_mode::SegmentDescriptor
 use super::{Cpu, CpuError, CpuModel, CpuStepResult};
 use crate::{memory::MemoryError, registers::SegmentReg};
 
+mod words;
+
 // These fixtures install caches directly to isolate memory-access checks from
 // segment-loading validation. All 286 addresses stay below 1 MiB: wider physical
 // addressing and A20 handling are separate work.
@@ -26,7 +28,7 @@ fn install(cpu: &mut Cpu, segment: SegmentReg, base: u32, limit: u16, access: u8
     }
 }
 
-fn assert_access_fault(result: Result<u8, CpuError>) {
+fn assert_access_fault<T: std::fmt::Debug>(result: Result<T, CpuError>) {
     assert!(
         matches!(result, Err(CpuError::SegmentedAccessFault)),
         "expected a segment-access fault, got {result:?}"
@@ -51,7 +53,7 @@ fn memory_reader_selects_each_cached_base_instead_of_the_visible_segment() {
     for (segment, _, value) in cases {
         assert_eq!(cpu.segment_reg(segment), 0x0028);
         assert_eq!(
-            cpu.read_memory(&memory, MemoryAccess::Read, segment, 0x20)
+            cpu.read_memory::<u8>(&memory, MemoryAccess::Read, segment, 0x20)
                 .unwrap(),
             value
         );
@@ -68,7 +70,7 @@ fn memory_reader_accepts_real_mode_zero_and_last_byte_on_both_models() {
         memory[0x1FFFF] = 0xAB;
 
         assert_eq!(
-            cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Ds, 0)
+            cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, 0)
                 .unwrap(),
             0x12,
             "a real-mode zero segment is usable"
@@ -76,7 +78,7 @@ fn memory_reader_accepts_real_mode_zero_and_last_byte_on_both_models() {
         cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
         for (offset, expected) in [(0, 0x34), (0xFFFF, 0xAB)] {
             assert_eq!(
-                cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Ds, offset)
+                cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, offset)
                     .unwrap(),
                 expected
             );
@@ -94,7 +96,7 @@ fn memory_reader_preserves_8088_twenty_bit_physical_wrapping() {
     }
     for (offset, expected) in [(0x000F, 0x11), (0x0010, 0x22), (0xFFFF, 0x33)] {
         assert_eq!(
-            cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Ds, offset)
+            cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, offset)
                 .unwrap(),
             expected
         );
@@ -108,7 +110,7 @@ fn memory_reader_rejects_null_data_caches_before_reading_memory() {
         cpu.ds = SegmentState::from_null_segment(selector);
         cpu.es = SegmentState::from_null_segment(selector);
         for segment in [SegmentReg::Ds, SegmentReg::Es] {
-            assert_access_fault(cpu.read_memory(&[], MemoryAccess::Read, segment, 0));
+            assert_access_fault(cpu.read_memory::<u8>(&[], MemoryAccess::Read, segment, 0));
         }
     }
 }
@@ -136,7 +138,7 @@ fn memory_reader_expand_up_limits_are_inclusive_for_data_and_fetches() {
             (MemoryAccess::Read, SegmentReg::Ds),
             (MemoryAccess::Fetch, SegmentReg::Cs),
         ] {
-            let result = cpu.read_memory(&memory, access, segment, offset);
+            let result = cpu.read_memory::<u8>(&memory, access, segment, offset);
             if allowed {
                 assert_eq!(result.unwrap(), 0xA5);
             } else {
@@ -168,7 +170,7 @@ fn memory_reader_expand_down_limits_exclude_the_limit_itself() {
         ] {
             let mut cpu = Cpu::new(CpuModel::I80286, 0);
             install(&mut cpu, SegmentReg::Ds, 0, limit, access);
-            let result = cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Ds, offset);
+            let result = cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, offset);
             if allowed {
                 assert_eq!(result.unwrap(), 0xA5);
             } else {
@@ -217,7 +219,7 @@ fn memory_reader_data_permissions_cover_all_code_and_data_types() {
             ] {
                 // Write is presently an access-check mode on this reader;
                 // these assertions do not claim that it performs a store.
-                let result = cpu.read_memory(&memory, access, SegmentReg::Ds, 0x20);
+                let result = cpu.read_memory::<u8>(&memory, access, SegmentReg::Ds, 0x20);
                 if allowed {
                     assert_eq!(
                         result.unwrap(),
@@ -240,7 +242,7 @@ fn memory_reader_fetch_accepts_execute_only_code_and_real_mode_cs() {
         let mut cpu = Cpu::new(CpuModel::I80286, 0);
         install(&mut cpu, SegmentReg::Cs, 0, 0xFFFF, access);
         assert_eq!(
-            cpu.read_memory(&memory, MemoryAccess::Fetch, SegmentReg::Cs, 0)
+            cpu.read_memory::<u8>(&memory, MemoryAccess::Fetch, SegmentReg::Cs, 0)
                 .unwrap(),
             0x90
         );
@@ -248,7 +250,7 @@ fn memory_reader_fetch_accepts_execute_only_code_and_real_mode_cs() {
     for model in [CpuModel::I8088, CpuModel::I80286] {
         let cpu = Cpu::new(model, 0);
         assert_eq!(
-            cpu.read_memory(&memory, MemoryAccess::Fetch, SegmentReg::Cs, 0)
+            cpu.read_memory::<u8>(&memory, MemoryAccess::Fetch, SegmentReg::Cs, 0)
                 .unwrap(),
             0x90,
             "ordinary real-mode CS uses writable data access rights"
@@ -264,12 +266,17 @@ fn memory_reader_conforming_code_uses_an_upper_limit_not_expand_down_rules() {
         install(&mut cpu, SegmentReg::Cs, 0, 0x20, access);
         for offset in [0, 0x20] {
             assert_eq!(
-                cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Cs, offset)
+                cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Cs, offset)
                     .unwrap(),
                 0xA5
             );
         }
-        assert_access_fault(cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Cs, 0x21));
+        assert_access_fault(cpu.read_memory::<u8>(
+            &memory,
+            MemoryAccess::Read,
+            SegmentReg::Cs,
+            0x21,
+        ));
     }
 }
 
@@ -279,14 +286,14 @@ fn memory_reader_reports_missing_backing_memory_without_panicking() {
     install(&mut cpu, SegmentReg::Ds, 0x10, 0xFFFF, 0x92);
     for memory in [&[][..], &[0xCC; 0x20][..]] {
         assert!(matches!(
-            cpu.read_memory(memory, MemoryAccess::Read, SegmentReg::Ds, 0x10),
+            cpu.read_memory::<u8>(memory, MemoryAccess::Read, SegmentReg::Ds, 0x10),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
     }
     let mut memory = [0xCC; 0x21];
     memory[0x20] = 0xA5;
     assert_eq!(
-        cpu.read_memory(&memory, MemoryAccess::Read, SegmentReg::Ds, 0x10)
+        cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, 0x10)
             .unwrap(),
         0xA5,
         "the addressed byte alone needs to be backed"
@@ -297,13 +304,13 @@ fn memory_reader_reports_missing_backing_memory_without_panicking() {
 fn memory_reader_rejects_invalid_access_before_touching_backing_memory() {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
     install(&mut cpu, SegmentReg::Ds, 0x1000, 0, 0x92);
-    assert_access_fault(cpu.read_memory(&[], MemoryAccess::Read, SegmentReg::Ds, 1));
+    assert_access_fault(cpu.read_memory::<u8>(&[], MemoryAccess::Read, SegmentReg::Ds, 1));
     install(&mut cpu, SegmentReg::Cs, 0x1000, 0xFFFF, 0x98);
-    assert_access_fault(cpu.read_memory(&[], MemoryAccess::Read, SegmentReg::Cs, 0));
+    assert_access_fault(cpu.read_memory::<u8>(&[], MemoryAccess::Read, SegmentReg::Cs, 0));
     install(&mut cpu, SegmentReg::Ds, 0x1000, 0xFFFF, 0x90);
-    assert_access_fault(cpu.read_memory(&[], MemoryAccess::Write, SegmentReg::Ds, 0));
+    assert_access_fault(cpu.read_memory::<u8>(&[], MemoryAccess::Write, SegmentReg::Ds, 0));
     cpu.cs = SegmentState::from_null_segment(0);
-    assert_access_fault(cpu.read_memory(&[], MemoryAccess::Fetch, SegmentReg::Cs, 0));
+    assert_access_fault(cpu.read_memory::<u8>(&[], MemoryAccess::Fetch, SegmentReg::Cs, 0));
 }
 
 #[test]

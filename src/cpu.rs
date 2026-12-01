@@ -464,14 +464,13 @@ impl Cpu {
         Ok(value)
     }
 
-    // TODO: Make this support words as well
-    fn read_memory(
+    fn read_memory<T: CpuValue>(
         &self,
         memory: &[u8],
         access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
-    ) -> Result<u8, CpuError> {
+    ) -> Result<T, CpuError> {
         let state = match segment {
             SegmentReg::Cs => &self.cs,
             SegmentReg::Ds => &self.ds,
@@ -483,24 +482,34 @@ impl Cpu {
         };
 
         if self.model == CpuModel::I80286 {
+            // Reject words that cross the boundary at 0xFFFF
+            let last_offset = u32::from(offset) + T::BYTE_LEN as u32 - 1;
+            if last_offset > 0xFFFF {
+                return Err(CpuError::SegmentedAccessFault);
+            }
+
             // Limit and permission checks
             let within_limit = if cache.is_expand_down_data() {
                 offset > cache.limit
             } else {
-                offset <= cache.limit
+                last_offset <= u32::from(cache.limit)
             };
             if !within_limit {
                 return Err(CpuError::SegmentedAccessFault);
             }
+
             if !cache.can_access(access) {
                 return Err(CpuError::SegmentedAccessFault);
             }
         }
 
-        let phys_addr = cache.base + u32::from(offset);
-        let byte = read_byte(memory, PhysAddr::from_u32(phys_addr))?;
-
-        Ok(byte)
+        let mut bytes = [0u8; 2];
+        for (i, byte) in bytes[..T::BYTE_LEN].iter_mut().enumerate() {
+            let byte_offset = offset.wrapping_add(i as u16);
+            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            *byte = read_byte(memory, address)?;
+        }
+        Ok(T::from_le_bytes(&bytes[..T::BYTE_LEN]))
     }
 
     fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
