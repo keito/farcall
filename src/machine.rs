@@ -426,7 +426,8 @@ impl Machine {
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
-                        write_segmented_word(&mut self.memory, addr, value)?
+                        let buffer = validate_buffer(&mut self.memory, addr, 2)?;
+                        write_buffer(buffer, &value.to_le_bytes())?;
                     }
                 }
                 Ok(MachineStepResult::Continue)

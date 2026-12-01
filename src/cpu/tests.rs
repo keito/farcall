@@ -18,6 +18,7 @@ mod group1_byte;
 mod group1_word;
 mod imul_immediate;
 mod indirect_jump;
+mod insb;
 mod instruction_fetch;
 mod interrupt_idtr;
 mod interrupt_restart;

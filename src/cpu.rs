@@ -77,7 +77,7 @@ pub(crate) enum PortReadDest8 {
 
 pub(crate) enum PortReadDest16 {
     Ax,
-    Memory(SegmentedAddr),
+    Memory(PhysAddr),
 }
 
 #[allow(dead_code)]

@@ -257,7 +257,12 @@ impl Cpu {
                     return Ok(CpuStepResult::Continue);
                 }
 
-                let original_di = self.di;
+                let seg_desc = self.resolve_segment_descriptor::<u8>(
+                    MemoryAccess::Write,
+                    SegmentReg::Es,
+                    self.di,
+                )?;
+                let dest_addr = seg_desc.base + self.di as u32;
 
                 if self.flag(Flag::Direction) {
                     self.di = self.di.wrapping_sub(1);
@@ -275,10 +280,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead8 {
                     port: self.dx,
-                    dest: PortReadDest8::Memory(PhysAddr::new(
-                        self.segment_reg(SegmentReg::Es),
-                        original_di,
-                    )),
+                    dest: PortReadDest8::Memory(PhysAddr::from_u32(dest_addr)),
                 });
             }
             0x6D => {
@@ -290,12 +292,12 @@ impl Cpu {
                     return Ok(CpuStepResult::Continue);
                 }
 
-                if self.di == 0xFFFF {
-                    // Cannot supply a complete word
-                    return Ok(self.fault(13, context.start_ip));
-                }
-
-                let original_di = self.di;
+                let seg_desc = self.resolve_segment_descriptor::<u16>(
+                    MemoryAccess::Write,
+                    SegmentReg::Es,
+                    self.di,
+                )?;
+                let dest_addr = seg_desc.base + self.di as u32;
 
                 if self.flag(Flag::Direction) {
                     self.di = self.di.wrapping_sub(2);
@@ -313,10 +315,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead16 {
                     port: self.dx,
-                    dest: PortReadDest16::Memory(SegmentedAddr::new(
-                        self.segment_reg(SegmentReg::Es),
-                        original_di,
-                    )),
+                    dest: PortReadDest16::Memory(PhysAddr::from_u32(dest_addr)),
                 });
             }
             0x6E => {
