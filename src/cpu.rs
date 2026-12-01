@@ -12,6 +12,7 @@ mod common;
 mod i80286;
 mod i8088;
 mod mod_rm;
+mod protected_mode;
 mod value;
 
 #[cfg(test)]
