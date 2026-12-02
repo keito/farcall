@@ -108,7 +108,7 @@ impl Cpu {
         self.msw & 0b1 != 0
     }
 
-    pub(crate) fn validate_cs_load(
+    pub(crate) fn validate_far_jump_target(
         &self,
         memory: &[u8],
         selector: u16,
