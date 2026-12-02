@@ -1,6 +1,5 @@
 use crate::{
     cpu::SegmentState,
-    memory::{PhysAddr, read_byte, write_byte},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -1635,27 +1634,19 @@ impl Cpu {
         match (self.is_protected_mode(), dest_segment) {
             (true, SegmentReg::Ds | SegmentReg::Es) => {
                 let state = if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
-                    // Set accessed bit in the in-memory copy of the descriptor
-                    let base = if value & 0x4 != 0 {
-                        self.ldtr
-                            .cache
-                            .as_ref()
-                            .ok_or(CpuFault::GeneralProtection(0))?
-                            .base
-                    } else {
-                        self.gdtr.base
-                    };
-                    let rights_byte_addr = PhysAddr::from_u32(base + (value as u32 & 0xFFF8) + 5);
-                    let rights_byte = read_byte(memory, rights_byte_addr)?;
-                    write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
-
+                    self.mark_descriptor_accessed(memory, value)?;
                     SegmentState::from_protected_mode_descriptor(value, descriptor)
                 } else {
                     SegmentState::from_null_segment(value)
                 };
                 self.set_segment_state(dest_segment, state);
             }
-            // TODO: Implement setting Ss on protected mode
+            (true, SegmentReg::Ss) => {
+                let descriptor = self.validate_ss_load(memory, value)?;
+                self.mark_descriptor_accessed(memory, value)?;
+                let state = SegmentState::from_protected_mode_descriptor(value, descriptor);
+                self.set_segment_state(dest_segment, state);
+            }
             _ => self.set_real_mode_segment(dest_segment, value),
         }
         Ok(())

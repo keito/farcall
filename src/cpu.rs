@@ -75,6 +75,8 @@ pub(crate) enum CpuFault {
     GeneralProtection(u16),
     #[error("Segment not present (error code: {0:#06X})")]
     SegmentNotPresent(u16),
+    #[error("Stack Segment Fault (error code: {0:#06X})")]
+    StackSegmentFault(u16),
     #[error("Undefined Opcode")]
     UndefinedOpcode,
 }
@@ -402,6 +404,9 @@ impl Cpu {
             }
             Err(CpuError::Fault(CpuFault::SegmentNotPresent(_))) => {
                 return Ok(self.fault(11, instruction_ip));
+            }
+            Err(CpuError::Fault(CpuFault::StackSegmentFault(_))) => {
+                return Ok(self.fault(12, instruction_ip));
             }
             Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
                 return Ok(self.fault(13, instruction_ip));

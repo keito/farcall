@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess},
-    memory::{PhysAddr, read_buffer},
+    memory::{PhysAddr, read_buffer, read_byte, write_byte},
 };
 
 use super::Cpu;
@@ -179,6 +179,39 @@ impl Cpu {
         Ok(Some(descriptor))
     }
 
+    pub(crate) fn validate_ss_load(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        };
+
+        // Selector's RPL must equal CPL
+        let rpl = (selector & 0x3) as u8;
+        if rpl != self.cpl {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        // Descriptor must be writable data
+        if !descriptor.is_writable_data() {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        // Descriptor's DPL must equal CPL
+        if descriptor.dpl() != self.cpl {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        // Descriptor must be present; otherwise, stack-segment fault
+        if !descriptor.is_present() {
+            return Err(CpuFault::StackSegmentFault(selector & 0xFFFC).into());
+        }
+
+        Ok(descriptor)
+    }
+
     pub(crate) fn validate_ldt_load(
         &self,
         memory: &[u8],
@@ -229,6 +262,27 @@ impl Cpu {
         }
 
         Ok(descriptor)
+    }
+
+    pub(crate) fn mark_descriptor_accessed(
+        &self,
+        memory: &mut [u8],
+        selector: u16,
+    ) -> Result<(), CpuError> {
+        // Set accessed bit in the in-memory copy of the descriptor
+        let base = if selector & 0x4 != 0 {
+            self.ldtr
+                .cache
+                .as_ref()
+                .ok_or(CpuFault::GeneralProtection(0))?
+                .base
+        } else {
+            self.gdtr.base
+        };
+        let rights_byte_addr = PhysAddr::from_u32(base + (selector as u32 & 0xFFF8) + 5);
+        let rights_byte = read_byte(memory, rights_byte_addr)?;
+        write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
+        Ok(())
     }
 }
 
