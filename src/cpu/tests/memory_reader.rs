@@ -12,7 +12,7 @@ mod words;
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
 
 fn install(cpu: &mut Cpu, segment: SegmentReg, base: u32, limit: u16, access: u8) {
-    let state = SegmentState::from_protected_mode_descriptor(
+    let state = SegmentState::from_descriptor(
         0x0028,
         SegmentDescriptor {
             base,

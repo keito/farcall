@@ -76,7 +76,7 @@ pub(crate) enum CpuFault {
     #[error("Segment not present (error code: {0:#06X})")]
     SegmentNotPresent(u16),
     #[error("Stack Segment Fault (error code: {0:#06X})")]
-    StackSegmentFault(u16),
+    StackSegment(u16),
     #[error("Undefined Opcode")]
     UndefinedOpcode,
 }
@@ -149,10 +149,7 @@ impl SegmentState {
         }
     }
 
-    pub(crate) fn from_protected_mode_descriptor(
-        value: u16,
-        descriptor: SegmentDescriptor,
-    ) -> SegmentState {
+    pub(crate) fn from_descriptor(value: u16, descriptor: SegmentDescriptor) -> SegmentState {
         SegmentState {
             value,
             cache: Some(descriptor),
@@ -405,7 +402,7 @@ impl Cpu {
             Err(CpuError::Fault(CpuFault::SegmentNotPresent(_))) => {
                 return Ok(self.fault(11, instruction_ip));
             }
-            Err(CpuError::Fault(CpuFault::StackSegmentFault(_))) => {
+            Err(CpuError::Fault(CpuFault::StackSegment(_))) => {
                 return Ok(self.fault(12, instruction_ip));
             }
             Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
@@ -986,7 +983,13 @@ impl Cpu {
             CpuModel::I8088 => 0xF002,
             CpuModel::I80286 => 0x0002,
         };
-        (flags & 0x0FD5) | high_bit_mask
+        // NT (bit 14) and IOPL (bits 12-13) are valid in protected mode
+        let reserved_bit_mask = if self.is_protected_mode() {
+            0x7FD5
+        } else {
+            0x0FD5
+        };
+        (flags & reserved_bit_mask) | high_bit_mask
     }
 }
 

@@ -71,7 +71,7 @@ fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
 fn install_protected_segments(cpu: &mut Cpu) {
     // Start at CPL 0 with PE already set, independently of LMSW mode entry.
     // Distinct cache contents catch accidental reloading from selector << 4.
-    cpu.cs = SegmentState::from_protected_mode_descriptor(
+    cpu.cs = SegmentState::from_descriptor(
         0x0008,
         SegmentDescriptor {
             base: 0x10000,
@@ -79,7 +79,7 @@ fn install_protected_segments(cpu: &mut Cpu) {
             access: 0x9B,
         },
     );
-    cpu.ds = SegmentState::from_protected_mode_descriptor(
+    cpu.ds = SegmentState::from_descriptor(
         0x0010,
         SegmentDescriptor {
             base: 0x21003,
@@ -88,7 +88,7 @@ fn install_protected_segments(cpu: &mut Cpu) {
         },
     );
     cpu.es = SegmentState::from_null_segment(0);
-    cpu.ss = SegmentState::from_protected_mode_descriptor(
+    cpu.ss = SegmentState::from_descriptor(
         0x0018,
         SegmentDescriptor {
             base: 0x33007,

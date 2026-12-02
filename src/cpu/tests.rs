@@ -1340,7 +1340,7 @@ fn i286_push_onto_stack_preserves_sp_and_memory_on_segment_limit_fault() {
         cpu.flags = 0x0FD7;
         // Install a cache directly to isolate stack-access validation from
         // segment loading and exception delivery. Both physical bytes exist.
-        cpu.ss = SegmentState::from_protected_mode_descriptor(
+        cpu.ss = SegmentState::from_descriptor(
             0x0028,
             SegmentDescriptor {
                 base: 0x10000,

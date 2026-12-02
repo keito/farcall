@@ -16,7 +16,7 @@ const INVALID_ES: [Option<(u32, u16, u8)>; 5] = [
 
 fn install_es(cpu: &mut Cpu, fields: Option<(u32, u16, u8)>) {
     cpu.es = match fields {
-        Some((base, limit, access)) => SegmentState::from_protected_mode_descriptor(
+        Some((base, limit, access)) => SegmentState::from_descriptor(
             0x0028,
             SegmentDescriptor {
                 base,

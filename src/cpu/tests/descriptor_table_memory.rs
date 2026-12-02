@@ -44,7 +44,7 @@ fn setup(bytes: &[u8], segment: SegmentReg, cache: Option<(u32, u16, u8)>) -> (C
         SegmentReg::Ss => &mut cpu.ss,
     };
     *state = match cache {
-        Some((base, limit, access)) => SegmentState::from_protected_mode_descriptor(
+        Some((base, limit, access)) => SegmentState::from_descriptor(
             state.value,
             SegmentDescriptor {
                 base,

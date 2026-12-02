@@ -2,6 +2,7 @@ use super::SegmentDescriptor;
 
 mod cs;
 mod ds_es;
+mod iret;
 mod mov_ds_es;
 
 #[test]

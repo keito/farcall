@@ -70,7 +70,7 @@ fn protected_mode_segment_state_preserves_selector_and_descriptor_fields() {
                 // Data, expand-down data, code, conforming code, and different
                 // privilege/Accessed bits must survive without normalization.
                 for access in [0x92, 0x93, 0x96, 0x9A, 0x9E, 0xF2, 0xFB, 0xFE] {
-                    let state = SegmentState::from_protected_mode_descriptor(
+                    let state = SegmentState::from_descriptor(
                         selector,
                         SegmentDescriptor {
                             base,
@@ -141,7 +141,7 @@ fn real_mode_segment_setter_replaces_the_entire_cache_and_keeps_zero_usable() {
                 SegmentReg::Es => &mut cpu.es,
                 SegmentReg::Ss => &mut cpu.ss,
             };
-            *slot = SegmentState::from_protected_mode_descriptor(
+            *slot = SegmentState::from_descriptor(
                 0x0008,
                 SegmentDescriptor {
                     base: 0xABCDEF,

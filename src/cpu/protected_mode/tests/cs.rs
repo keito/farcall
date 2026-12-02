@@ -247,7 +247,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
         for rpl in 0..=3u16 {
             let (mut cpu, mut memory) = setup(access);
             cpu.cpl = cpl as u8;
-            cpu.cs = SegmentState::from_protected_mode_descriptor(
+            cpu.cs = SegmentState::from_descriptor(
                 0x0018 | cpl,
                 SegmentDescriptor {
                     base: 0x10000,
@@ -303,7 +303,7 @@ fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state
         for start_ip in [0x0100, 0xFFF9] {
             let (mut cpu, mut memory) = setup(0x7B); // DPL=3 code, P=0.
             cpu.cpl = 3;
-            cpu.cs = SegmentState::from_protected_mode_descriptor(
+            cpu.cs = SegmentState::from_descriptor(
                 0x001B,
                 SegmentDescriptor {
                     base: 0x10000,

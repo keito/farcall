@@ -1,6 +1,7 @@
 use crate::{
-    cpu::{CpuError, CpuFault, MemoryAccess},
+    cpu::{CpuError, CpuFault, MemoryAccess, SegmentState},
     memory::{PhysAddr, read_buffer, read_byte, write_byte},
+    registers::SegmentReg,
 };
 
 use super::Cpu;
@@ -148,6 +149,40 @@ impl Cpu {
         Ok(descriptor)
     }
 
+    pub(crate) fn validate_iret_cs_load(
+        &self,
+        memory: &[u8],
+        selector: u16,
+        target_level: u8,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
+            return Err(CpuFault::GeneralProtection(0).into());
+        };
+
+        if !descriptor.is_code() {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        let dpl = descriptor.dpl();
+        if descriptor.is_conforming_code() {
+            // DPL <= CPL
+            if dpl > target_level {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+            }
+        } else {
+            // DPL == CPL
+            if dpl != target_level {
+                return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+            }
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC).into());
+        }
+
+        Ok(descriptor)
+    }
+
     pub(crate) fn validate_ds_es_load(
         &self,
         memory: &[u8],
@@ -183,6 +218,7 @@ impl Cpu {
         &self,
         memory: &[u8],
         selector: u16,
+        target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
@@ -190,7 +226,7 @@ impl Cpu {
 
         // Selector's RPL must equal CPL
         let rpl = (selector & 0x3) as u8;
-        if rpl != self.cpl {
+        if rpl != target_level {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
@@ -199,14 +235,14 @@ impl Cpu {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
-        // Descriptor's DPL must equal CPL
-        if descriptor.dpl() != self.cpl {
+        // Descriptor's DPL must equal the target level
+        if descriptor.dpl() != target_level {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
         // Descriptor must be present; otherwise, stack-segment fault
         if !descriptor.is_present() {
-            return Err(CpuFault::StackSegmentFault(selector & 0xFFFC).into());
+            return Err(CpuFault::StackSegment(selector & 0xFFFC).into());
         }
 
         Ok(descriptor)
@@ -282,6 +318,113 @@ impl Cpu {
         let rights_byte_addr = PhysAddr::from_u32(base + (selector as u32 & 0xFFF8) + 5);
         let rights_byte = read_byte(memory, rights_byte_addr)?;
         write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
+        Ok(())
+    }
+
+    /// Takes flags already normalized with normalize_flags and applies Protected Mode
+    /// permission filtering on them based on the current CPL/IOPL.
+    pub(crate) fn apply_flags_permissions(&self, flags: u16) -> u16 {
+        if !self.is_protected_mode() {
+            return flags;
+        }
+        let mut flags = flags;
+        if self.cpl != 0 {
+            // Replace IOPL in new flags with the old IOPL
+            flags = (flags & !0x3000) | (self.flags & 0x3000);
+        }
+        if self.cpl > ((self.flags & 0x3000) >> 12) as u8 {
+            // Preserve IF when original CPL > original IOPL
+            flags = (flags & !0x200) | (self.flags & 0x200);
+        }
+        flags
+    }
+
+    pub(crate) fn is_register_valid_for_rpl(&self, segment: &SegmentState, rpl: u8) -> bool {
+        let Some(cache) = &segment.cache else {
+            return true;
+        };
+        !cache.is_data() && (!cache.is_code() || cache.is_conforming_code()) || cache.dpl() >= rpl
+    }
+
+    pub(crate) fn protected_mode_iret(&mut self, memory: &mut [u8]) -> Result<(), CpuError> {
+        // TODO: This is for NT=0 only. Implement NT=1 as well
+
+        // Stack Limit checks
+        self.validate_stack_span(self.sp, 4)?;
+
+        // Read candidate IP and CS from the current stack without changing SP
+        let ip = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
+        let cs = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 2)?;
+
+        // Check return CS's RPL. IRET rejects RPL < CPL
+        let rpl = (cs & 0x03) as u8;
+        if rpl < self.cpl {
+            return Err(CpuFault::GeneralProtection(cs & 0xFFFC).into());
+        }
+
+        if rpl == self.cpl {
+            // Top 6 bytes on stack must be within limits
+            self.validate_stack_span(self.sp, 6)?;
+
+            let descriptor = self.validate_iret_cs_load(memory, cs, self.cpl)?;
+            if ip > descriptor.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            let flags =
+                self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 4)?;
+
+            self.mark_descriptor_accessed(memory, cs)?;
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState::from_descriptor(cs, descriptor),
+            );
+            self.ip = ip;
+
+            // Normalize and apply permission checks on flags
+            self.flags = self.apply_flags_permissions(self.normalize_flags(flags));
+
+            self.sp = self.sp.wrapping_add(6);
+        } else {
+            // RPL > CPL
+            self.validate_stack_span(self.sp, 10)?;
+            let sp = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 6)?;
+            let ss = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 8)?;
+            let cs_descriptor = self.validate_iret_cs_load(memory, cs, rpl)?;
+            let ss_descriptor = self.validate_ss_load(memory, ss, rpl)?;
+
+            if ip > cs_descriptor.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            self.mark_descriptor_accessed(memory, cs)?;
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState::from_descriptor(cs, cs_descriptor),
+            );
+            self.ip = ip;
+
+            let flags =
+                self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 4)?;
+            self.flags = self.apply_flags_permissions(self.normalize_flags(flags));
+
+            self.mark_descriptor_accessed(memory, ss)?;
+            self.set_segment_state(
+                SegmentReg::Ss,
+                SegmentState::from_descriptor(ss, ss_descriptor),
+            );
+            self.sp = sp;
+
+            self.cpl = rpl;
+
+            if !self.is_register_valid_for_rpl(&self.es, rpl) {
+                self.es = SegmentState::from_null_segment(0);
+            }
+            if !self.is_register_valid_for_rpl(&self.ds, rpl) {
+                self.ds = SegmentState::from_null_segment(0);
+            }
+        }
+
         Ok(())
     }
 }

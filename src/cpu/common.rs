@@ -594,7 +594,7 @@ impl Cpu {
                 // POPF
                 self.print_instruction(&format_args!("popf"));
                 let flags = self.pop_from_stack(memory)?;
-                self.flags = self.normalize_flags(flags);
+                self.flags = self.apply_flags_permissions(self.normalize_flags(flags));
             }
             0x9E => {
                 // SAHF
@@ -1016,11 +1016,15 @@ impl Cpu {
             0xCF => {
                 // IRET
                 self.print_instruction(&format_args!("iret"));
-                self.ip = self.pop_from_stack(memory)?;
-                let value = self.pop_from_stack(memory)?;
-                self.set_real_mode_segment(SegmentReg::Cs, value);
-                let flags = self.pop_from_stack(memory)?;
-                self.flags = self.normalize_flags(flags);
+                if self.is_protected_mode() {
+                    self.protected_mode_iret(memory)?;
+                } else {
+                    self.ip = self.pop_from_stack(memory)?;
+                    let value = self.pop_from_stack(memory)?;
+                    self.set_real_mode_segment(SegmentReg::Cs, value);
+                    let flags = self.pop_from_stack(memory)?;
+                    self.flags = self.normalize_flags(flags);
+                }
             }
             0xD0 | 0xD2 => {
                 // 0xD0: Shift ops with R/M8, 1
@@ -1207,7 +1211,7 @@ impl Cpu {
                     CpuModel::I80286 if self.is_protected_mode() => {
                         let descriptor = self.validate_far_jump_target(memory, segment, offset)?;
                         // Preserve the CPL in the RPL bits (2 least significant bits)
-                        self.cs = SegmentState::from_protected_mode_descriptor(
+                        self.cs = SegmentState::from_descriptor(
                             (segment & 0xFFFC) | self.cpl as u16,
                             descriptor,
                         );
@@ -1635,20 +1639,38 @@ impl Cpu {
             (true, SegmentReg::Ds | SegmentReg::Es) => {
                 let state = if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
                     self.mark_descriptor_accessed(memory, value)?;
-                    SegmentState::from_protected_mode_descriptor(value, descriptor)
+                    SegmentState::from_descriptor(value, descriptor)
                 } else {
                     SegmentState::from_null_segment(value)
                 };
                 self.set_segment_state(dest_segment, state);
             }
             (true, SegmentReg::Ss) => {
-                let descriptor = self.validate_ss_load(memory, value)?;
+                let descriptor = self.validate_ss_load(memory, value, self.cpl)?;
                 self.mark_descriptor_accessed(memory, value)?;
-                let state = SegmentState::from_protected_mode_descriptor(value, descriptor);
+                let state = SegmentState::from_descriptor(value, descriptor);
                 self.set_segment_state(dest_segment, state);
             }
             _ => self.set_real_mode_segment(dest_segment, value),
         }
+        Ok(())
+    }
+
+    pub(crate) fn validate_stack_span(&self, offset: u16, size: u32) -> Result<(), CpuFault> {
+        let Some(cache) = self.ss.cache.as_ref() else {
+            return Err(CpuFault::GeneralProtection(0));
+        };
+
+        let last_offset = u32::from(offset) + size - 1;
+        let within_limit = if cache.is_expand_down_data() {
+            offset > cache.limit && last_offset <= 0xFFFF
+        } else {
+            last_offset <= u32::from(cache.limit)
+        };
+        if !within_limit {
+            return Err(CpuFault::StackSegment(0));
+        }
+
         Ok(())
     }
 }

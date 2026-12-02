@@ -43,7 +43,7 @@ impl Cpu {
                         let selector = self.read_operand(memory, &rm)?;
                         let state =
                             if let Some(descriptor) = self.validate_ldt_load(memory, selector)? {
-                                SegmentState::from_protected_mode_descriptor(selector, descriptor)
+                                SegmentState::from_descriptor(selector, descriptor)
                             } else {
                                 SegmentState::from_null_segment(selector)
                             };
@@ -78,8 +78,7 @@ impl Cpu {
                         let rights_byte = read_byte(memory, rights_byte_addr)?;
                         write_byte(memory, rights_byte_addr, rights_byte | 0x02)?;
 
-                        self.tr =
-                            SegmentState::from_protected_mode_descriptor(selector, descriptor);
+                        self.tr = SegmentState::from_descriptor(selector, descriptor);
                     }
                     _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
                 }
