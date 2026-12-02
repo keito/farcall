@@ -25,10 +25,10 @@ fn cpu_with_distinct_registers() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666, 0x7777];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x5000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.sp = 0x0800;
     cpu.ip = 0x0100;
     cpu
@@ -183,7 +183,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
         (0xFFFF, 0x0011, 0x000B, [0xFFFFB, 0xFFFFD, 0xFFFFF]),
     ] {
         let mut cpu = cpu_with_distinct_registers();
-        cpu.set_segment_reg(SegmentReg::Ss, ss);
+        cpu.set_real_mode_segment(SegmentReg::Ss, ss);
         cpu.sp = sp;
         cpu.ip = 0x3456;
         cpu.flags = 0xFFD7;

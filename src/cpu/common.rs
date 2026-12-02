@@ -98,7 +98,7 @@ impl Cpu {
                 // POP ES
                 self.print_instruction(&format_args!("pop es"));
                 let value = self.pop_from_stack(memory)?;
-                self.set_segment_reg(SegmentReg::Es, value);
+                self.set_real_mode_segment(SegmentReg::Es, value);
             }
             0x0E => {
                 // PUSH CS
@@ -114,7 +114,7 @@ impl Cpu {
                 // POP SS
                 self.print_instruction(&format_args!("pop ss"));
                 let value = self.pop_from_stack(memory)?;
-                self.set_segment_reg(SegmentReg::Ss, value);
+                self.set_real_mode_segment(SegmentReg::Ss, value);
                 // TODO: delay interrupt recognition until after next instruction
             }
             0x1E => {
@@ -126,7 +126,7 @@ impl Cpu {
                 // POP DS
                 self.print_instruction(&format_args!("pop ds"));
                 let value = self.pop_from_stack(memory)?;
-                self.set_segment_reg(SegmentReg::Ds, value);
+                self.set_real_mode_segment(SegmentReg::Ds, value);
             }
             0x27 => {
                 // Decimal Adjust AL After Addition
@@ -534,31 +534,7 @@ impl Cpu {
                 self.print_instruction(&format_args!("mov {}, {}", dest_segment, rm));
 
                 let value = self.read_operand(memory, &rm)?;
-
-                match (self.is_protected_mode(), dest_segment) {
-                    (true, SegmentReg::Ds | SegmentReg::Es) => {
-                        let state =
-                            if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
-                                // Set accessed bit in the in-memory copy of the descriptor
-                                let base = if value & 0x4 != 0 {
-                                    unimplemented!("use self.ldtr.base")
-                                } else {
-                                    self.gdtr.base
-                                };
-                                let rights_byte_addr =
-                                    PhysAddr::from_u32(base + (value as u32 & 0xFFF8) + 5);
-                                let rights_byte = read_byte(memory, rights_byte_addr)?;
-                                write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
-
-                                SegmentState::from_protected_mode_descriptor(value, descriptor)
-                            } else {
-                                SegmentState::from_null_segment(value)
-                            };
-                        self.set_segment_state(dest_segment, state);
-                    }
-                    // TODO: Implement setting Ss on protected mode
-                    _ => self.set_segment_reg(dest_segment, value),
-                }
+                self.load_segment_reg(memory, dest_segment, value)?;
             }
             0x8F => {
                 // POP R/M16
@@ -607,7 +583,7 @@ impl Cpu {
 
                 self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
                 self.push_onto_stack(memory, self.ip)?;
-                self.set_segment_reg(SegmentReg::Cs, segment);
+                self.set_real_mode_segment(SegmentReg::Cs, segment);
                 self.ip = offset;
             }
             0x9C => {
@@ -958,8 +934,8 @@ impl Cpu {
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!("les {}, {}", dest_reg, rm));
                 let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
+                self.load_segment_reg(memory, SegmentReg::Es, pointer.segment)?;
                 self.set_reg(dest_reg, pointer.offset);
-                self.set_segment_reg(SegmentReg::Es, pointer.segment);
             }
             0xC5 => {
                 // LDS: Load a far pointer into DS and a reg16
@@ -971,8 +947,8 @@ impl Cpu {
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
                 self.print_instruction(&format_args!("lds {}, {}", dest_reg, rm));
                 let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
+                self.load_segment_reg(memory, SegmentReg::Ds, pointer.segment)?;
                 self.set_reg(dest_reg, pointer.offset);
-                self.set_segment_reg(SegmentReg::Ds, pointer.segment);
             }
             // MOV r/m8, imm8
             0xC6 => {
@@ -1007,7 +983,7 @@ impl Cpu {
                 let ip = self.pop_from_stack(memory)?;
                 let cs = self.pop_from_stack(memory)?;
                 self.ip = ip;
-                self.set_segment_reg(SegmentReg::Cs, cs);
+                self.set_real_mode_segment(SegmentReg::Cs, cs);
                 self.sp = self.sp.wrapping_add(immediate);
             }
             0xCB => {
@@ -1016,7 +992,7 @@ impl Cpu {
                 let ip = self.pop_from_stack(memory)?;
                 let cs = self.pop_from_stack(memory)?;
                 self.ip = ip;
-                self.set_segment_reg(SegmentReg::Cs, cs);
+                self.set_real_mode_segment(SegmentReg::Cs, cs);
             }
             0xCC => {
                 // INT3
@@ -1050,7 +1026,7 @@ impl Cpu {
                 self.print_instruction(&format_args!("iret"));
                 self.ip = self.pop_from_stack(memory)?;
                 let value = self.pop_from_stack(memory)?;
-                self.set_segment_reg(SegmentReg::Cs, value);
+                self.set_real_mode_segment(SegmentReg::Cs, value);
                 let flags = self.pop_from_stack(memory)?;
                 self.flags = self.normalize_flags(flags);
             }
@@ -1245,7 +1221,7 @@ impl Cpu {
                         );
                     }
                     CpuModel::I8088 | CpuModel::I80286 => {
-                        self.set_segment_reg(SegmentReg::Cs, segment);
+                        self.set_real_mode_segment(SegmentReg::Cs, segment);
                     }
                 }
 
@@ -1581,7 +1557,7 @@ impl Cpu {
                         let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
                         self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
                         self.push_onto_stack(memory, self.ip)?;
-                        self.set_segment_reg(SegmentReg::Cs, pointer.segment);
+                        self.set_real_mode_segment(SegmentReg::Cs, pointer.segment);
                         self.ip = pointer.offset;
                     }
                     0b100 => {
@@ -1602,7 +1578,7 @@ impl Cpu {
                             target_cs, target_ip
                         ));
                         self.ip = target_ip;
-                        self.set_segment_reg(SegmentReg::Cs, target_cs);
+                        self.set_real_mode_segment(SegmentReg::Cs, target_cs);
                     }
                     0b110 | 0b111 => {
                         // PUSH r/m16
@@ -1655,5 +1631,36 @@ impl Cpu {
         };
         let segment = self.read_memory(memory, MemoryAccess::Read, segment_reg, second_offset)?;
         Ok(FarPointer { segment, offset })
+    }
+
+    pub(crate) fn load_segment_reg(
+        &mut self,
+        memory: &mut [u8],
+        dest_segment: SegmentReg,
+        value: u16,
+    ) -> Result<(), CpuError> {
+        match (self.is_protected_mode(), dest_segment) {
+            (true, SegmentReg::Ds | SegmentReg::Es) => {
+                let state = if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
+                    // Set accessed bit in the in-memory copy of the descriptor
+                    let base = if value & 0x4 != 0 {
+                        unimplemented!("use self.ldtr.base")
+                    } else {
+                        self.gdtr.base
+                    };
+                    let rights_byte_addr = PhysAddr::from_u32(base + (value as u32 & 0xFFF8) + 5);
+                    let rights_byte = read_byte(memory, rights_byte_addr)?;
+                    write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
+
+                    SegmentState::from_protected_mode_descriptor(value, descriptor)
+                } else {
+                    SegmentState::from_null_segment(value)
+                };
+                self.set_segment_state(dest_segment, state);
+            }
+            // TODO: Implement setting Ss on protected mode
+            _ => self.set_real_mode_segment(dest_segment, value),
+        }
+        Ok(())
     }
 }

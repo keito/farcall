@@ -241,7 +241,7 @@ impl Cpu {
         }) as u8
     }
 
-    pub(crate) fn set_segment_reg(&mut self, reg: SegmentReg, value: u16) {
+    pub(crate) fn set_real_mode_segment(&mut self, reg: SegmentReg, value: u16) {
         match reg {
             SegmentReg::Es => self.es = SegmentState::from_real_mode_value(value),
             SegmentReg::Cs => self.cs = SegmentState::from_real_mode_value(value),
@@ -448,7 +448,7 @@ impl Cpu {
         let address = PhysAddr::from_u32(base + u32::from(interrupt) * 4);
         let bytes = read_buffer(memory, address, 4)?;
         self.ip = u16::from_le_bytes([bytes[0], bytes[1]]);
-        self.set_segment_reg(SegmentReg::Cs, u16::from_le_bytes([bytes[2], bytes[3]]));
+        self.set_real_mode_segment(SegmentReg::Cs, u16::from_le_bytes([bytes[2], bytes[3]]));
 
         if self.ip == 0 && self.segment_reg(SegmentReg::Cs) == 0 && self.verbosity > 0 {
             eprintln!("Warning: INT {interrupt:02X}h vector points to 0000:0000");

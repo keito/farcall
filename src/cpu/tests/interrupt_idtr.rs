@@ -13,10 +13,10 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1111, 0x2222, 0x3333, 0x4444, 0x5555, 0x6666, 0x7777];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x5000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x5000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.msw = 0xFFFE; // Real mode, with MP/EM/TS set to detect accidental changes.
@@ -353,7 +353,7 @@ fn i286_truncated_relocated_vectors_report_host_memory_errors() {
     for available in 0..4 {
         let (mut cpu, mut memory) = setup(CpuModel::I80286);
         cpu.idtr.base = 0x20000;
-        cpu.set_segment_reg(SegmentReg::Ss, 0x1000); // The entire stack frame fits below the truncated IVT.
+        cpu.set_real_mode_segment(SegmentReg::Ss, 0x1000); // The entire stack frame fits below the truncated IVT.
         cpu.flags = 0x0ED7;
         memory[0x00180..0x00184].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
         memory.truncate(0x20180 + available);

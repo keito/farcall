@@ -33,10 +33,10 @@ fn setup(bytes: &[u8], segment: SegmentReg, cache: Option<(u32, u16, u8)>) -> (C
     ] = [
         0xA55A, 0x2345, 0x3456, 0x4567, 0x0800, 0x0200, 0x5678, 0x6789,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x0028);
-    cpu.set_segment_reg(SegmentReg::Es, 0x0030);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x0038);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x0028);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x0030);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x0038);
     let state = match segment {
         SegmentReg::Cs => &mut cpu.cs,
         SegmentReg::Ds => &mut cpu.ds,

@@ -112,9 +112,9 @@ fn check_81_register_cases(extension: u8, cases: &[WordCase]) {
                 [
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = values;
-                cpu.set_segment_reg(SegmentReg::Es, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x3000);
                 cpu.flags = flags;
                 let mut expected = registers(&cpu);
                 if extension != 7 {
@@ -207,10 +207,10 @@ fn group_81_memory_forms_decode_displacements_before_immediates_and_honor_segmen
                 ] = [
                     0xA55A, 0x1234, 0x5678, 0x0100, 0x0800, 0x0203, 0x0100, 0x0900,
                 ];
-                cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-                cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+                cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
                 cpu.ip = 0x0100;
                 cpu.flags = 0x0FD6 | u16::from(carry);
                 let flags = cpu.flags;
@@ -252,7 +252,7 @@ fn group_81_memory_forms_decode_displacements_before_immediates_and_honor_segmen
 fn group_81_fetches_both_immediate_bytes_across_ip_wrap() {
     for ip in [0xFFFCu16, 0xFFFD, 0xFFFE, 0xFFFF] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
         cpu.ip = ip;
         cpu.ax = 0x1234;
         cpu.flags = 0x0FD7;
@@ -301,9 +301,9 @@ fn add_83_sign_extends_the_byte_and_updates_the_full_word_register_and_flags() {
                 [
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = values;
-                cpu.set_segment_reg(SegmentReg::Es, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x3000);
                 cpu.flags = flags;
                 let mut expected = registers(&cpu);
                 expected[reg] = result;
@@ -360,9 +360,9 @@ fn add_83_updates_both_memory_bytes_and_fetches_the_immediate_after_displacement
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
             cpu.ax = 0xA55A;
             cpu.bp = 0x2002;
-            cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
             cpu.flags = flags;
             let expected_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x40000];

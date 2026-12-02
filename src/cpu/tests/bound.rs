@@ -29,10 +29,10 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     [
         cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
     ] = [5, 6, 7, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     (cpu, vec![0xCC; 0x60000])
 }

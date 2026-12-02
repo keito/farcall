@@ -107,9 +107,9 @@ fn mul_byte_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         cpu.dx = 0xDEAD;
         cpu.si = 0x0800;
         cpu.bp = 0x0800;
-        cpu.set_segment_reg(SegmentReg::Ds, ds);
-        cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-        cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, ds);
+        cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+        cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
@@ -136,8 +136,8 @@ fn mul_byte_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
     let instruction = [0xF6, 0x26, 0x34, 0x12];
     for (ip, next_ip) in [(0xFFFC, 0), (0xFFFD, 1), (0xFFFE, 2), (0xFFFF, 3)] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
-        cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x3000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
         cpu.ip = ip;
         cpu.ax = 0xAB02;
         cpu.dx = 0xDEAD;
@@ -273,8 +273,8 @@ fn mul_word_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         cpu.dx = 0xDEAD;
         cpu.si = 0x0800;
         cpu.bp = 0x0800;
-        cpu.set_segment_reg(SegmentReg::Ds, ds);
-        cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, ds);
+        cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
@@ -303,8 +303,8 @@ fn mul_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
     let instruction = [0xF7, 0x26, 0x34, 0x12];
     for (ip, next_ip) in [(0xFFFC, 0), (0xFFFD, 1), (0xFFFE, 2), (0xFFFF, 3)] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x3000);
-        cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x3000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
         cpu.ip = ip;
         cpu.ax = 2;
         cpu.flags = 0x0FD7;
@@ -468,9 +468,9 @@ fn imul_memory_operands_use_the_right_width_segment_and_wrapping() {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
             cpu.ax = if opcode == 0xF6 { 0xABFD } else { 0xFFFD }; // -3.
             cpu.dx = 0xBEEF;
-            cpu.set_segment_reg(SegmentReg::Ds, ds);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, ds);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
             cpu.si = 0x0800;
             cpu.bp = 0x0800;
             cpu.ip = 0x0100;

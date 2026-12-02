@@ -68,12 +68,12 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
     cpu.ax = 0x0201; // Read one sector.
     cpu.cx = 0x0002; // Cylinder 0, sector 2.
     cpu.dx = 0x0000; // Head 0, drive 0.
-    cpu.set_segment_reg(SegmentReg::Es, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
     cpu.bx = 0x7E00;
-    cpu.set_segment_reg(SegmentReg::Cs, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x2000);
     cpu.ip = 0x0100;
-    cpu.set_segment_reg(SegmentReg::Ds, 0x4000); // Distinct from ES: using DS:BX would be wrong.
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000); // Distinct from ES: using DS:BX would be wrong.
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.sp = 0x0800;
     cpu.si = 0x1234;
     cpu.di = 0x5678;
@@ -112,7 +112,7 @@ fn int13_read_uses_physical_contiguity_when_the_buffer_offset_crosses_ffff() {
     let image = disk_image(1024);
     for (es, bx) in [(0x2000, 0x0000), (0x1001, 0xFFF0), (0x1010, 0xFF00)] {
         let mut machine = machine_with_image(Some(image.clone()));
-        machine.cpu.set_segment_reg(SegmentReg::Es, es);
+        machine.cpu.set_real_mode_segment(SegmentReg::Es, es);
         machine.cpu.bx = bx;
         let mut expected_registers = registers(&machine.cpu);
         expected_registers[0] = 0x0001;
@@ -350,7 +350,7 @@ fn int13_uses_es_bx_including_nonzero_and_aliasing_segments() {
     ] {
         let image = disk_image(1024);
         let mut machine = machine_with_image(Some(image.clone()));
-        machine.cpu.set_segment_reg(SegmentReg::Es, es);
+        machine.cpu.set_real_mode_segment(SegmentReg::Es, es);
         machine.cpu.bx = bx;
         machine.memory.resize(memory_len, 0xCC);
         let mut expected_registers = registers(&machine.cpu);
@@ -417,7 +417,7 @@ fn int13_reset_succeeds_without_read_parameters_and_preserves_state() {
                 machine.cpu.dx = dx;
                 machine.cpu.flags = flags;
                 // Outside the allocated RAM: reset must not access ES:BX.
-                machine.cpu.set_segment_reg(SegmentReg::Es, 0x8000);
+                machine.cpu.set_real_mode_segment(SegmentReg::Es, 0x8000);
                 machine.cpu.bx = 0x1234;
                 let expected_registers = registers(&machine.cpu);
                 let original_memory = machine.memory.clone();
@@ -592,7 +592,7 @@ fn int13_validates_the_entire_destination_before_writing_to_undersized_memory() 
         let image = disk_image(1536);
         let mut machine = machine_with_image(Some(image.clone()));
         machine.cpu.ax = 0x0200 | count;
-        machine.cpu.set_segment_reg(SegmentReg::Es, 0);
+        machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
         machine.cpu.bx = 0x0200;
         machine.memory.resize(memory_len, 0xCC);
         let original_registers = registers(&machine.cpu);

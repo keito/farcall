@@ -23,10 +23,10 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     [
         cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
     ] = [0xA510, 3, 0x1234, 0x5678, 0x0800, 0x0900, 0x2000, 0x3000];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = ip;
     cpu.flags = 0xFBD7;
     let mut memory = vec![0xCC; 0x60000];
@@ -297,7 +297,7 @@ fn zero_count_repeated_scas_skips_memory_access_and_preserves_all_flags() {
             for flags in [0xF002, 0xFFD7] {
                 let mut cpu = Cpu::new(CpuModel::I8088, 0);
                 cpu.ax = 0x1234;
-                cpu.set_segment_reg(SegmentReg::Es, 0xFFFF);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
                 cpu.di = 0xFFFF;
                 cpu.si = 0xABCD;
                 cpu.flags = flags;
@@ -370,7 +370,7 @@ fn scas_accepts_prefix_orders_across_ip_wrap_and_repeat_expires_after_one_instru
 fn scas_reads_across_the_twenty_bit_physical_address_boundary() {
     for opcode in [0xAE, 0xAF] {
         let (mut cpu, mut memory) = setup(&[opcode], 0x0100);
-        cpu.set_segment_reg(SegmentReg::Es, 0xFFFF);
+        cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
         cpu.di = 0x000F;
         cpu.ax = 0x1234;
         memory.resize(0x100000, 0xCC);

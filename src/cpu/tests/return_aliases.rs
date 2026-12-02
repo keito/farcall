@@ -86,10 +86,10 @@ fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
             let mut cpu = Cpu::new(model, 0);
             [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
                 [0xA55A, 0x2345, 0xC533, 0x4567, 0x5678, 0x6789, 0x789A];
-            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
             cpu.ip = ip;
             cpu.sp = sp;
             cpu.flags = (if is_286 { 0x0002 } else { 0xF002 }) | pattern;

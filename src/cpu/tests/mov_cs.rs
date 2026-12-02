@@ -32,10 +32,10 @@ fn setup(instruction: &[u8], start_ip: u16) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x2345, 0xF000, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = start_ip;
     cpu.flags = 0x0FD7;
     cpu.msw = 0xFFFE; // PE clear; MP, EM and TS set.

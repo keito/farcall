@@ -34,10 +34,10 @@ fn rep_stosw_stores_separate_words_and_moves_di_by_two_in_both_directions() {
                 cpu.cx = 2;
                 cpu.di = offsets[0];
                 [cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si] = [0x1234, 0x5678, 0x0800, 0x0900, 0x3000];
-                cpu.set_segment_reg(SegmentReg::Cs, 0);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
                 cpu.flags = 0x0B97 | direction | zf;
                 let flags = cpu.flags;
                 let mut memory = vec![0xCC; 0x40000];
@@ -75,7 +75,7 @@ fn stosw_without_rep_stores_once_and_preserves_cx() {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
             cpu.ax = 0x1234;
             cpu.cx = count;
-            cpu.set_segment_reg(SegmentReg::Es, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
             cpu.di = 0x2000;
             cpu.flags = flags;
             let mut expected = registers(&cpu);
@@ -103,7 +103,7 @@ fn rep_stosw_with_zero_cx_skips_the_write_and_preserves_state() {
     for flags in [0, 0x0FD7] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
         cpu.ax = 0x1234;
-        cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+        cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
         cpu.di = 0xFFFF;
         cpu.flags = flags;
         let original = registers(&cpu);

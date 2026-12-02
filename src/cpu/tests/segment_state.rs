@@ -150,9 +150,9 @@ fn real_mode_segment_setter_replaces_the_entire_cache_and_keeps_zero_usable() {
                 },
             );
 
-            cpu.set_segment_reg(reg, 0xFFFF);
+            cpu.set_real_mode_segment(reg, 0xFFFF);
             assert_real_mode_segment(&cpu, reg, 0xFFFF, 0xFFFF0);
-            cpu.set_segment_reg(reg, 0);
+            cpu.set_real_mode_segment(reg, 0);
             assert_real_mode_segment(&cpu, reg, 0, 0);
             for other in [
                 SegmentReg::Cs,
@@ -242,7 +242,7 @@ fn real_mode_far_calls_jumps_and_returns_refresh_the_cs_cache() {
 fn real_mode_interrupt_delivery_and_iret_refresh_cs_in_both_directions() {
     for model in [CpuModel::I8088, CpuModel::I80286] {
         let mut cpu = Cpu::new(model, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
         cpu.ip = 0x0100;
         cpu.sp = 0x0800;
         cpu.flags = cpu.normalize_flags(0x0FD7);

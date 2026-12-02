@@ -27,10 +27,10 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x1234, 0x5678, 0x0100, 0x0900, 0x0800, 0x0200, 0x0400,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = ip;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x60000];
@@ -164,7 +164,7 @@ fn indirect_far_call_reads_a_pointer_across_the_twenty_bit_address_boundary() {
     ] {
         let [low, high] = offset.to_le_bytes();
         let (mut cpu, mut memory) = setup(&[0xFF, 0x1E, low, high], 0x0100);
-        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
         memory.resize(0x100000, 0xCC);
         for (address, byte) in addresses.into_iter().zip(POINTER) {
             memory[address] = byte;

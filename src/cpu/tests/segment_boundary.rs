@@ -8,10 +8,10 @@ use crate::registers::SegmentReg;
 // deliberately different high byte. Each test executes a bounded single step.
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x6000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x6000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.si = 0xFFFF;
@@ -129,7 +129,7 @@ fn xor_81_6_reproduces_single_step_tests_case_3931() {
     // 81.6.json.gz, hash 7b308c3f0652c9ab6fe43173df1b023c680790c7.
     // XOR word [ES:SI-3D60h],7009h: 84C5 XOR 7009 = F4CC.
     let (mut cpu, mut memory) = setup(&[0x26, 0x81, 0xB4, 0xA0, 0xC2, 0x09, 0x70]);
-    cpu.set_segment_reg(SegmentReg::Es, 0x8BB0);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x8BB0);
     cpu.si = 0x3D5F;
     memory[0x9BAFF] = 0xC5;
     memory[0x8BB00] = 0x84;
@@ -507,7 +507,7 @@ fn a1_and_a3_distinguish_offset_wrap_from_physical_bus_wrap() {
         for opcode in [0xA1, 0xA3] {
             let [lo, hi] = offset.to_le_bytes();
             let (mut cpu, mut memory) = setup(&[opcode, lo, hi]);
-            cpu.set_segment_reg(SegmentReg::Ds, segment);
+            cpu.set_real_mode_segment(SegmentReg::Ds, segment);
             memory[low] = 0x78;
             memory[high] = 0x56;
             let mut expected = memory.clone();

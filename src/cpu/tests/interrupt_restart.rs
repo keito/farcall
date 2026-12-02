@@ -19,8 +19,8 @@ fn setup(is_286: bool, start_ip: u16, instruction: &[u8], prefix: &[u8]) -> (Cpu
         },
         0,
     );
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.sp = 0x0800;
     cpu.ip = start_ip;
     cpu.flags = if !is_286 { 0xFAD7 } else { 0x0AD7 }; // OF/IF set, TF clear.

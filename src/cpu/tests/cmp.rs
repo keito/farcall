@@ -136,10 +136,10 @@ fn cmp_38_and_39_read_memory_minus_register_with_addressing_and_segment_override
                 (Some(0x3E), 0x20000),
             ] {
                 let mut cpu = Cpu::new(CpuModel::I8088, 0);
-                cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-                cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+                cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
                 [cpu.bx, cpu.si, cpu.bp, cpu.di] = [0x0100, 0x0020, 0x0300, 0x0040];
                 cpu.ip = 0x0800;
                 cpu.flags = 0xFFD7;
@@ -181,8 +181,8 @@ fn cmp_38_and_39_fetch_prefix_modrm_and_displacement_across_ip_wrap() {
     for opcode in [0x38, 0x39] {
         for start_ip in [0xFFFBu16, 0xFFFC, 0xFFFD, 0xFFFE, 0xFFFF] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x2000);
             cpu.ip = start_ip;
             cpu.ax = 1;
             let mut memory = vec![0xCC; 0x30000];
@@ -212,8 +212,8 @@ fn cmp_38_and_39_read_operands_at_segment_and_physical_address_boundaries() {
             (0xFFFF, 0x0020, 0x00010, 0x00011),
         ] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-            cpu.set_segment_reg(SegmentReg::Ds, segment);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, segment);
             cpu.ax = 1;
             let mut memory = vec![0xCC; 0x100000];
             let [low, high] = offset.to_le_bytes();

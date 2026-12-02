@@ -78,10 +78,10 @@ fn seed_registers(cpu: &mut Cpu) {
     ] = [
         0xA55A, 0xC33C, 0xD22D, 0x0200, 0x0800, 0x0300, 0x0040, 0x0080,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x0100);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x0200);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x0300);
-    cpu.set_segment_reg(SegmentReg::Es, 0x0400);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x0100);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x0200);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x0300);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x0400);
     cpu.ip = 0x0100;
 }
 
@@ -259,7 +259,7 @@ fn i286_immediate_imul_consumes_only_its_encoded_bytes() {
     ] {
         let mut cpu = Cpu::new(CpuModel::I80286, 0);
         seed_registers(&mut cpu);
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
         cpu.ip = ip;
         cpu.cx = 4;
         cpu.flags = 0x0FD7;
@@ -287,8 +287,8 @@ fn i286_immediate_imul_reports_bad_source_memory_without_changing_destination() 
         for offset in [0x01FFu16, 0x0200] {
             let mut cpu = Cpu::new(CpuModel::I80286, 0);
             seed_registers(&mut cpu);
-            cpu.set_segment_reg(SegmentReg::Cs, 0);
-            cpu.set_segment_reg(SegmentReg::Ds, 0);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0);
             let flags = cpu.flags;
             let original_registers = registers(&cpu);
             let [low, high] = offset.to_le_bytes();
@@ -408,7 +408,7 @@ fn i8088_imul_aliases_consume_only_a_jump_displacement() {
         for flags in [0xF002, 0xFFD7] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
             seed_registers(&mut cpu);
-            cpu.set_segment_reg(SegmentReg::Cs, 0);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0);
             cpu.ip = 0x3FFE;
             cpu.flags = flags;
             let original_registers = registers(&cpu);

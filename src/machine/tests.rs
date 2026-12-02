@@ -50,11 +50,11 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     ppi: Ppi::new(),
                     cga_video: CgaVideo::new(),
                 };
-                machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+                machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
                 machine.cpu.ip = ip;
-                machine.cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+                machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
                 machine.cpu.sp = 0x0800;
-                machine.cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
+                machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000);
                 machine.cpu.ax = ax;
                 machine.cpu.dx = dx;
                 machine.cpu.bx = divisor;
@@ -188,11 +188,11 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         ppi: Ppi::new(),
         cga_video: CgaVideo::new(),
     };
-    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
-    machine.cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     machine.cpu.sp = 0x0800;
-    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x4000); // The vector table must not depend on DS.
+    machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000); // The vector table must not depend on DS.
     machine.cpu.flags = 0xF6D7;
     machine.memory[0x180..0x184].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
     // INT 60h; MOV BX,BEEFh; INT 20h (existing hosted DOS exit).
@@ -375,9 +375,9 @@ fn machine_for_pending_read(max_bytes: u16) -> Machine {
         ppi: Ppi::new(),
         cga_video: CgaVideo::new(),
     };
-    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
-    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
     machine.cpu.dx = 0x1234;
     machine.cpu.cx = max_bytes;
     machine.cpu.bx = 0;
@@ -403,7 +403,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
     // Both pointers normalize to 2000:000F, so three bytes fit without wrapping.
     for (ds, dx) in [(0x2000, 0x000F), (0x1001, 0xFFFF)] {
         let mut machine = machine_for_pending_read(3);
-        machine.cpu.set_segment_reg(SegmentReg::Ds, ds);
+        machine.cpu.set_real_mode_segment(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine
             .dos
@@ -461,7 +461,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
         let mut machine = machine_for_pending_read(2);
         machine.cpu.ax = 0x4000;
         machine.cpu.bx = 1;
-        machine.cpu.set_segment_reg(SegmentReg::Ds, ds);
+        machine.cpu.set_real_mode_segment(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine.memory[0x2000F..0x20011].copy_from_slice(b"AB");
         machine.memory[0x10010] = b'Z'; // Wrong byte if the original DX wraps.
@@ -502,7 +502,7 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
     // https://github.com/microsoft/MS-DOS/blob/main/v4.0/src/DOS/CPMIO.ASM#L209-L229
     let mut machine = machine_for_pending_read(0);
     machine.cpu.ax = 0x0900;
-    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
+    machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
     machine.cpu.dx = 0xFFFF;
     machine.memory[0x2000F] = b'A';
     machine.memory[0x10010..0x10012].copy_from_slice(b"Z$");
@@ -550,7 +550,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
         (0xFFFF, 0xFFFF, 0xFFF1, 0x2000F),
     ] {
         let mut machine = machine_for_pending_read(requested);
-        machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
+        machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // Preloaded input avoids keyboard echo and guest loops.
         machine
@@ -621,7 +621,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
         let mut machine = machine_for_pending_read(requested);
         machine.cpu.ax = 0x4000;
         machine.cpu.bx = 1;
-        machine.cpu.set_segment_reg(SegmentReg::Ds, 0x1001);
+        machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // NUL has no display effect; L identifies the segment's final byte.
         machine.memory[start..0x30000].fill(0);

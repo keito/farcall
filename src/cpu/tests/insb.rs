@@ -35,9 +35,9 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     ] = [
         0x5A3C, 0x2345, 0x03F5, 0x3456, 0x0800, 0x4567, 0x6789, 0x0020,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
     install_es(&mut cpu, Some((0x30000, 0xFFFF, 0x93)));
     cpu.ip = 0x0100;
     cpu.flags = 0x0BD7;

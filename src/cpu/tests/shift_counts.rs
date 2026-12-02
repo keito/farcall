@@ -391,10 +391,10 @@ fn check_case(
         0x0040,
         0x0080,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x0100);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x0200);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x0300);
-    cpu.set_segment_reg(SegmentReg::Es, 0x0400);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x0100);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x0200);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x0300);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x0400);
     cpu.ip = 0x0100;
     cpu.flags = (if is_286 { 0x0002 } else { 0xF002 }) | flag_pattern;
     let initial_flags = cpu.flags;

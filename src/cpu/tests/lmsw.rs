@@ -38,10 +38,10 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x2345, 0x3456, 0x0200, 0x0800, 0x0400, 0x0010, 0x0020,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.msw = 0xFFFE;
     cpu.flags = 0x0FD7;
@@ -257,7 +257,7 @@ fn i286_lmsw_mode_entry_uses_cpl_zero_regardless_of_real_mode_cs_low_bits() {
     for real_cs in [0x1001u16, 0x1002, 0x1003, 0x1000] {
         for start_ip in [0x0100u16, 0xFFF6] {
             let (mut cpu, mut memory) = setup(&instruction);
-            cpu.set_segment_reg(SegmentReg::Cs, real_cs);
+            cpu.set_real_mode_segment(SegmentReg::Cs, real_cs);
             cpu.ip = start_ip;
             cpu.ax = 1;
             cpu.msw = 0xFFF0;

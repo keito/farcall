@@ -32,10 +32,10 @@ fn setup(model: CpuModel, instruction: &[u8]) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x2345, 0x1234, 0x3456, 0x0800, 0x4567, 0x0200, 0x6789,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
     cpu.ip = 0x0100;
     let mut memory = vec![0xCC; 0x50000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
@@ -268,8 +268,8 @@ fn i286_rep_outsw_fault_after_one_word_preserves_completed_progress() {
 fn i286_outsw_truncated_source_returns_memory_error_without_consuming_a_word() {
     for length in [0x0200, 0x0201] {
         let (mut cpu, mut memory) = setup(CpuModel::I80286, &[0xF3, 0x6F]);
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0);
         cpu.cx = 3;
         cpu.flags = 0x0FD7;
         memory[0x0100..0x0102].copy_from_slice(&[0xF3, 0x6F]);
@@ -292,8 +292,8 @@ fn i286_outsw_truncated_source_returns_memory_error_without_consuming_a_word() {
 #[test]
 fn i286_outsw_consumes_one_opcode_byte_and_reads_exactly_two_source_bytes() {
     let (mut cpu, mut memory) = setup(CpuModel::I80286, &[0x6F]);
-    cpu.set_segment_reg(SegmentReg::Cs, 0);
-    cpu.set_segment_reg(SegmentReg::Ds, 0);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0);
     cpu.ip = 0x3FFF;
     memory.truncate(0x4000);
     memory[0x3FFF] = 0x6F; // No ModR/M or immediate byte follows.
@@ -370,7 +370,7 @@ fn i8088_6f_alias_and_canonical_7f_on_both_models_are_jg() {
 fn i8088_6f_alias_reads_one_displacement_without_accessing_ds_si() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.ip = 0x3FFE;
-    cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
     cpu.si = 0x8000; // Source would be outside host RAM.
     let flags = cpu.flags; // ZF=SF=OF=0, so take JG.
     let saved = registers(&cpu);

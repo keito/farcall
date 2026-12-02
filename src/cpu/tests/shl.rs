@@ -184,10 +184,10 @@ fn memory_operands_use_the_default_or_overridden_segment_and_write_one_byte() {
             // Count zero still consumes the ModR/M displacement and prefix.
             for count in [0, 1] {
                 let mut cpu = Cpu::new(CpuModel::I8088, 0);
-                cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-                cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+                cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
                 [cpu.bx, cpu.bp, cpu.si] = [0x0200, 0x0300, 0x0040];
                 cpu.cx = 0xA500 | count;
                 cpu.ip = 0x0100;
@@ -222,7 +222,7 @@ fn memory_operands_use_the_default_or_overridden_segment_and_write_one_byte() {
 fn instruction_fetch_wraps_ip_between_prefix_opcode_and_mod_rm() {
     for (ip, next) in [(0xFFFDu16, 0), (0xFFFE, 1), (0xFFFF, 2)] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
         cpu.ip = ip;
         cpu.dx = 0x805A;
         cpu.cx = 1;
@@ -247,7 +247,7 @@ fn instruction_fetch_wraps_ip_between_prefix_opcode_and_mod_rm() {
 #[test]
 fn memory_operand_wraps_at_the_twenty_bit_bus_boundary() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
     cpu.bx = 0x0020;
     cpu.cx = 1;
     cpu.ip = 0x0100;
@@ -270,7 +270,7 @@ fn memory_operand_wraps_at_the_twenty_bit_bus_boundary() {
 #[test]
 fn missing_memory_operand_reports_an_error_without_changing_flags_or_registers() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
     cpu.cx = 1;
     cpu.flags = 0x0FD7;
     let original = registers(&cpu);

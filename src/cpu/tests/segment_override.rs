@@ -3,10 +3,10 @@ use crate::registers::SegmentReg;
 
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = 0x0100;
     cpu.ax = 0xA55A;
     cpu.bx = 0x0200;
@@ -229,7 +229,7 @@ fn prefix_on_register_only_instruction_does_not_leak_into_next_memory_access() {
 fn lea_still_returns_only_the_offset_without_reading_memory() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.flags = 0x0FD7;
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
     let mut memory = [0x2E, 0x8D, 0x06, 0xFF, 0xFF]; // LEA AX, [FFFFh]
     step(&mut cpu, &mut memory);
     assert_eq!(cpu.ax, 0xFFFF, "no data exists at this offset");
@@ -294,9 +294,9 @@ fn instruction_fetch_wraps_ip_between_prefix_opcode_and_offset_bytes() {
 #[test]
 fn cs_word_store_wraps_at_the_twenty_bit_bus_boundary() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Cs, 0xFFFF);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0xFFFF);
     cpu.ip = 0x0100;
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
     cpu.ax = 0xA55A;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x100000];
@@ -315,7 +315,7 @@ fn cs_word_store_wraps_at_the_twenty_bit_bus_boundary() {
 #[test]
 fn failed_cs_access_does_not_leave_an_override_on_the_next_instruction() {
     let (mut cpu, mut memory) = setup(&[0x2E, 0xA0, 0x00, 0x02, 0xA0, 0x00, 0x02]);
-    cpu.set_segment_reg(SegmentReg::Ds, 0);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0);
     memory.truncate(0x10200); // Instruction fetch succeeds; CS:0200 is missing.
     memory[0x0200] = 0x19;
     let original = memory.clone();

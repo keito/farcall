@@ -34,10 +34,10 @@ fn registers(cpu: &Cpu) -> [u16; 12] {
 fn seed_registers(cpu: &mut Cpu) {
     [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
         [0xA55A, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x1000;
 }
@@ -164,8 +164,8 @@ fn i286_immediate_pushes_do_not_fetch_past_the_immediate() {
     ] {
         let mut cpu = Cpu::new(CpuModel::I80286, 0);
         seed_registers(&mut cpu);
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
-        cpu.set_segment_reg(SegmentReg::Ss, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Ss, 0);
         cpu.ip = ip;
         let flags = cpu.flags;
         let mut expected_registers = registers(&cpu);
@@ -191,8 +191,8 @@ fn i286_immediate_pushes_report_short_ram_without_partial_word_writes() {
         for sp in [0x0201, 0x0202, 0x0000] {
             let mut cpu = Cpu::new(CpuModel::I80286, 0);
             seed_registers(&mut cpu);
-            cpu.set_segment_reg(SegmentReg::Cs, 0);
-            cpu.set_segment_reg(SegmentReg::Ss, 0);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0);
             cpu.sp = sp;
             let flags = cpu.flags;
             let original_registers = registers(&cpu);

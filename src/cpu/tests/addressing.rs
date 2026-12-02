@@ -45,7 +45,7 @@ fn assert_memory_form(mod_rm: u8, displacement: &[u8], address: u16, word: bool)
     };
     for &opcode in opcodes {
         let mut cpu = address_test_cpu();
-        cpu.set_segment_reg(SegmentReg::Es, if opcode == 0x8C { 0xBEEF } else { 0 });
+        cpu.set_real_mode_segment(SegmentReg::Es, if opcode == 0x8C { 0xBEEF } else { 0 });
         let mut expected_registers = registers(&cpu);
         let mut memory = vec![0xCC; 0x10000];
         memory[0x0100] = opcode;

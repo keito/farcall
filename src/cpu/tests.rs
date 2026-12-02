@@ -62,10 +62,10 @@ fn cbw_sign_extends_every_al_value_preserving_flags_and_other_registers() {
                 cpu.ax = (old_ah << 8) | al;
                 [cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di] =
                     [0x1234, 0x5678, 0x9ABC, 0x0200, 0x0300, 0x0400, 0x0500];
-                cpu.set_segment_reg(SegmentReg::Es, 0x1000);
-                cpu.set_segment_reg(SegmentReg::Cs, 0);
-                cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
-                cpu.set_segment_reg(SegmentReg::Ds, 0x3000);
+                cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
+                cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+                cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
+                cpu.set_real_mode_segment(SegmentReg::Ds, 0x3000);
                 cpu.flags = flags;
                 let others = [
                     cpu.cx,
@@ -116,7 +116,7 @@ fn cbw_sign_extends_every_al_value_preserving_flags_and_other_registers() {
 #[test]
 fn cbw_fetches_from_cs_and_wraps_ip() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
     cpu.ip = 0xFFFF;
     cpu.ax = 0x0080;
     cpu.flags = 0x0FD7;
@@ -151,10 +151,10 @@ fn lea_direct_address_covers_all_destinations_without_reading_memory() {
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = initial_registers;
                 let segment_setup = segments;
-                cpu.set_segment_reg(SegmentReg::Es, segment_setup[0]);
-                cpu.set_segment_reg(SegmentReg::Cs, segment_setup[1]);
-                cpu.set_segment_reg(SegmentReg::Ss, segment_setup[2]);
-                cpu.set_segment_reg(SegmentReg::Ds, segment_setup[3]);
+                cpu.set_real_mode_segment(SegmentReg::Es, segment_setup[0]);
+                cpu.set_real_mode_segment(SegmentReg::Cs, segment_setup[1]);
+                cpu.set_real_mode_segment(SegmentReg::Ss, segment_setup[2]);
+                cpu.set_real_mode_segment(SegmentReg::Ds, segment_setup[3]);
                 cpu.flags = initial_flags;
                 let mod_rm = ((destination as u8) << 3) | 0x06;
                 let [low, high] = offset.to_le_bytes();
@@ -287,10 +287,10 @@ fn mov_to_segment_register_covers_es_ss_ds_and_all_source_registers() {
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = initial_registers;
                 let segment_setup = initial_segments;
-                cpu.set_segment_reg(SegmentReg::Es, segment_setup[0]);
-                cpu.set_segment_reg(SegmentReg::Cs, segment_setup[1]);
-                cpu.set_segment_reg(SegmentReg::Ss, segment_setup[2]);
-                cpu.set_segment_reg(SegmentReg::Ds, segment_setup[3]);
+                cpu.set_real_mode_segment(SegmentReg::Es, segment_setup[0]);
+                cpu.set_real_mode_segment(SegmentReg::Cs, segment_setup[1]);
+                cpu.set_real_mode_segment(SegmentReg::Ss, segment_setup[2]);
+                cpu.set_real_mode_segment(SegmentReg::Ds, segment_setup[3]);
                 cpu.ip = 2;
                 cpu.flags = initial_flags;
                 let mod_rm = 0xC0 | ((destination as u8) << 3) | source as u8;
@@ -335,7 +335,7 @@ fn mov_ds_ax_copies_the_full_word_without_dereferencing_it() {
     for value in [0x0000, 0x00FF, 0xFF00, 0x8000, 0xFFFF] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
         cpu.ax = value;
-        cpu.set_segment_reg(SegmentReg::Ds, 0xA55A);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0xA55A);
         cpu.flags = 0x0FD7;
         // Exact MOV DS, AX encoding used in guess.com. AX contains the value
         // to copy, not a memory address; only these two instruction bytes exist.
@@ -362,7 +362,7 @@ fn mov_to_segment_register_wraps_ip_at_instruction_boundaries() {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
         cpu.ip = start;
         cpu.di = 0xBEEF;
-        cpu.set_segment_reg(SegmentReg::Ds, 0x1234);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x1234);
         cpu.flags = 0x0FD7;
         let mut memory = vec![0xCC; 0x10000];
         memory[start as usize] = 0x8E;
@@ -398,10 +398,10 @@ fn mov_from_segment_register_covers_all_register_encodings() {
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
                 ] = initial_registers;
                 let segment_setup = segment_values;
-                cpu.set_segment_reg(SegmentReg::Es, segment_setup[0]);
-                cpu.set_segment_reg(SegmentReg::Cs, segment_setup[1]);
-                cpu.set_segment_reg(SegmentReg::Ss, segment_setup[2]);
-                cpu.set_segment_reg(SegmentReg::Ds, segment_setup[3]);
+                cpu.set_real_mode_segment(SegmentReg::Es, segment_setup[0]);
+                cpu.set_real_mode_segment(SegmentReg::Cs, segment_setup[1]);
+                cpu.set_real_mode_segment(SegmentReg::Ss, segment_setup[2]);
+                cpu.set_real_mode_segment(SegmentReg::Ds, segment_setup[3]);
                 cpu.ip = 2;
                 cpu.flags = initial_flags;
                 let mod_rm = 0xC0 | ((segment_field as u8) << 3) | destination as u8;
@@ -454,7 +454,7 @@ fn mov_ax_cs_copies_the_full_word_without_dereferencing_it() {
     ] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
         cpu.ax = 0xA55A;
-        cpu.set_segment_reg(SegmentReg::Cs, value);
+        cpu.set_real_mode_segment(SegmentReg::Cs, value);
         cpu.flags = 0x0FD7;
         // Fetch the game's MOV AX, CS through CS:0000. Its source operand is
         // still the segment value itself, not the base address or memory there.
@@ -483,7 +483,7 @@ fn mov_ax_cs_copies_the_full_word_without_dereferencing_it() {
 fn mov_from_segment_register_wraps_ip_when_fetching_mod_rm() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.ip = 0xFFFF;
-    cpu.set_segment_reg(SegmentReg::Ds, 0xBEEF);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0xBEEF);
     cpu.di = 0x1234;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x10000];
@@ -575,9 +575,9 @@ fn cmp_ax_immediate16_updates_flags_without_storing_the_result() {
             cpu.flags = initial_flags;
             [cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.sp, cpu.bp] =
                 [0x1234, 0x5678, 0x9ABC, 0xDEF0, 0x1357, 0x2468, 0xABCD];
-            cpu.set_segment_reg(SegmentReg::Ds, 0x1111);
-            cpu.set_segment_reg(SegmentReg::Es, 0x2222);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x3333);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0x1111);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x2222);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x3333);
             let registers = (
                 cpu.ax,
                 cpu.bx,
@@ -1225,10 +1225,10 @@ fn assert_push_sp_modrm(initial_sp: u16, expected_sp: u16, stack_bytes: [u8; 2])
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
         [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
             [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-        cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-        cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-        cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+        cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+        cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
         cpu.sp = initial_sp;
         cpu.ip = 0x0100;
         cpu.flags = initial_flags;
@@ -1622,15 +1622,15 @@ fn loop_uses_signed_displacement_and_preserves_flags() {
     ] {
         for flags in [0x0000, 0x0FD7] {
             let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
             cpu.ip = start_ip;
             cpu.cx = initial_cx;
             cpu.flags = flags;
             [cpu.ax, cpu.bx, cpu.dx, cpu.sp, cpu.bp, cpu.si, cpu.di] =
                 [0x1234, 0x5678, 0x9ABC, 0x0200, 0x0300, 0x0400, 0x0500];
-            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
             let original_registers = [
                 cpu.ax,
                 cpu.bx,

@@ -25,10 +25,10 @@ fn setup() -> Cpu {
     ] = [
         0xA55A, 0x1234, 0x5678, 0x0100, 0x0900, 0x0800, 0x0200, 0x0400,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
     cpu
@@ -128,7 +128,7 @@ fn lds_reads_a_pointer_across_the_twenty_bit_address_boundary() {
         (0x000F, [0xFFFFF, 0x00000, 0x00001, 0x00002]),
     ] {
         let mut cpu = setup();
-        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
         let mut memory = vec![0xCC; 0x100000];
         let [low, high] = offset.to_le_bytes();
         memory[0x10100..0x10104].copy_from_slice(&[0xC5, 0x36, low, high]); // LDS SI,[offset].
@@ -178,7 +178,7 @@ fn lds_rejects_register_sources_without_changing_registers_or_flags() {
     for destination in 0..8 {
         for source in 0..8 {
             let mut cpu = setup();
-            cpu.set_segment_reg(SegmentReg::Cs, 0);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0);
             cpu.ip = 0;
             let original = registers(&cpu);
             let instruction = [0xC5, 0xC0 | (destination << 3) | source];
@@ -201,8 +201,8 @@ fn lds_rejects_register_sources_without_changing_registers_or_flags() {
 fn lds_does_not_partially_load_registers_when_the_pointer_is_truncated() {
     for available in 0..4 {
         let mut cpu = setup();
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0);
         cpu.ip = 0;
         let original = registers(&cpu);
         let mut memory = vec![0xCC; 0x0200 + available];

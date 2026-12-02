@@ -67,10 +67,10 @@ fn machine_for(instruction: &[u8]) -> Machine {
     ] = [
         0x5A3C, 0x2345, 0x0020, 0x3456, 0x0800, 0x4567, 0x6789, 0x0200,
     ];
-    machine.cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    machine.cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    machine.cpu.set_segment_reg(SegmentReg::Es, 0x3000);
-    machine.cpu.set_segment_reg(SegmentReg::Ss, 0x4000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
+    machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
     machine.cpu.ip = 0x0100;
     machine.memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     machine
@@ -364,15 +364,15 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
 fn i286_insw_decodes_one_opcode_byte_and_writes_exactly_two_bytes() {
     let mut machine = machine_for(&[]);
     machine.cpu.ip = 0x3FFF;
-    machine.cpu.set_segment_reg(SegmentReg::Es, 0);
+    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.memory.truncate(0x14000);
     machine.memory[0x13FFF] = 0x6D; // No ModR/M or immediate follows.
     pic_word(&mut machine, 0x34, 0xA5);
     check_input(&mut machine, [0x34, 0xA5], 0x0202, 0x2345, 0x4000);
 
     let mut machine = machine_for(&[0x6D]);
-    machine.cpu.set_segment_reg(SegmentReg::Cs, 0);
-    machine.cpu.set_segment_reg(SegmentReg::Es, 0);
+    machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.cpu.di = 0x13FE;
     machine.memory.truncate(0x1400);
     machine.memory[0x0100] = 0x6D;
@@ -487,7 +487,7 @@ fn insw_opcode_retains_8088_jge_alias_and_canonical_jge_on_both_models() {
 fn i8088_6d_alias_consumes_one_displacement_without_accessing_destination() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.ip = 0x3FFE;
-    cpu.set_segment_reg(SegmentReg::Es, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
     cpu.di = 0xFFFF; // Invalid word destination is irrelevant to an 8088 jump.
     let saved = registers(&cpu);
     let flags = cpu.flags;

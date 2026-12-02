@@ -32,10 +32,10 @@ fn seed_cpu(model: CpuModel) -> Cpu {
     ] = [
         0x1122, 0x2345, 0x1234, 0x3456, 0x0800, 0x4567, 0x0200, 0x6789,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
     cpu.ip = 0x0100;
     cpu
 }
@@ -179,8 +179,8 @@ fn i286_outsb_outputs_every_byte_value_without_loading_al() {
 fn i286_outsb_consumes_one_opcode_byte_without_modrm_or_immediate() {
     for prefixes in [&[][..], &[0x3E][..]] {
         let mut cpu = seed_cpu(CpuModel::I80286);
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0);
         cpu.ip = 0x4000 - (prefixes.len() as u16 + 1);
         let mut memory = vec![0xCC; 0x4000];
         let instruction: Vec<u8> = prefixes.iter().copied().chain([0x6E]).collect();
@@ -194,8 +194,8 @@ fn i286_outsb_consumes_one_opcode_byte_without_modrm_or_immediate() {
 #[test]
 fn i286_outsb_reads_only_one_source_byte() {
     let mut cpu = seed_cpu(CpuModel::I80286);
-    cpu.set_segment_reg(SegmentReg::Cs, 0);
-    cpu.set_segment_reg(SegmentReg::Ds, 0);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0);
     cpu.si = 0x3FFF;
     let mut memory = vec![0xCC; 0x4000];
     memory[0x0100] = 0x6E;
@@ -208,8 +208,8 @@ fn i286_outsb_reads_only_one_source_byte() {
 fn i286_outsb_inaccessible_source_reports_memory_error_without_advancing_si() {
     for backward_direction in [false, true] {
         let mut cpu = seed_cpu(CpuModel::I80286);
-        cpu.set_segment_reg(SegmentReg::Cs, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, 0);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0);
         cpu.flags = 0x0BD7 | if backward_direction { 0x0400 } else { 0 };
         let mut memory = vec![0xCC; 0x0200]; // DS:0200 is outside host RAM.
         memory[0x0100] = 0x6E;
@@ -428,7 +428,7 @@ fn check_jle(is_286: bool, opcode: u8) {
 #[test]
 fn i8088_6e_alias_reads_one_displacement_and_never_reads_ds_si() {
     let mut cpu = seed_cpu(CpuModel::I8088);
-    cpu.set_segment_reg(SegmentReg::Cs, 0);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0);
     cpu.ip = 0x3FFE;
     cpu.flags = 0xF042; // ZF set: take the branch.
     let mut memory = vec![0xCC; 0x4000];

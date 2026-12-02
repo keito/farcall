@@ -47,10 +47,10 @@ fn check_push_sp(
         for initial_flags in [0x0002, 0x0FD7] {
             [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
                 [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
-            cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-            cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-            cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+            cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+            cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
             cpu.sp = initial_sp;
             cpu.ip = 0x0100;
             cpu.flags = initial_flags;

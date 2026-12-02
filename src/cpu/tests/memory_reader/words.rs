@@ -68,7 +68,7 @@ fn i8088_word_reads_wrap_segment_offsets_and_the_physical_bus_independently() {
         (0xFFFF, 0xFFFF, 0x0FFEF, 0xFFFF0), // Bus and offset wrapping together.
     ] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, segment);
+        cpu.set_real_mode_segment(SegmentReg::Ds, segment);
         let mut memory = vec![0xCC; 0x100000];
         memory[low_address] = 0x34;
         memory[high_address] = 0x12;
@@ -198,7 +198,7 @@ fn i286_word_reads_validate_the_entire_operand_before_touching_backing_memory() 
 fn word_reads_require_two_backing_bytes_but_do_not_read_a_third() {
     for model in [CpuModel::I8088, CpuModel::I80286] {
         let mut cpu = Cpu::new(model, 0);
-        cpu.set_segment_reg(SegmentReg::Ds, 0x0001); // Base 0010h.
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x0001); // Base 0010h.
         let mut memory = vec![0xCC; 0x22];
         memory[0x20..0x22].copy_from_slice(&[0x34, 0x12]);
         for available in [0x20, 0x21] {

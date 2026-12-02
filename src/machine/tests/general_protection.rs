@@ -43,10 +43,10 @@ fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
     let cpu = &mut machine.cpu;
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0xBE99, 0x2222, 0x1234, 0x4444, 0x5555, 0x6666, 0x7777];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x4000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x1000); // Handler can repair the original code.
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x1000); // Handler can repair the original code.
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = start_ip;
     cpu.sp = 0x0800;
     cpu.flags = flags;

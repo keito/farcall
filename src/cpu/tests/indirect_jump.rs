@@ -25,10 +25,10 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     ] = [
         0xA55A, 0x1234, 0x5678, 0x0100, 0x0900, 0x0800, 0x0200, 0x0400,
     ];
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ds, 0x2000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
-    cpu.set_segment_reg(SegmentReg::Es, 0x4000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Es, 0x4000);
     cpu.ip = ip;
     cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x60000];
@@ -182,7 +182,7 @@ fn indirect_jumps_read_operands_across_the_twenty_bit_address_boundary() {
     for far in [false, true] {
         let mod_rm = if far { 0x2E } else { 0x26 };
         let (mut cpu, mut memory) = setup(&[0xFF, mod_rm, 0x0F, 0x00], 0x0100);
-        cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
         memory.resize(0x100000, 0xCC);
         for (address, byte) in [0xFFFFF, 0x00000, 0x00001, 0x00002]
             .into_iter()

@@ -75,7 +75,7 @@ fn memory_reader_accepts_real_mode_zero_and_last_byte_on_both_models() {
             0x12,
             "a real-mode zero segment is usable"
         );
-        cpu.set_segment_reg(SegmentReg::Ds, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Ds, 0x1000);
         for (offset, expected) in [(0, 0x34), (0xFFFF, 0xAB)] {
             assert_eq!(
                 cpu.read_memory::<u8>(&memory, MemoryAccess::Read, SegmentReg::Ds, offset)
@@ -89,7 +89,7 @@ fn memory_reader_accepts_real_mode_zero_and_last_byte_on_both_models() {
 #[test]
 fn memory_reader_preserves_8088_twenty_bit_physical_wrapping() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.set_segment_reg(SegmentReg::Ds, 0xFFFF);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
     let mut memory = vec![0xCC; 0x100000];
     for (address, value) in [(0xFFFFF, 0x11), (0, 0x22), (0x0FFEF, 0x33)] {
         memory[address] = value;

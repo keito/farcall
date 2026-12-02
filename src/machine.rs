@@ -704,10 +704,10 @@ impl Machine {
 
         // Initialize registers
         self.cpu.sp = 0xFFFE; // Make room for the 2 bytes above
-        self.cpu.set_segment_reg(SegmentReg::Cs, segment);
-        self.cpu.set_segment_reg(SegmentReg::Ds, segment);
-        self.cpu.set_segment_reg(SegmentReg::Es, segment);
-        self.cpu.set_segment_reg(SegmentReg::Ss, segment);
+        self.cpu.set_real_mode_segment(SegmentReg::Cs, segment);
+        self.cpu.set_real_mode_segment(SegmentReg::Ds, segment);
+        self.cpu.set_real_mode_segment(SegmentReg::Es, segment);
+        self.cpu.set_real_mode_segment(SegmentReg::Ss, segment);
 
         // Load binary into segment at offset 0x100, by convention
         let prog_offset = 0x100;

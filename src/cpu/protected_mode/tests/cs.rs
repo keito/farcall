@@ -11,8 +11,8 @@ use crate::registers::SegmentReg;
 
 fn setup(access: u8) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
-    cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
-    cpu.set_segment_reg(SegmentReg::Ss, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
+    cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x0800;
     cpu.flags = 0x0FD7;

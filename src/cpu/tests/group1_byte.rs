@@ -206,8 +206,8 @@ fn immediate_follows_displacement_and_memory_uses_segments_and_wrapping() {
             cpu.ip = 0x0100;
             cpu.si = 0x0800;
             cpu.bp = 1;
-            cpu.set_segment_reg(SegmentReg::Ds, ds);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, ds);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
             cpu.flags = 0x0FD7;
             let original_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x100000];
@@ -238,7 +238,7 @@ fn immediate_follows_displacement_and_memory_uses_segments_and_wrapping() {
 fn group1_byte_fetches_immediate_across_ip_wrap_using_cs() {
     for (extension, expected, flags) in OPERATIONS {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.set_segment_reg(SegmentReg::Cs, 0x1000);
+        cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
         cpu.ip = 0xFFFE;
         cpu.ax = 0xA512;
         cpu.flags = 0x0FD7;
@@ -373,8 +373,8 @@ fn check_carry_destinations(extension: u8) {
             cpu.ip = 0x0100;
             cpu.si = 0x0800;
             cpu.bp = 1;
-            cpu.set_segment_reg(SegmentReg::Ds, ds);
-            cpu.set_segment_reg(SegmentReg::Ss, 0x2000);
+            cpu.set_real_mode_segment(SegmentReg::Ds, ds);
+            cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
             let initial_flags = 0x0FD6 | incoming;
             cpu.flags = initial_flags;
             let mut memory = vec![0xCC; 0x100000];
