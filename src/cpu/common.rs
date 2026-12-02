@@ -572,11 +572,7 @@ impl Cpu {
                 let offset = self.fetch_next_word_and_advance_ip(memory)?;
                 let segment = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("call far {:04X}h:{:04X}h", segment, offset));
-
-                self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
-                self.push_onto_stack(memory, self.ip)?;
-                self.set_real_mode_segment(SegmentReg::Cs, segment);
-                self.ip = offset;
+                self.call_far(memory, FarPointer { segment, offset })?;
             }
             0x9C => {
                 // PUSHF
@@ -1529,10 +1525,7 @@ impl Cpu {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
                         let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
-                        self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
-                        self.push_onto_stack(memory, self.ip)?;
-                        self.set_real_mode_segment(SegmentReg::Cs, pointer.segment);
-                        self.ip = pointer.offset;
+                        self.call_far(memory, pointer)?;
                     }
                     0b100 => {
                         // JMP R/M16 (intra)
@@ -1660,6 +1653,44 @@ impl Cpu {
             self.set_real_mode_segment(SegmentReg::Cs, segment);
         }
         self.ip = offset;
+        Ok(())
+    }
+
+    fn call_far(&mut self, memory: &mut [u8], target: FarPointer) -> Result<(), CpuError> {
+        if self.is_protected_mode() {
+            let descriptor = self.validate_direct_code_segment(memory, target.segment)?;
+
+            // Make sure there's enough space for CS and IP to be pushed
+            let new_sp = self.sp.wrapping_sub(4);
+            self.validate_stack_span(new_sp, 4)?;
+
+            if target.offset > descriptor.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            // Save caller CS:IP
+            let cs = self.cs.value;
+            let ip = self.ip;
+
+            self.mark_descriptor_accessed(memory, target.segment)?;
+
+            self.push_onto_stack(memory, cs)?;
+            self.push_onto_stack(memory, ip)?;
+
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState::from_descriptor(
+                    (target.segment & 0xFFFC) | u16::from(self.cpl),
+                    descriptor,
+                ),
+            );
+            self.ip = target.offset;
+        } else {
+            self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
+            self.push_onto_stack(memory, self.ip)?;
+            self.set_real_mode_segment(SegmentReg::Cs, target.segment);
+            self.ip = target.offset;
+        }
         Ok(())
     }
 

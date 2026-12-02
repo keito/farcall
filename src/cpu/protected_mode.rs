@@ -109,11 +109,10 @@ impl Cpu {
         self.msw & 0b1 != 0
     }
 
-    pub(crate) fn validate_far_jump_target(
+    pub(crate) fn validate_direct_code_segment(
         &self,
         memory: &[u8],
         selector: u16,
-        offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Err(CpuFault::GeneralProtection(0).into());
@@ -140,6 +139,17 @@ impl Cpu {
         if !descriptor.is_present() {
             return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC).into());
         }
+
+        Ok(descriptor)
+    }
+
+    pub(crate) fn validate_far_jump_target(
+        &self,
+        memory: &[u8],
+        selector: u16,
+        offset: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        let descriptor = self.validate_direct_code_segment(memory, selector)?;
 
         // Check Destination offset <= descriptor limit
         if offset > descriptor.limit {
