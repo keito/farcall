@@ -197,6 +197,32 @@ impl Cpu {
 
         Ok(Some(descriptor))
     }
+
+    pub(crate) fn validate_tss_load(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        if (selector & 0x4) != 0 {
+            // Reject TI = 1
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+            return Err(CpuFault::GeneralProtection(0).into());
+        };
+
+        // Require an available TSS
+        if descriptor.access & 0x1F != 0x01 {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC))?;
+        }
+
+        Ok(descriptor)
+    }
 }
 
 #[cfg(test)]

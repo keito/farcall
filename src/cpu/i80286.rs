@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuFault, MemoryAccess, SegmentState},
-    memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
+    memory::{PhysAddr, read_buffer, read_byte, validate_buffer, write_buffer, write_byte},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -49,6 +49,37 @@ impl Cpu {
                             };
 
                         self.ldtr = state;
+                    }
+                    3 => {
+                        // /3: LTR r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+                        self.print_instruction(&format_args!("ltr {}", rm));
+
+                        // Require PE
+                        if !self.is_protected_mode() {
+                            return Err(CpuFault::UndefinedOpcode.into());
+                        }
+
+                        // Require ring 0
+                        if self.cpl != 0 {
+                            return Err(CpuFault::GeneralProtection(0).into());
+                        }
+
+                        let selector = self.read_operand(memory, &rm)?;
+                        let descriptor = self.validate_tss_load(memory, selector)?;
+
+                        // Set TSS busy bit
+                        let rights_byte_addr =
+                            PhysAddr::from_u32(self.gdtr.base + (u32::from(selector) & 0xFFF8) + 5);
+                        let rights_byte = read_byte(memory, rights_byte_addr)?;
+                        write_byte(memory, rights_byte_addr, rights_byte | 0x02)?;
+
+                        self.tr =
+                            SegmentState::from_protected_mode_descriptor(selector, descriptor);
                     }
                     _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
                 }
