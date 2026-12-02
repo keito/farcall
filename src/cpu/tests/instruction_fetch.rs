@@ -190,7 +190,7 @@ fn i286_fetch_fault_events_restart_at_the_first_prefix_without_pushing_a_frame()
             .expect("fetch faults must reach the guest");
 
         assert!(
-            matches!(result, CpuStepResult::Interrupt { vector: 13, restart_ip } if restart_ip == start),
+            matches!(result, CpuStepResult::Fault { fault: CpuFault::GeneralProtection(0), restart_ip } if restart_ip == start),
             "instruction={instruction:02X?}, start={start:04X}"
         );
         assert_eq!(cpu.ip, start, "rewind IP before Machine delivers the event");

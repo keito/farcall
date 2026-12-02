@@ -89,7 +89,7 @@ fn assert_guest_fault(cpu: &mut Cpu, memory: &mut [u8], destination: SegmentReg,
         .step(memory)
         .expect("a rejected POP must report a guest fault");
     assert!(
-        matches!(result, CpuStepResult::Interrupt { vector: actual, restart_ip } if actual == vector && restart_ip == before.ip),
+        matches!(result, CpuStepResult::Fault { fault, restart_ip } if fault.vector() == vector && restart_ip == before.ip),
         "POP {destination}: expected vector {vector} at the first prefix"
     );
     assert_eq!(

@@ -1,7 +1,7 @@
 use super::string_input::{check_input, machine_for, step};
 use super::{Cpu, CpuModel, Machine};
-use crate::cpu::CpuStepResult;
 use crate::cpu::tests::support::registers;
+use crate::cpu::{CpuFault, CpuStepResult};
 use crate::registers::SegmentReg;
 
 // INSW writes a little-endian word to ES:DI, ignores segment overrides, moves DI
@@ -216,7 +216,10 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             assert!(
                 matches!(
                     machine.cpu.step(&mut machine.memory).unwrap(),
-                    CpuStepResult::Interrupt { vector: 13, .. }
+                    CpuStepResult::Fault {
+                        fault: CpuFault::GeneralProtection(0),
+                        ..
+                    }
                 ),
                 "nonempty INSW at ES:FFFF must report #GP"
             );
@@ -249,7 +252,10 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
 
     assert!(matches!(
         machine.cpu.step(&mut machine.memory).unwrap(),
-        CpuStepResult::Interrupt { vector: 13, .. }
+        CpuStepResult::Fault {
+            fault: CpuFault::GeneralProtection(0),
+            ..
+        }
     ));
 
     assert_eq!(

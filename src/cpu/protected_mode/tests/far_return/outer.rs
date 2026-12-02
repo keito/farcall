@@ -265,8 +265,8 @@ impl Fixture {
             .step(&mut self.memory)
             .expect("guest faults must not become host errors");
         assert!(
-            matches!(result, CpuStepResult::Interrupt { vector: actual, restart_ip, .. }
-            if actual == vector && restart_ip == before.ip),
+            matches!(result, CpuStepResult::Fault { fault, restart_ip, .. }
+            if fault.vector() == vector && restart_ip == before.ip),
             "{:?}, {:?}: expected vector {vector} at the first prefix",
             self.encoding,
             self.table

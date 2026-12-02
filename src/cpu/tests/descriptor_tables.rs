@@ -1,6 +1,6 @@
 use super::super::DescriptorTableRegister;
 use super::support::{registers, step as cpu_step};
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
 use crate::registers::SegmentReg;
 
 // 286 SGDT/LGDT and SIDT/LIDT use limit16, base24, then an extra byte.
@@ -310,7 +310,10 @@ fn check_instructions_reject_all_register_operands_with_restartable_ud(table: Ta
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt { vector: 6, .. }
+                    CpuStepResult::Fault {
+                        fault: CpuFault::UndefinedOpcode,
+                        restart_ip: 0x0100
+                    }
                 ));
 
                 assert_eq!(cpu.ip, 0x0100);
@@ -463,16 +466,17 @@ fn check_instructions_register_operand_ud_entry_and_iret_preserve_the_restart_ad
         memory[0x50400] = 0xCF; // IRET.
         let mut expected_memory = memory.clone();
 
-        assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt { vector: 6, .. }
-        ));
+        let CpuStepResult::Fault { fault, restart_ip } = cpu.step(&mut memory).unwrap() else {
+            panic!("expected an undefined-opcode fault")
+        };
+        assert!(matches!(fault, CpuFault::UndefinedOpcode));
+        assert_eq!(restart_ip, 0x0100);
         assert_eq!(cpu.ip, 0x0100);
         assert_eq!(registers(&cpu), saved);
         assert_eq!([Table::Gdt.get(&cpu), Table::Idt.get(&cpu)], tables);
         assert!(memory == expected_memory);
 
-        cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
+        cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
         // Real-mode exception frame is IP, CS, FLAGS, with no error word.
         expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
         assert_eq!(

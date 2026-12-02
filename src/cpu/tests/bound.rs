@@ -1,4 +1,4 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
 use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
@@ -26,7 +26,12 @@ fn write_bounds(memory: &mut [u8], address: usize, lower: u16, upper: u16) {
     memory[address + 2..address + 4].copy_from_slice(&upper.to_le_bytes());
 }
 
-fn check_step(cpu: &mut Cpu, memory: &mut [u8], vector: Option<u8>, expected_ip: u16) {
+fn check_step(
+    cpu: &mut Cpu,
+    memory: &mut [u8],
+    vector: Option<u8>,
+    expected_ip: u16,
+) -> CpuStepResult {
     let start_ip = cpu.ip;
     let saved_registers = registers(cpu);
     let flags = cpu.flags;
@@ -34,10 +39,19 @@ fn check_step(cpu: &mut Cpu, memory: &mut [u8], vector: Option<u8>, expected_ip:
     let result = cpu
         .step(memory)
         .expect("BOUND/JB must not fail on the host");
-    let actual_vector = match result {
+    let actual_vector = match &result {
         CpuStepResult::Continue => None,
-        CpuStepResult::Interrupt { vector, .. } => Some(vector),
-        _ => panic!("BOUND/JB must not request port I/O"),
+        CpuStepResult::Fault { fault, restart_ip } => {
+            assert_eq!(*restart_ip, start_ip, "restart before any prefixes");
+            assert!(matches!(
+                fault,
+                CpuFault::BoundRangeExceeded
+                    | CpuFault::UndefinedOpcode
+                    | CpuFault::GeneralProtection(0)
+            ));
+            Some(fault.vector())
+        }
+        _ => panic!("BOUND/JB must complete or report a fault"),
     };
     assert_eq!(
         actual_vector,
@@ -56,6 +70,7 @@ fn check_step(cpu: &mut Cpu, memory: &mut [u8], vector: Option<u8>, expected_ip:
         memory == original_memory,
         "checking bounds or reporting a fault does not write memory"
     );
+    result
 }
 
 #[test]
@@ -306,7 +321,11 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
         memory[ivt..ivt + 4].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
         memory[0x50400] = 0xCF; // IRET.
         let saved_registers = registers(&cpu);
-        check_step(&mut cpu, &mut memory, Some(vector), 0x0100);
+        let CpuStepResult::Fault { fault, restart_ip } =
+            check_step(&mut cpu, &mut memory, Some(vector), 0x0100)
+        else {
+            panic!("expected a BOUND fault")
+        };
         let mut expected_memory = memory.clone();
         expected_memory[0x307FA..0x30800].copy_from_slice(&[
             0x00, 0x01, // IP points to first prefix.
@@ -314,7 +333,7 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
             0xD7, 0x0F, // Original FLAGS; no real-mode error-code word.
         ]);
 
-        cpu.enter_interrupt(&mut memory, vector, cpu.ip).unwrap();
+        cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
 
         assert_eq!(
             (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
@@ -344,8 +363,12 @@ fn i286_bound_guest_handler_can_fix_the_index_and_iret_to_retry() {
     memory[0x50400..0x50404].copy_from_slice(&[0xB8, 0, 0, 0xCF]); // MOV AX,0; IRET.
     let mut expected_registers = registers(&cpu);
     expected_registers.ax = 0;
-    check_step(&mut cpu, &mut memory, Some(5), 0x0100);
-    cpu.enter_interrupt(&mut memory, 5, cpu.ip).unwrap();
+    let CpuStepResult::Fault { fault, restart_ip } =
+        check_step(&mut cpu, &mut memory, Some(5), 0x0100)
+    else {
+        panic!("expected a BOUND fault")
+    };
+    cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
     // Execute exactly MOV, IRET, BOUND; a broken retry cannot loop indefinitely.
     for _ in 0..3 {
         assert!(matches!(

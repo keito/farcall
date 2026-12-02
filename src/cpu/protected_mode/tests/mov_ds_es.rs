@@ -264,7 +264,7 @@ fn protected_mov_ds_es_rejected_loads_do_not_set_accessed_or_replace_the_cache()
                 let saved_segments = segments(&cpu);
 
                 assert!(matches!(cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt { vector: actual, restart_ip: 0x0100 } if actual == vector));
+                    CpuStepResult::Fault { fault, restart_ip: 0x0100 } if fault.vector() == vector));
 
                 assert_eq!(cpu.ip, 0x0100, "restart at the prefix for memory sources");
                 assert!(

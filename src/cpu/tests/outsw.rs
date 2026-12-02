@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::CpuFault;
 use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
@@ -211,7 +212,10 @@ fn i286_outsw_rejects_ffff_source_before_reading_unless_rep_count_is_zero() {
             } else {
                 assert!(matches!(
                     result,
-                    CpuStepResult::Interrupt { vector: 13, .. }
+                    CpuStepResult::Fault {
+                        fault: CpuFault::GeneralProtection(0),
+                        ..
+                    }
                 ));
                 assert_eq!(cpu.ip, 0x0100, "fault restarts before every prefix");
             }
@@ -239,7 +243,10 @@ fn i286_rep_outsw_fault_after_one_word_preserves_completed_progress() {
 
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt { vector: 13, .. }
+        CpuStepResult::Fault {
+            fault: CpuFault::GeneralProtection(0),
+            ..
+        }
     ));
 
     assert_eq!(registers(&cpu), saved);

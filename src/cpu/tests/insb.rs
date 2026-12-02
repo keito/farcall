@@ -1,5 +1,6 @@
 use super::super::{PortReadDest8, SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::CpuFault;
 use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
@@ -177,8 +178,8 @@ fn insb_rejects_invalid_es_before_returning_a_port_event_or_changing_di_and_cx()
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt {
-                        vector: 13,
+                    CpuStepResult::Fault {
+                        fault: CpuFault::GeneralProtection(0),
                         restart_ip: 0x0100
                     }
                 ));
@@ -231,8 +232,8 @@ fn rep_insb_later_destination_fault_preserves_completed_progress_and_retries_rem
 
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt {
-            vector: 13,
+        CpuStepResult::Fault {
+            fault: CpuFault::GeneralProtection(0),
             restart_ip: 0x0100
         }
     ));

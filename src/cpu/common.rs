@@ -1058,7 +1058,7 @@ impl Cpu {
                 // AAM: ASCII Adjust after Multiply
                 let base = self.fetch_next_byte_and_advance_ip(memory)?;
                 if base == 0 {
-                    return Ok(self.fault(0, context.start_ip));
+                    return Err(CpuFault::DivideError.into());
                 }
                 self.print_instruction(&format_args!("aam {:X}h", base));
                 let al = self.reg(Reg8::Al);
@@ -1287,12 +1287,12 @@ impl Cpu {
                         let ax = self.reg(Reg16::Ax);
                         let operand = operand as u16;
                         if operand == 0 {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let quotient = ax / operand;
                         let remainder = ax % operand;
                         if quotient > 0xFF {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         self.set_reg(Reg8::Al, quotient as u8);
                         self.set_reg(Reg8::Ah, remainder as u8);
@@ -1303,7 +1303,7 @@ impl Cpu {
                         let dividend = self.ax as i16 as i32;
                         let divisor = operand as i8 as i32;
                         if divisor == 0 {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let quotient = dividend / divisor;
                         let remainder = dividend % divisor;
@@ -1312,7 +1312,7 @@ impl Cpu {
                             CpuModel::I80286 => -128,
                         };
                         if !(min_quotient..=127).contains(&quotient) {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         };
                         self.set_reg(Reg8::Al, quotient as u8);
                         self.set_reg(Reg8::Ah, remainder as u8);
@@ -1373,11 +1373,11 @@ impl Cpu {
                         let ax = self.reg(Reg16::Ax);
                         let lhs = ((dx as u32) << 16) + (ax as u32);
                         if operand == 0 {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let quotient = lhs / operand as u32;
                         if quotient > 0xFFFF {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let remainder = lhs % operand as u32;
                         self.ax = quotient as u16;
@@ -1391,7 +1391,7 @@ impl Cpu {
                         let dividend = (((dx as u32) << 16) | ax as u32) as i32 as i64;
                         let divisor = operand as i16 as i64;
                         if divisor == 0 {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let quotient = dividend / divisor;
                         let min_quotient = match self.model {
@@ -1399,7 +1399,7 @@ impl Cpu {
                             CpuModel::I80286 => -32768,
                         };
                         if !(min_quotient..=32767).contains(&quotient) {
-                            return Ok(self.fault(0, context.start_ip));
+                            return Err(CpuFault::DivideError.into());
                         }
                         let remainder = dividend % divisor;
                         self.ax = quotient as u16;
@@ -1558,18 +1558,6 @@ impl Cpu {
         }
 
         Ok(CpuStepResult::Continue)
-    }
-
-    #[must_use]
-    pub(crate) fn fault(&mut self, vector: u8, start_ip: u16) -> CpuStepResult {
-        if self.model == CpuModel::I80286 {
-            self.ip = start_ip;
-        }
-
-        CpuStepResult::Interrupt {
-            vector,
-            restart_ip: start_ip,
-        }
     }
 
     pub(crate) fn read_far_pointer(

@@ -71,6 +71,10 @@ pub(crate) enum CpuError {
 
 #[derive(Error, Debug)]
 pub(crate) enum CpuFault {
+    #[error("BOUND Range Exceeded")]
+    BoundRangeExceeded,
+    #[error("Divide Error")]
+    DivideError,
     #[error("Segmented access fault (error code: {0:#06X})")]
     GeneralProtection(u16),
     #[error("Segment not present (error code: {0:#06X})")]
@@ -79,6 +83,19 @@ pub(crate) enum CpuFault {
     StackSegment(u16),
     #[error("Undefined Opcode")]
     UndefinedOpcode,
+}
+
+impl CpuFault {
+    pub(crate) fn vector(&self) -> u8 {
+        match self {
+            Self::DivideError => 0,
+            Self::BoundRangeExceeded => 5,
+            Self::UndefinedOpcode => 6,
+            Self::SegmentNotPresent(_) => 11,
+            Self::StackSegment(_) => 12,
+            Self::GeneralProtection(_) => 13,
+        }
+    }
 }
 
 pub(crate) enum PortReadDest8 {
@@ -94,6 +111,7 @@ pub(crate) enum PortReadDest16 {
 #[allow(dead_code)]
 pub(crate) enum CpuStepResult {
     Continue,
+    Fault { fault: CpuFault, restart_ip: u16 },
     Interrupt { vector: u8, restart_ip: u16 },
     PortRead8 { port: u16, dest: PortReadDest8 },
     PortWrite8 { port: u16, value: u8 },
@@ -395,21 +413,27 @@ impl Cpu {
             }
         }();
 
-        match result {
-            Err(CpuError::Fault(CpuFault::UndefinedOpcode)) => {
-                return Ok(self.fault(6, instruction_ip));
+        if let Err(CpuError::Fault(fault)) = result {
+            if self.model == CpuModel::I80286 {
+                self.ip = instruction_ip;
             }
-            Err(CpuError::Fault(CpuFault::SegmentNotPresent(_))) => {
-                return Ok(self.fault(11, instruction_ip));
-            }
-            Err(CpuError::Fault(CpuFault::StackSegment(_))) => {
-                return Ok(self.fault(12, instruction_ip));
-            }
-            Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
-                return Ok(self.fault(13, instruction_ip));
-            }
-            _ => result,
+            return Ok(CpuStepResult::Fault {
+                fault,
+                restart_ip: instruction_ip,
+            });
         }
+
+        result
+    }
+
+    pub(crate) fn enter_fault(
+        &mut self,
+        memory: &mut [u8],
+        fault: CpuFault,
+        restart_ip: u16,
+    ) -> Result<(), CpuError> {
+        self.enter_interrupt(memory, fault.vector(), restart_ip)?;
+        Ok(())
     }
 
     /// On 286, `restart_ip` defines the IP to return to when the provided

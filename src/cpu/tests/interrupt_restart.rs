@@ -1,4 +1,4 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuFault, CpuModel, CpuStepResult};
 use crate::registers::SegmentReg;
 
 // restart_ip is the emulator's event contract: it identifies the first byte,
@@ -40,6 +40,16 @@ fn interrupt_event(cpu: &mut Cpu, memory: &mut [u8]) -> (u8, u16) {
     }
 }
 
+fn divide_error_event(cpu: &mut Cpu, memory: &mut [u8]) -> (CpuFault, u16) {
+    match cpu.step(memory).unwrap() {
+        CpuStepResult::Fault {
+            fault: CpuFault::DivideError,
+            restart_ip,
+        } => (CpuFault::DivideError, restart_ip),
+        _ => panic!("expected a divide-error fault event"),
+    }
+}
+
 fn boundary_start_ip(is_286: bool, length: usize) -> u16 {
     // The 8088 may fetch one instruction across FFFFh -> 0000h. On the
     // 286, keep the whole instruction in the segment, ending at FFFFh.
@@ -59,8 +69,14 @@ fn check_restart_event(instruction: &[u8], vector: u8, ax: u16, dx: u16, bx: u16
                 (cpu.ax, cpu.dx, cpu.bx) = (ax, dx, bx);
                 let before = memory.clone();
 
+                let event = if vector == 0 {
+                    let (fault, restart_ip) = divide_error_event(&mut cpu, &mut memory);
+                    (fault.vector(), restart_ip)
+                } else {
+                    interrupt_event(&mut cpu, &mut memory)
+                };
                 assert_eq!(
-                    interrupt_event(&mut cpu, &mut memory),
+                    event,
                     (vector, start_ip),
                     "286={is_286}, start={start_ip:04X}, prefix={prefix:02X?}, instruction={instruction:02X?}"
                 );
@@ -147,10 +163,8 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
             let flags = cpu.flags;
             memory[0..4].copy_from_slice(&[0x00, 0x04, 0x00, 0x20]);
             memory[0x20400] = 0xCF; // IRET.
-            let (vector, restart_ip) = interrupt_event(&mut cpu, &mut memory);
-            assert_eq!(vector, 0);
-            cpu.enter_interrupt(&mut memory, vector, restart_ip)
-                .unwrap();
+            let (fault, restart_ip) = divide_error_event(&mut cpu, &mut memory);
+            cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
             let expected_ip = if is_286 { start_ip } else { after_ip };
             let [lo, hi] = expected_ip.to_le_bytes();
             let [fl, fh] = flags.to_le_bytes();

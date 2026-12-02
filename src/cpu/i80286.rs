@@ -96,7 +96,7 @@ impl Cpu {
 
                         let address = match rm {
                             RegisterOrMemoryOperand::Register(_) => {
-                                return Ok(self.fault(6, context.start_ip));
+                                return Err(CpuFault::UndefinedOpcode.into());
                             }
                             // Should we allow offset > 0xFFFA, which would also overflow?
                             // 386 docs say no, 286 only mentions 0xFFFF
@@ -262,12 +262,12 @@ impl Cpu {
 
                 // The second operand must be a memory operand
                 let RegisterOrMemoryOperand::Memory(segment, offset) = rm else {
-                    return Ok(self.fault(6, context.start_ip));
+                    return Err(CpuFault::UndefinedOpcode.into());
                 };
 
                 // All two words must fit be below 0FFDh in real mode
                 if offset >= 0xFFFD {
-                    return Ok(self.fault(13, context.start_ip));
+                    return Err(CpuFault::GeneralProtection(0).into());
                 }
 
                 let lower_word =
@@ -278,14 +278,14 @@ impl Cpu {
                 let index = self.reg16(reg) as i16;
 
                 if index < lower_word || index > upper_word {
-                    return Ok(self.fault(5, context.start_ip));
+                    return Err(CpuFault::BoundRangeExceeded.into());
                 }
             }
             0x63 => {
                 // ARPL: Adjust RPL Field of Selector
 
                 // Not recognized in Real Mode
-                return Ok(self.fault(6, context.start_ip));
+                return Err(CpuFault::UndefinedOpcode.into());
             }
             0x68 => {
                 // 286: PUSH imm16

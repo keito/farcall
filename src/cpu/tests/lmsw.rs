@@ -1,5 +1,6 @@
 use super::super::{SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::CpuFault;
 use crate::cpu::tests::support::segment_caches as segments;
 use crate::cpu::tests::support::{registers, step};
 use crate::registers::Reg16;
@@ -305,8 +306,8 @@ fn i286_lmsw_at_nonzero_cpl_raises_gp_without_changing_state() {
                 assert!(
                     matches!(
                         result,
-                        CpuStepResult::Interrupt {
-                            vector: 13,
+                        CpuStepResult::Fault {
+                            fault: CpuFault::GeneralProtection(0),
                             restart_ip: 0x0100
                         }
                     ),
@@ -502,8 +503,8 @@ fn i286_lmsw_ffff_source_faults_before_reading_and_restarts_before_prefixes() {
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt {
-                        vector: 13,
+                    CpuStepResult::Fault {
+                        fault: CpuFault::GeneralProtection(0),
                         restart_ip: 0x0100
                     }
                 ));
@@ -527,15 +528,16 @@ fn i286_lmsw_boundary_fault_and_iret_preserve_msw_and_restart_ip() {
     memory[0x50400] = 0xCF; // IRET.
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt {
-            vector: 13,
+        CpuStepResult::Fault {
+            fault: CpuFault::GeneralProtection(0),
             restart_ip: 0x0100
         }
     ));
     let mut expected_memory = memory.clone();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
 
-    cpu.enter_interrupt(&mut memory, 13, 0x0100).unwrap();
+    cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), 0x0100)
+        .unwrap();
 
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),

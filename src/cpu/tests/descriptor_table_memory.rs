@@ -1,5 +1,6 @@
 use super::super::{SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::CpuFault;
 use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
@@ -119,8 +120,8 @@ fn check_permission_fault(cpu: &mut Cpu, memory: &mut [u8]) {
 
     assert!(matches!(
         cpu.step(memory).unwrap(),
-        CpuStepResult::Interrupt {
-            vector: 13,
+        CpuStepResult::Fault {
+            fault: CpuFault::GeneralProtection(0),
             restart_ip: START_IP
         }
     ));

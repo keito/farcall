@@ -1,4 +1,4 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuFault, CpuModel, CpuStepResult};
 use crate::cpu::tests::support::segment_caches as segments;
 use crate::registers::{Reg16, SegmentReg};
 
@@ -44,10 +44,10 @@ fn expect_ud(cpu: &mut Cpu, memory: &mut [u8]) -> u16 {
 
     let result = cpu.step(memory).expect("MOV CS must report a guest fault");
     let restart_ip = match result {
-        CpuStepResult::Interrupt { vector, restart_ip } => {
-            assert_eq!(vector, 6, "MOV CS raises #UD, not a protection fault");
-            restart_ip
-        }
+        CpuStepResult::Fault {
+            fault: CpuFault::UndefinedOpcode,
+            restart_ip,
+        } => restart_ip,
         _ => panic!("MOV CS must raise exception 6 instead of executing"),
     };
 
@@ -125,7 +125,8 @@ fn i286_mov_cs_ud_frame_and_iret_preserve_the_prefixed_instruction_start() {
             let [fl, fh] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800].copy_from_slice(&[lo, hi, 0x00, 0x10, fl, fh]);
 
-            cpu.enter_interrupt(&mut memory, 6, restart_ip).unwrap();
+            cpu.enter_fault(&mut memory, CpuFault::UndefinedOpcode, restart_ip)
+                .unwrap();
 
             assert_eq!(
                 (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),

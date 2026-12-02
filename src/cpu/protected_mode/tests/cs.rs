@@ -248,8 +248,8 @@ fn protected_far_jump_beyond_the_destination_limit_faults_before_loading_cs() {
 
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt {
-                vector: 13,
+            CpuStepResult::Fault {
+                fault: CpuFault::GeneralProtection(0),
                 restart_ip: 0x0100
             }
         ));
@@ -361,7 +361,7 @@ fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state
                     "a not-present destination must report a guest exception, not a host error",
                 );
                 assert!(
-                    matches!(result, CpuStepResult::Interrupt { vector: 11, restart_ip } if restart_ip == start_ip),
+                    matches!(result, CpuStepResult::Fault { fault: CpuFault::SegmentNotPresent(0x0008), restart_ip } if restart_ip == start_ip),
                     "{encoding:?}, RPL={rpl}, start={start_ip:04X}: expected exception 11 at the first prefix"
                 );
 

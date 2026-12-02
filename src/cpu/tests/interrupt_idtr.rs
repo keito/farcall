@@ -1,4 +1,4 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
 use crate::cpu::tests::support::step;
 use crate::registers::SegmentReg;
 
@@ -314,17 +314,18 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
     let saved_system = system_registers(&cpu);
     let mut expected_memory = memory.clone();
 
-    assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt { vector: 6, .. }
-    ));
+    let CpuStepResult::Fault { fault, restart_ip } = cpu.step(&mut memory).unwrap() else {
+        panic!("expected an undefined-opcode fault")
+    };
+    assert!(matches!(fault, CpuFault::UndefinedOpcode));
+    assert_eq!(restart_ip, 0x0100);
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
         (0x1000, 0x0100, 0x0800)
     );
     assert_eq!(cpu.flags, 0x0ED7);
     assert!(memory == expected_memory);
-    cpu.enter_interrupt(&mut memory, 6, cpu.ip).unwrap();
+    cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0E]);
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),

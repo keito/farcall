@@ -1,4 +1,4 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
 use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
@@ -103,7 +103,10 @@ fn div_word_zero_divisor_and_oversized_quotient_report_interrupt_zero() {
 
             assert!(matches!(
                 cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Interrupt { vector: 0, .. }
+                CpuStepResult::Fault {
+                    fault: CpuFault::DivideError,
+                    ..
+                }
             ));
 
             // On an 8086 divide error, quotient/remainder are undefined.
@@ -134,7 +137,10 @@ fn div_dx_reports_zero_divisor_or_overflow_instead_of_using_a_modified_dx() {
         // With nonzero DX, (DX * 65536 + AX) / DX is at least 65536.
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),
-            CpuStepResult::Interrupt { vector: 0, .. }
+            CpuStepResult::Fault {
+                fault: CpuFault::DivideError,
+                ..
+            }
         ));
         assert_eq!(cpu.ip, 2);
         assert_eq!(memory, [0xF7, 0xF2]);
@@ -360,7 +366,10 @@ fn idiv_zero_divisors_and_signed_overflow_report_interrupt_zero_without_panickin
             assert!(
                 matches!(
                     cpu.step(&mut memory).unwrap(),
-                    CpuStepResult::Interrupt { vector: 0, .. }
+                    CpuStepResult::Fault {
+                        fault: CpuFault::DivideError,
+                        ..
+                    }
                 ),
                 "opcode={opcode:02X}, {dx:04X}:{ax:04X} / {divisor:04X}"
             );
@@ -531,7 +540,7 @@ fn check_idiv_quotient_limit(
                 }
                 None => {
                     assert!(
-                        matches!(result, CpuStepResult::Interrupt { vector: 0, restart_ip } if restart_ip == start_ip),
+                        matches!(result, CpuStepResult::Fault { fault: CpuFault::DivideError, restart_ip } if restart_ip == start_ip),
                         "{context}: quotient overflow must report #DE"
                     );
                     assert_eq!(

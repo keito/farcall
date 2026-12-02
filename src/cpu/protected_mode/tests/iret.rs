@@ -245,7 +245,7 @@ fn assert_guest_fault(fixture: &mut Fixture, vector: u8) {
     let memory = fixture.memory.clone();
     assert!(
         matches!(fixture.cpu.step(&mut fixture.memory).unwrap(),
-        CpuStepResult::Interrupt { vector: actual, restart_ip } if actual == vector && restart_ip == before.ip),
+        CpuStepResult::Fault { fault, restart_ip } if fault.vector() == vector && restart_ip == before.ip),
         "expected exception {vector}, restarting at the first prefix"
     );
     assert_eq!(Snapshot::new(&fixture.cpu), before);

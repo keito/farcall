@@ -397,6 +397,10 @@ impl Machine {
         let result = self.cpu.step(&mut self.memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
+            CpuStepResult::Fault { fault, restart_ip } => {
+                self.cpu.enter_fault(&mut self.memory, fault, restart_ip)?;
+                Ok(MachineStepResult::Continue)
+            }
             CpuStepResult::Interrupt { vector, restart_ip } => {
                 if self.verbosity > 0 {
                     eprintln!("\x1b[1;91mInterrupt {vector:X}h\x1b[0m");
