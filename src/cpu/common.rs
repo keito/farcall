@@ -924,30 +924,23 @@ impl Cpu {
                 self.print_instruction(&format_args!("ret"));
                 self.ip = self.pop_from_stack(memory)?;
             }
-            0xC4 => {
-                // LES: Load a far pointer into ES and a reg16
+            0xC4 | 0xC5 => {
+                // C4: LES: Load a far pointer into ES and a reg16
+                // C5: LDS: Load a far pointer into DS and a reg16
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
+                let RegisterOrMemoryOperand::Memory(operand_seg_reg, mem_addr) = rm else {
                     return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                 };
                 let dest_reg = Reg16::try_from(parsed.reg_field)?;
-                self.print_instruction(&format_args!("les {}, {}", dest_reg, rm));
-                let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
-                self.load_segment_reg(memory, SegmentReg::Es, pointer.segment)?;
-                self.set_reg(dest_reg, pointer.offset);
-            }
-            0xC5 => {
-                // LDS: Load a far pointer into DS and a reg16
-                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
-                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                let RegisterOrMemoryOperand::Memory(seg_reg, mem_addr) = rm else {
-                    return Err(CpuError::UnsupportedRmField(parsed.rm_field));
+                let (mnemonic, dest_segment) = match opcode {
+                    0xC4 => ("les", SegmentReg::Es),
+                    0xC5 => ("lds", SegmentReg::Ds),
+                    _ => unreachable!(),
                 };
-                let dest_reg = Reg16::try_from(parsed.reg_field)?;
-                self.print_instruction(&format_args!("lds {}, {}", dest_reg, rm));
-                let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
-                self.load_segment_reg(memory, SegmentReg::Ds, pointer.segment)?;
+                self.print_instruction(&format_args!("{} {}, {}", mnemonic, dest_reg, rm));
+                let pointer = self.read_far_pointer(memory, operand_seg_reg, mem_addr)?;
+                self.load_segment_reg(memory, dest_segment, pointer.segment)?;
                 self.set_reg(dest_reg, pointer.offset);
             }
             // MOV r/m8, imm8
