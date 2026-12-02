@@ -508,6 +508,14 @@ impl Cpu {
         Ok(value)
     }
 
+    fn segment_limit_fault(&self, segment: SegmentReg) -> CpuFault {
+        if self.is_protected_mode() && matches!(segment, SegmentReg::Ss) {
+            CpuFault::StackSegment(0)
+        } else {
+            CpuFault::GeneralProtection(0)
+        }
+    }
+
     fn resolve_segment_descriptor(
         &self,
         access: MemoryAccess,
@@ -530,7 +538,7 @@ impl Cpu {
             // Reject words that cross the boundary at 0xFFFF
             let last_offset = u32::from(offset) + size as u32 - 1;
             if last_offset > 0xFFFF {
-                return Err(CpuFault::GeneralProtection(0).into());
+                return Err(self.segment_limit_fault(segment).into());
             }
 
             // Limit and permission checks
@@ -540,7 +548,7 @@ impl Cpu {
                 last_offset <= u32::from(cache.limit)
             };
             if !within_limit {
-                return Err(CpuFault::GeneralProtection(0).into());
+                return Err(self.segment_limit_fault(segment).into());
             }
 
             if !cache.can_access(access) {

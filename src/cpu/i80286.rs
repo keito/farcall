@@ -98,11 +98,6 @@ impl Cpu {
                             RegisterOrMemoryOperand::Register(_) => {
                                 return Err(CpuFault::UndefinedOpcode.into());
                             }
-                            // Should we allow offset > 0xFFFA, which would also overflow?
-                            // 386 docs say no, 286 only mentions 0xFFFF
-                            RegisterOrMemoryOperand::Memory(_, 0xFFFF) => {
-                                return Err(CpuFault::GeneralProtection(0).into());
-                            }
                             RegisterOrMemoryOperand::Memory(segment, offset) => {
                                 let access = match parsed.reg_field {
                                     0 | 1 => MemoryAccess::Write,
@@ -267,7 +262,7 @@ impl Cpu {
 
                 // All two words must fit be below 0FFDh in real mode
                 if offset >= 0xFFFD {
-                    return Err(CpuFault::GeneralProtection(0).into());
+                    return Err(self.segment_limit_fault(segment).into());
                 }
 
                 let lower_word =

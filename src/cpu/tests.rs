@@ -44,6 +44,7 @@ mod return_aliases;
 mod scas;
 mod segment_boundary;
 mod segment_descriptor;
+mod segment_limit_faults;
 mod segment_override;
 mod segment_state;
 mod shift_counts;

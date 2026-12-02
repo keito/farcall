@@ -1572,7 +1572,7 @@ impl Cpu {
         } else {
             offset_addr
                 .checked_add(2)
-                .ok_or_else(|| CpuFault::GeneralProtection(0))?
+                .ok_or_else(|| self.segment_limit_fault(segment_reg))?
         };
         let segment = self.read_memory(memory, MemoryAccess::Read, segment_reg, second_offset)?;
         Ok(FarPointer { segment, offset })
