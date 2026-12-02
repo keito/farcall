@@ -433,47 +433,15 @@ impl Cpu {
                 self.write_operand(memory, &rm, first_value)?;
             }
             // MOVs
-            0x88 => {
-                // Mov reg8/mem8, reg8
-                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
-                let parsed = parse_mod_rm(operand);
-                let reg = Reg8::try_from(parsed.reg_field)?;
-                let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
-
-                self.print_instruction(&format_args!("mov {}, {}", rm, reg));
-
-                let value = self.reg(reg);
-                self.write_operand(memory, &rm, value)?;
+            0x88 | 0x8A => {
+                // 0x88: Mov reg8/mem8, reg8
+                // 0x8A: MOV REG8, R/M8
+                self.mov_reg_rm::<Reg8>(memory, opcode, segment_override)?;
             }
-            0x89 => {
-                // mov reg16/mem16, reg16
-                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
-                let parsed = parse_mod_rm(operand);
-                let reg = Reg16::try_from(parsed.reg_field)?;
-                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                self.print_instruction(&format_args!("mov {}, {}", rm, reg));
-                let value = self.reg(reg);
-                self.write_operand(memory, &rm, value)?;
-            }
-            0x8A => {
-                // MOV REG8, R/M8
-                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
-                let parsed = parse_mod_rm(operand);
-                let reg = Reg8::try_from(parsed.reg_field)?;
-                let rm = self.decode_rm_operand::<Reg8>(memory, &parsed, segment_override)?;
-                self.print_instruction(&format_args!("mov {}, {}", reg, rm));
-                let value = self.read_operand(memory, &rm)?;
-                self.set_reg(reg, value);
-            }
-            0x8B => {
-                // MOV REG16, R/M16
-                let operand = self.fetch_next_byte_and_advance_ip(memory)?;
-                let parsed = parse_mod_rm(operand);
-                let reg = Reg16::try_from(parsed.reg_field)?;
-                let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
-                self.print_instruction(&format_args!("mov {}, {}", reg, rm));
-                let value = self.read_operand(memory, &rm)?;
-                self.set_reg(reg, value);
+            0x89 | 0x8B => {
+                // 0x89: mov reg16/mem16, reg16
+                // 0x8B: MOV REG16, R/M16
+                self.mov_reg_rm::<Reg16>(memory, opcode, segment_override)?;
             }
             0x8C => {
                 // MOV r/m16, segment register
