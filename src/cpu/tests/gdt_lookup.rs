@@ -33,7 +33,7 @@ fn setup(base: u32, limit: u16) -> Cpu {
 
 fn check_lookup(cpu: &Cpu, memory: &[u8], selector: u16, expected: (u32, u16, u8)) {
     let descriptor = cpu
-        .lookup_gdt_descriptor(memory, selector)
+        .lookup_segment_descriptor(memory, selector)
         .unwrap_or_else(|error| panic!("selector={selector:04X}: {error}"))
         .unwrap_or_else(|| panic!("selector={selector:04X}: unexpectedly null"));
     assert_eq!(
@@ -51,7 +51,10 @@ fn gdt_lookup_all_null_selectors_return_none_without_table_or_memory_access() {
         for limit in [0, 0xFFFF] {
             // Reading this base would hit the temporary addressing guard.
             let cpu = setup(0xFFFFFF, limit);
-            assert!(matches!(cpu.lookup_gdt_descriptor(&[], selector), Ok(None)));
+            assert!(matches!(
+                cpu.lookup_segment_descriptor(&[], selector),
+                Ok(None)
+            ));
         }
     }
 }
@@ -102,7 +105,7 @@ fn gdt_lookup_inclusive_limit_requires_all_eight_descriptor_bytes() {
             check_lookup(&cpu, &memory, selector, (0xABCDEF, 0x1234, 0x92));
             for missing in 1..=8 {
                 let cpu = setup(0x20000, last_byte - missing);
-                match cpu.lookup_gdt_descriptor(&memory, selector) {
+                match cpu.lookup_segment_descriptor(&memory, selector) {
                     Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
                         assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
                     }
@@ -124,7 +127,7 @@ fn gdt_lookup_table_limit_error_precedes_physical_address_and_host_memory_checks
         (0xFFFB, 0xFFFE),
     ] {
         let cpu = setup(0xFFFFFF, limit);
-        match cpu.lookup_gdt_descriptor(&[], selector) {
+        match cpu.lookup_segment_descriptor(&[], selector) {
             Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
                 assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
             }
@@ -145,7 +148,7 @@ fn gdt_lookup_truncated_valid_entry_returns_host_memory_error() {
         memory[0x20008..].copy_from_slice(&DESCRIPTOR[..available]);
         assert!(
             matches!(
-                cpu.lookup_gdt_descriptor(&memory, 0x000B),
+                cpu.lookup_segment_descriptor(&memory, 0x000B),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ),
             "available={available}: require a complete eight-byte source"
@@ -205,7 +208,7 @@ fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
         (0x1000, 0x0105, 0x0800)
     );
     assert!(matches!(
-        cpu.lookup_gdt_descriptor(&memory, 0x0010),
+        cpu.lookup_segment_descriptor(&memory, 0x0010),
         Err(CpuError::Fault(CpuFault::GeneralProtection(0x0010)))
     ));
 }

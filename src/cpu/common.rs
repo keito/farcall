@@ -1637,7 +1637,11 @@ impl Cpu {
                 let state = if let Some(descriptor) = self.validate_ds_es_load(memory, value)? {
                     // Set accessed bit in the in-memory copy of the descriptor
                     let base = if value & 0x4 != 0 {
-                        unimplemented!("use self.ldtr.base")
+                        self.ldtr
+                            .cache
+                            .as_ref()
+                            .ok_or(CpuFault::GeneralProtection(0))?
+                            .base
                     } else {
                         self.gdtr.base
                     };

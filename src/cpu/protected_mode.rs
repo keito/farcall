@@ -63,7 +63,7 @@ impl SegmentDescriptor {
 }
 
 impl Cpu {
-    pub(crate) fn lookup_gdt_descriptor(
+    pub(crate) fn lookup_segment_descriptor(
         &self,
         memory: &[u8],
         selector: u16,
@@ -74,17 +74,24 @@ impl Cpu {
         }
 
         // Read TI bit
-        if selector & 0x0004 != 0 {
-            panic!("LDT not implemented");
-        }
+        let (base, limit) = if selector & 0x0004 != 0 {
+            let cache = self
+                .ldtr
+                .cache
+                .as_ref()
+                .ok_or(CpuFault::GeneralProtection(selector & 0xFFFC))?;
+            (cache.base, cache.limit)
+        } else {
+            (self.gdtr.base, self.gdtr.limit)
+        };
 
         // Read index
         let offset = selector & 0xFFF8;
-        if offset + 7 > self.gdtr.limit {
+        if offset + 7 > limit {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
         }
 
-        let address = self.gdtr.base + u32::from(offset);
+        let address = base + u32::from(offset);
         // TODO: Remove this once we stop wrapping at 20 bits in PhysAddr
         if address + 7 > 0xFFFFF {
             panic!("20-bit oops");
@@ -107,7 +114,7 @@ impl Cpu {
         selector: u16,
         offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Err(CpuFault::GeneralProtection(0).into());
         };
 
@@ -146,7 +153,7 @@ impl Cpu {
         memory: &[u8],
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Ok(None);
         };
 
@@ -182,7 +189,7 @@ impl Cpu {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Ok(None);
         };
 
@@ -208,7 +215,7 @@ impl Cpu {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
         }
 
-        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+        let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
             return Err(CpuFault::GeneralProtection(0).into());
         };
 
