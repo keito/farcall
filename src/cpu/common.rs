@@ -1206,22 +1206,7 @@ impl Cpu {
                 let offset = self.fetch_next_word_and_advance_ip(memory)?;
                 let segment = self.fetch_next_word_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("jmp {:04X}h:{:04X}h", segment, offset));
-
-                match self.model {
-                    CpuModel::I80286 if self.is_protected_mode() => {
-                        let descriptor = self.validate_far_jump_target(memory, segment, offset)?;
-                        // Preserve the CPL in the RPL bits (2 least significant bits)
-                        self.cs = SegmentState::from_descriptor(
-                            (segment & 0xFFFC) | self.cpl as u16,
-                            descriptor,
-                        );
-                    }
-                    CpuModel::I8088 | CpuModel::I80286 => {
-                        self.set_real_mode_segment(SegmentReg::Cs, segment);
-                    }
-                }
-
-                self.ip = offset;
+                self.jump_far(memory, FarPointer { offset, segment })?;
             }
             // JMP
             0xEB => {
@@ -1567,14 +1552,11 @@ impl Cpu {
                             return Err(CpuError::UnsupportedRmField(parsed.rm_field));
                         };
                         let pointer = self.read_far_pointer(memory, seg_reg, mem_addr)?;
-                        let target_ip = pointer.offset;
-                        let target_cs = pointer.segment;
                         self.print_instruction(&format_args!(
                             "jmp far {:04X}h:{:04X}h",
-                            target_cs, target_ip
+                            pointer.segment, pointer.offset
                         ));
-                        self.ip = target_ip;
-                        self.set_real_mode_segment(SegmentReg::Cs, target_cs);
+                        self.jump_far(memory, pointer)?;
                     }
                     0b110 | 0b111 => {
                         // PUSH r/m16
@@ -1671,6 +1653,20 @@ impl Cpu {
             return Err(CpuFault::StackSegment(0));
         }
 
+        Ok(())
+    }
+
+    fn jump_far(&mut self, memory: &[u8], target: FarPointer) -> Result<(), CpuError> {
+        let FarPointer { offset, segment } = target;
+        if self.is_protected_mode() {
+            let descriptor = self.validate_far_jump_target(memory, segment, offset)?;
+            // Preserve the CPL in the RPL bits (2 least significant bits)
+            self.cs =
+                SegmentState::from_descriptor((segment & 0xFFFC) | self.cpl as u16, descriptor);
+        } else {
+            self.set_real_mode_segment(SegmentReg::Cs, segment);
+        }
+        self.ip = offset;
         Ok(())
     }
 }

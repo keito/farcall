@@ -47,6 +47,42 @@ fn registers(cpu: &Cpu) -> [u16; 8] {
     ]
 }
 
+#[derive(Clone, Copy, Debug)]
+enum FarJumpEncoding {
+    Immediate,
+    Indirect,
+}
+
+impl FarJumpEncoding {
+    fn instruction_len(self) -> usize {
+        match self {
+            Self::Immediate => 5,
+            Self::Indirect => 4,
+        }
+    }
+
+    fn install(self, cpu: &Cpu, memory: &mut [u8], selector: u16, offset: u16, prefixes: &[u8]) {
+        let mut instruction = prefixes.to_vec();
+        match self {
+            Self::Immediate => {
+                instruction.push(0xEA);
+                instruction.extend_from_slice(&offset.to_le_bytes());
+                instruction.extend_from_slice(&selector.to_le_bytes());
+            }
+            Self::Indirect => {
+                // FF /5, mod=00, r/m=110: JMP FAR [DS:0200]. The pointer
+                // lives in the source segment, separate from the destination.
+                instruction.extend_from_slice(&[0xFF, 0x2E, 0x00, 0x02]);
+                let pointer = cpu.ds.cache.as_ref().unwrap().base as usize + 0x0200;
+                memory[pointer..pointer + 2].copy_from_slice(&offset.to_le_bytes());
+                memory[pointer + 2..pointer + 4].copy_from_slice(&selector.to_le_bytes());
+            }
+        }
+        let start = cpu.cs.cache.as_ref().unwrap().base as usize + usize::from(cpu.ip);
+        memory[start..start + instruction.len()].copy_from_slice(&instruction);
+    }
+}
+
 #[test]
 fn cs_nonconforming_code_requires_equal_dpl_cpl_and_rpl_no_greater_than_cpl() {
     for kind in [0x18, 0x19, 0x1A, 0x1B] {
@@ -174,158 +210,173 @@ fn cs_destination_offset_accepts_the_inclusive_limit_and_rejects_the_next_byte()
 
 #[test]
 fn protected_far_jump_installs_the_destination_cs_descriptor_and_fetches_from_it() {
-    let (mut cpu, mut memory) = setup(0x9B); // Accessed already set: isolate loading CS.
-    memory[0x10100..0x10105].copy_from_slice(&[0xEA, 0x20, 0x00, 0x08, 0x00]);
-    memory[0x30023..0x30026].copy_from_slice(&[0xB8, 0xEF, 0xBE]); // MOV AX,BEEF at new CS:0020.
-    let original_memory = memory.clone();
+    for encoding in [FarJumpEncoding::Immediate, FarJumpEncoding::Indirect] {
+        let (mut cpu, mut memory) = setup(0x9B); // Accessed already set: isolate loading CS.
+        encoding.install(&cpu, &mut memory, 0x0008, 0x0020, &[]);
+        memory[0x30023..0x30026].copy_from_slice(&[0xB8, 0xEF, 0xBE]); // MOV AX,BEEF at new CS:0020.
+        let original_memory = memory.clone();
 
-    assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Continue
-    ));
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Continue
+        ));
 
-    assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x0008, 0x0020));
-    let cache = cpu.cs.cache.as_ref().unwrap();
-    assert_eq!(
-        (cache.base, cache.limit, cache.access),
-        (0x30003, 0x1234, 0x9B)
-    );
-    assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Continue
-    ));
-    assert_eq!(cpu.ax, 0xBEEF);
-    assert_eq!(cpu.ip, 0x0023);
-    assert_eq!(cpu.flags, 0x0FD7);
-    assert_eq!(cpu.sp, 0x0800);
-    assert!(memory == original_memory);
+        assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x0008, 0x0020));
+        let cache = cpu.cs.cache.as_ref().unwrap();
+        assert_eq!(
+            (cache.base, cache.limit, cache.access),
+            (0x30003, 0x1234, 0x9B)
+        );
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Continue
+        ));
+        assert_eq!(cpu.ax, 0xBEEF);
+        assert_eq!(cpu.ip, 0x0023);
+        assert_eq!(cpu.flags, 0x0FD7);
+        assert_eq!(cpu.sp, 0x0800);
+        assert!(memory == original_memory);
+    }
 }
 
 #[test]
 fn protected_far_jump_beyond_the_destination_limit_faults_before_loading_cs() {
-    let (mut cpu, mut memory) = setup(0x9B);
-    memory[0x10100..0x10105].copy_from_slice(&[0xEA, 0x35, 0x12, 0x08, 0x00]);
-    let original_memory = memory.clone();
+    for encoding in [FarJumpEncoding::Immediate, FarJumpEncoding::Indirect] {
+        let (mut cpu, mut memory) = setup(0x9B);
+        encoding.install(&cpu, &mut memory, 0x0008, 0x1235, &[]);
+        let original_memory = memory.clone();
 
-    assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
-        CpuStepResult::Interrupt {
-            vector: 13,
-            restart_ip: 0x0100
-        }
-    ));
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Interrupt {
+                vector: 13,
+                restart_ip: 0x0100
+            }
+        ));
 
-    assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x1000, 0x0100));
-    let cache = cpu.cs.cache.as_ref().unwrap();
-    assert_eq!(
-        (cache.base, cache.limit, cache.access),
-        (0x10000, 0xFFFF, 0x93)
-    );
-    assert_eq!(cpu.flags, 0x0FD7);
-    assert_eq!(cpu.sp, 0x0800);
-    assert!(memory == original_memory);
+        assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x1000, 0x0100));
+        let cache = cpu.cs.cache.as_ref().unwrap();
+        assert_eq!(
+            (cache.base, cache.limit, cache.access),
+            (0x10000, 0xFFFF, 0x93)
+        );
+        assert_eq!(cpu.flags, 0x0FD7);
+        assert_eq!(cpu.sp, 0x0800);
+        assert!(memory == original_memory);
+    }
 }
 
 #[test]
 fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
-    // Direct jumps to code segments preserve CPL, including conforming code
-    // whose DPL or selector RPL differs from CPL. Intel PRM, PDF page 145:
-    // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=145
-    // Accessed bits are already set so this isolates the CS load.
-    for (cpl, access) in [(3u16, 0xFBu8), (3, 0x9F), (0, 0x9F)] {
-        for rpl in 0..=3u16 {
-            let (mut cpu, mut memory) = setup(access);
-            cpu.cpl = cpl as u8;
-            cpu.cs = SegmentState::from_descriptor(
-                0x0018 | cpl,
-                SegmentDescriptor {
-                    base: 0x10000,
-                    limit: 0xFFFF,
-                    access: 0x9B | ((cpl as u8) << 5),
-                },
-            );
-            let selector = 0x0008 | rpl;
-            memory[0x10100..0x10105].copy_from_slice(&[0xEA, 0x20, 0x00, selector as u8, 0x00]);
-            memory[0x30023..0x30026].copy_from_slice(&[0xB8, 0xEF, 0xBE]);
-            let saved_registers = registers(&cpu);
-            let mut expected_segments = segments(&cpu);
-            expected_segments[0] = (0x0008 | cpl, Some((0x30003, 0x1234, access)));
-            let original_memory = memory.clone();
+    for encoding in [FarJumpEncoding::Immediate, FarJumpEncoding::Indirect] {
+        // Direct jumps to code segments preserve CPL, including conforming code
+        // whose DPL or selector RPL differs from CPL. Intel PRM, PDF page 145:
+        // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=145
+        // Accessed bits are already set so this isolates the CS load.
+        for (cpl, access) in [(3u16, 0xFBu8), (3, 0x9F), (0, 0x9F)] {
+            for rpl in 0..=3u16 {
+                let (mut cpu, mut memory) = setup(access);
+                cpu.cpl = cpl as u8;
+                cpu.cs = SegmentState::from_descriptor(
+                    0x0018 | cpl,
+                    SegmentDescriptor {
+                        base: 0x10000,
+                        limit: 0xFFFF,
+                        access: 0x9B | ((cpl as u8) << 5),
+                    },
+                );
+                let selector = 0x0008 | rpl;
+                encoding.install(&cpu, &mut memory, selector, 0x0020, &[]);
+                memory[0x30023..0x30026].copy_from_slice(&[0xB8, 0xEF, 0xBE]);
+                let saved_registers = registers(&cpu);
+                let mut expected_segments = segments(&cpu);
+                expected_segments[0] = (0x0008 | cpl, Some((0x30003, 0x1234, access)));
+                let original_memory = memory.clone();
 
-            assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Continue
-            ));
+                assert!(matches!(
+                    cpu.step(&mut memory).unwrap(),
+                    CpuStepResult::Continue
+                ));
 
-            assert_eq!(
-                cpu.segment_reg(SegmentReg::Cs),
-                0x0008 | cpl,
-                "CPL={cpl}, RPL={rpl}, access={access:02X}: stamp CS with the unchanged CPL"
-            );
-            assert_eq!(u16::from(cpu.cpl), cpl);
-            assert_eq!(cpu.ip, 0x0020);
-            assert_eq!(registers(&cpu), saved_registers);
-            assert_eq!(segments(&cpu), expected_segments);
+                assert_eq!(
+                    cpu.segment_reg(SegmentReg::Cs),
+                    0x0008 | cpl,
+                    "{encoding:?}, CPL={cpl}, RPL={rpl}, access={access:02X}: stamp CS with the unchanged CPL"
+                );
+                assert_eq!(u16::from(cpu.cpl), cpl);
+                assert_eq!(cpu.ip, 0x0020);
+                assert_eq!(registers(&cpu), saved_registers);
+                assert_eq!(segments(&cpu), expected_segments);
 
-            assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
-                CpuStepResult::Continue
-            ));
-            let mut expected_registers = saved_registers;
-            expected_registers[0] = 0xBEEF;
-            assert_eq!(registers(&cpu), expected_registers);
-            assert_eq!(segments(&cpu), expected_segments);
-            assert_eq!(cpu.ip, 0x0023);
-            assert_eq!(cpu.flags, 0x0FD7);
-            assert_eq!(cpu.msw, 0xFFFF);
-            assert!(memory == original_memory);
+                assert!(matches!(
+                    cpu.step(&mut memory).unwrap(),
+                    CpuStepResult::Continue
+                ));
+                let mut expected_registers = saved_registers;
+                expected_registers[0] = 0xBEEF;
+                assert_eq!(registers(&cpu), expected_registers);
+                assert_eq!(segments(&cpu), expected_segments);
+                assert_eq!(cpu.ip, 0x0023);
+                assert_eq!(cpu.flags, 0x0FD7);
+                assert_eq!(cpu.msw, 0xFFFF);
+                assert!(memory == original_memory);
+            }
         }
     }
 }
 
 #[test]
 fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state() {
-    // Test the step-level event contract. Protected-mode IDT gate delivery
-    // and pushing the selector error code are separate from this regression.
-    for rpl in 0..=3u8 {
-        let instruction = [0x26, 0x3E, 0xEA, 0x20, 0x00, 0x08 | rpl, 0x00];
-        for start_ip in [0x0100, 0xFFF9] {
-            let (mut cpu, mut memory) = setup(0x7B); // DPL=3 code, P=0.
-            cpu.cpl = 3;
-            cpu.cs = SegmentState::from_descriptor(
-                0x001B,
-                SegmentDescriptor {
-                    base: 0x10000,
-                    limit: 0xFFFF,
-                    access: 0xFB,
-                },
-            );
-            cpu.ip = start_ip;
-            let start = 0x10000 + usize::from(start_ip);
-            memory[start..start + instruction.len()].copy_from_slice(&instruction);
-            let saved_registers = registers(&cpu);
-            let saved_segments = segments(&cpu);
-            let original_memory = memory.clone();
+    for encoding in [FarJumpEncoding::Immediate, FarJumpEncoding::Indirect] {
+        // Test the step-level event contract. Protected-mode IDT gate delivery
+        // and pushing the selector error code are separate from this regression.
+        for rpl in 0..=3u8 {
+            let prefixes = [0x26, 0x3E];
+            // Both encodings finish at offset FFFF, despite their different lengths.
+            let boundary_ip = (0x10000 - prefixes.len() - encoding.instruction_len()) as u16;
+            for start_ip in [0x0100, boundary_ip] {
+                let (mut cpu, mut memory) = setup(0x7B); // DPL=3 code, P=0.
+                cpu.cpl = 3;
+                cpu.cs = SegmentState::from_descriptor(
+                    0x001B,
+                    SegmentDescriptor {
+                        base: 0x10000,
+                        limit: 0xFFFF,
+                        access: 0xFB,
+                    },
+                );
+                cpu.ip = start_ip;
+                encoding.install(
+                    &cpu,
+                    &mut memory,
+                    0x0008 | u16::from(rpl),
+                    0x0020,
+                    &prefixes,
+                );
+                let saved_registers = registers(&cpu);
+                let saved_segments = segments(&cpu);
+                let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect(
-                "a not-present destination must report a guest exception, not a host error",
-            );
-            assert!(
-                matches!(result, CpuStepResult::Interrupt { vector: 11, restart_ip } if restart_ip == start_ip),
-                "RPL={rpl}, start={start_ip:04X}: expected exception 11 at the first prefix"
-            );
+                let result = cpu.step(&mut memory).expect(
+                    "a not-present destination must report a guest exception, not a host error",
+                );
+                assert!(
+                    matches!(result, CpuStepResult::Interrupt { vector: 11, restart_ip } if restart_ip == start_ip),
+                    "{encoding:?}, RPL={rpl}, start={start_ip:04X}: expected exception 11 at the first prefix"
+                );
 
-            assert_eq!(cpu.ip, start_ip);
-            assert_eq!(registers(&cpu), saved_registers);
-            assert_eq!(segments(&cpu), saved_segments);
-            assert_eq!(cpu.flags, 0x0FD7);
-            assert_eq!(cpu.msw, 0xFFFF);
-            assert_eq!(cpu.cpl, 3);
-            assert!(!cpu.halted);
-            assert!(
-                memory == original_memory,
-                "reporting the event must not push a frame"
-            );
+                assert_eq!(cpu.ip, start_ip);
+                assert_eq!(registers(&cpu), saved_registers);
+                assert_eq!(segments(&cpu), saved_segments);
+                assert_eq!(cpu.flags, 0x0FD7);
+                assert_eq!(cpu.msw, 0xFFFF);
+                assert_eq!(cpu.cpl, 3);
+                assert!(!cpu.halted);
+                assert!(
+                    memory == original_memory,
+                    "reporting the event must not push a frame"
+                );
+            }
         }
     }
 }
