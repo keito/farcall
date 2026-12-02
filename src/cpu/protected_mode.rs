@@ -171,6 +171,32 @@ impl Cpu {
 
         Ok(Some(descriptor))
     }
+
+    pub(crate) fn validate_ldt_load(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<Option<SegmentDescriptor>, CpuError> {
+        if (selector & 0x4) != 0 {
+            // Reject TI = 1
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        let Some(descriptor) = self.lookup_gdt_descriptor(memory, selector)? else {
+            return Ok(None);
+        };
+
+        // Require an LDT system descriptor
+        if descriptor.access & 0x1F != 0x02 {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC))?;
+        }
+
+        Ok(Some(descriptor))
+    }
 }
 
 #[cfg(test)]

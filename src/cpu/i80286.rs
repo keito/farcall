@@ -1,5 +1,5 @@
 use crate::{
-    cpu::{CpuFault, MemoryAccess},
+    cpu::{CpuFault, MemoryAccess, SegmentState},
     memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
@@ -18,6 +18,41 @@ impl Cpu {
     ) -> Result<CpuStepResult, CpuError> {
         let second_opcode = self.fetch_next_byte_and_advance_ip(memory)?;
         match second_opcode {
+            0x00 => {
+                let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
+                match parsed.reg_field {
+                    2 => {
+                        // /2: LLDT r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+                        self.print_instruction(&format_args!("lldt {}", rm));
+
+                        // Require PE
+                        if !self.is_protected_mode() {
+                            return Err(CpuFault::UndefinedOpcode.into());
+                        }
+
+                        // Require ring 0
+                        if self.cpl != 0 {
+                            return Err(CpuFault::GeneralProtection(0).into());
+                        }
+
+                        let selector = self.read_operand(memory, &rm)?;
+                        let state =
+                            if let Some(descriptor) = self.validate_ldt_load(memory, selector)? {
+                                SegmentState::from_protected_mode_descriptor(selector, descriptor)
+                            } else {
+                                SegmentState::from_null_segment(selector)
+                            };
+
+                        self.ldtr = state;
+                    }
+                    _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
+                }
+            }
             0x01 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 match parsed.reg_field {

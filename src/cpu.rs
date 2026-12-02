@@ -34,6 +34,7 @@ pub(crate) struct Cpu {
     pub(crate) msw: u16,
     pub(crate) cpl: u8,
     pub(crate) gdtr: DescriptorTableRegister,
+    pub(crate) ldtr: SegmentState,
     pub(crate) idtr: DescriptorTableRegister,
     pub(crate) flags: u16,
     pub(crate) halted: bool,
@@ -190,6 +191,7 @@ impl Cpu {
             msw: 0xFFF0,
             cpl: 0,
             gdtr: DescriptorTableRegister { base: 0, limit: 0 },
+            ldtr: SegmentState::from_null_segment(0),
             idtr: DescriptorTableRegister {
                 base: 0,
                 limit: 0x03FF,
