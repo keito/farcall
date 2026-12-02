@@ -93,11 +93,17 @@ impl Cpu {
                 self.print_instruction(&format_args!("push es"));
                 self.push_onto_stack(memory, self.segment_reg(SegmentReg::Es))?;
             }
-            0x07 => {
-                // POP ES
-                self.print_instruction(&format_args!("pop es"));
-                let value = self.pop_from_stack(memory)?;
-                self.set_real_mode_segment(SegmentReg::Es, value);
+            0x07 | 0x17 | 0x1F => {
+                // POP {ES, SS, DS}
+                let reg = match opcode {
+                    0x07 => SegmentReg::Es,
+                    0x17 => SegmentReg::Ss,
+                    0x1F => SegmentReg::Ds,
+                    _ => unreachable!(),
+                };
+                self.print_instruction(&format_args!("pop {}", reg));
+                self.pop_segment_reg(memory, reg)?;
+                // TODO: For POP SS, delay interrupt recognition until after next instruction
             }
             0x0E => {
                 // PUSH CS
@@ -109,23 +115,10 @@ impl Cpu {
                 self.print_instruction(&format_args!("push ss"));
                 self.push_onto_stack(memory, self.segment_reg(SegmentReg::Ss))?;
             }
-            0x17 => {
-                // POP SS
-                self.print_instruction(&format_args!("pop ss"));
-                let value = self.pop_from_stack(memory)?;
-                self.set_real_mode_segment(SegmentReg::Ss, value);
-                // TODO: delay interrupt recognition until after next instruction
-            }
             0x1E => {
                 // PUSH DS
                 self.print_instruction(&format_args!("push ds"));
                 self.push_onto_stack(memory, self.segment_reg(SegmentReg::Ds))?;
-            }
-            0x1F => {
-                // POP DS
-                self.print_instruction(&format_args!("pop ds"));
-                let value = self.pop_from_stack(memory)?;
-                self.set_real_mode_segment(SegmentReg::Ds, value);
             }
             0x27 => {
                 // Decimal Adjust AL After Addition
@@ -1667,6 +1660,16 @@ impl Cpu {
             self.set_real_mode_segment(SegmentReg::Cs, segment);
         }
         self.ip = offset;
+        Ok(())
+    }
+
+    fn pop_segment_reg(&mut self, memory: &mut [u8], dest: SegmentReg) -> Result<(), CpuError> {
+        if self.is_protected_mode() {
+            self.validate_stack_span(self.sp, 2)?;
+        }
+        let value: u16 = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
+        self.load_segment_reg(memory, dest, value)?;
+        self.sp = self.sp.wrapping_add(2);
         Ok(())
     }
 }

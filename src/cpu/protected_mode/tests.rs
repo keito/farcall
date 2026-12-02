@@ -4,6 +4,7 @@ mod cs;
 mod ds_es;
 mod iret;
 mod mov_ds_es;
+mod pop_segment;
 
 #[test]
 fn descriptor_is_data_requires_s_set_and_executable_clear() {
