@@ -1,22 +1,6 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -40,14 +24,10 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
 fn check_memory_jump(mut cpu: Cpu, mut memory: Vec<u8>, far: bool) {
     let mut expected = registers(&cpu);
     if far {
-        expected[9] = 0x5678;
+        expected.cs = 0x5678;
     }
     let flags = cpu.flags;
     let original_memory = memory.clone();

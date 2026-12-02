@@ -1,4 +1,5 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 // Intel ENTER: save BP, copy the enclosing display for nonzero nesting, then
@@ -8,23 +9,6 @@ use crate::registers::SegmentReg;
 // https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf
 // On 8088, C8 instead aliases CA: RETF imm16 (pop IP, pop CS, discard imm16 bytes).
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
@@ -39,10 +23,6 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     (cpu, vec![0xCC; 0x50000])
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 #[test]
@@ -71,8 +51,8 @@ fn i286_enter_zero_builds_exact_frame_and_reserves_unsigned_local_bytes() {
                         prefix.into_iter().chain([0xC8, low, high, 0]).collect();
                     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(&instruction);
                     let mut expected_registers = registers(&cpu);
-                    expected_registers[4] = final_sp;
-                    expected_registers[5] = frame_bp;
+                    expected_registers.sp = final_sp;
+                    expected_registers.bp = frame_bp;
                     let mut expected_memory = memory.clone();
                     let address = 0x30000 + usize::from(frame_bp);
                     expected_memory[address..address + 2].copy_from_slice(&saved_bp.to_le_bytes());
@@ -107,8 +87,8 @@ fn i286_enter_masks_high_three_bits_of_zero_nesting_level() {
         memory[0x10100..0x10104].copy_from_slice(&[0xC8, 0x10, 0, level]);
         let flags = cpu.flags;
         let mut expected_registers = registers(&cpu);
-        expected_registers[4] = 0x0FEE;
-        expected_registers[5] = 0x0FFE;
+        expected_registers.sp = 0x0FEE;
+        expected_registers.bp = 0x0FFE;
         let mut expected_memory = memory.clone();
         expected_memory[0x30FFE..0x31000].copy_from_slice(&[0x78, 0x56]);
 
@@ -209,8 +189,8 @@ fn i286_enter_zero_leave_ret_round_trip_restores_the_guest_frame() {
         step(&mut cpu, &mut memory);
 
         let mut expected = original_registers;
-        expected[4] = 0x0FEE;
-        expected[5] = 0x0FFE;
+        expected.sp = 0x0FEE;
+        expected.bp = 0x0FFE;
         assert_eq!(registers(&cpu), expected);
         assert_eq!(cpu.ip, 0x0104);
         assert_eq!(cpu.flags, flags);
@@ -225,7 +205,7 @@ fn i286_enter_zero_leave_ret_round_trip_restores_the_guest_frame() {
         step(&mut cpu, &mut memory);
 
         expected = original_registers;
-        expected[4] = 0x1002;
+        expected.sp = 0x1002;
         assert_eq!(registers(&cpu), expected);
         assert_eq!(cpu.ip, 0x2479);
         assert_eq!(cpu.flags, flags);
@@ -293,8 +273,8 @@ fn check_far_return(is_286: bool, opcode: u8) {
                     }
                     let original_memory = memory.clone();
                     let mut expected = registers(&cpu);
-                    expected[4] = final_sp;
-                    expected[8] = 0x4567;
+                    expected.sp = final_sp;
+                    expected.cs = 0x4567;
 
                     step(&mut cpu, &mut memory);
 
@@ -395,8 +375,8 @@ fn check_nested_enter(
     let frame_bottom = usize::from(sp) - 2 * (level + 1);
     let final_sp = u16::try_from(frame_bottom).unwrap() - allocation;
     let mut expected_registers = registers(&cpu);
-    expected_registers[4] = final_sp;
-    expected_registers[5] = frame_bp;
+    expected_registers.sp = final_sp;
+    expected_registers.bp = frame_bp;
     let mut expected_memory = memory.clone();
     // Describe the completed frame in ascending memory order, independently of
     // the instruction's decrement/read/push loop. The unused display stays intact.
@@ -566,8 +546,8 @@ fn i286_enter_nonzero_levels_unwind_with_leave_then_ret() {
     for level in 1..=31 {
         let (mut cpu, mut memory) = check_nested_enter(level, 0x0010, 0x1000, None, 0x0FD7);
         let mut expected_registers = registers(&cpu);
-        expected_registers[4] = 0x1000;
-        expected_registers[5] = 0x2000;
+        expected_registers.sp = 0x1000;
+        expected_registers.bp = 0x2000;
         let original_memory = memory.clone();
 
         step(&mut cpu, &mut memory);
@@ -582,7 +562,7 @@ fn i286_enter_nonzero_levels_unwind_with_leave_then_ret() {
 
         step(&mut cpu, &mut memory);
 
-        expected_registers[4] = 0x1002;
+        expected_registers.sp = 0x1002;
         assert_eq!(registers(&cpu), expected_registers);
         assert_eq!(cpu.ip, 0x2479);
         assert_eq!(cpu.flags, 0x0FD7);

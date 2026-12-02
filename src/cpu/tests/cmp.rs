@@ -1,26 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Es),
-    ]
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
 
 fn check_register_pairs(opcode: u8, cases: &[(u16, u16, u16)]) {
     for destination in 0..8 {

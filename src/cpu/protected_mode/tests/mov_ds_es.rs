@@ -1,4 +1,5 @@
 use super::super::Cpu;
+use crate::cpu::tests::support::segment_caches as segments;
 use crate::cpu::{CpuModel, CpuStepResult};
 use crate::registers::SegmentReg;
 
@@ -23,18 +24,6 @@ fn registers(cpu: &Cpu) -> [u16; 11] {
         cpu.msw,
         u16::from(cpu.cpl),
     ]
-}
-
-fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
-    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
-        (
-            state.value,
-            state
-                .cache
-                .as_ref()
-                .map(|cache| (cache.base, cache.limit, cache.access)),
-        )
-    })
 }
 
 fn destination_index(destination: SegmentReg) -> usize {

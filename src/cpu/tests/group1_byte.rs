@@ -1,26 +1,10 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Expected flags are literal x86 flag bits, not computed by CPU helpers.
 // (initial operand, immediate, result, CF/PF/AF/ZF/SF/OF)
 type Case = (u8, u8, u8, u16);
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn assert_flags(actual: u16, initial: u16, expected: u16, extension: u8) {
     // AF is undefined for logical operations. All other non-arithmetic bits
@@ -45,7 +29,7 @@ fn check_cases_with_initial_flags(extension: u8, cases: &[Case], initial_flags: 
             cpu.flags = initial_flags;
             let mut expected_registers = registers(&cpu);
             if extension != 7 {
-                expected_registers[0] = 0xA500 | u16::from(result);
+                expected_registers.ax = 0xA500 | u16::from(result);
             }
             let mut memory = [0x80, 0xC0 | (extension << 3), rhs];
             let original_memory = memory;
@@ -243,7 +227,7 @@ fn group1_byte_fetches_immediate_across_ip_wrap_using_cs() {
         cpu.ax = 0xA512;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0xA500 | u16::from(expected);
+        expected_registers.ax = 0xA500 | u16::from(expected);
         let mut memory = vec![0xCC; 0x20000];
         memory[0x1FFFE] = 0x80;
         memory[0x1FFFF] = 0xC0 | (extension << 3);
@@ -437,7 +421,7 @@ fn adc_propagates_carry_from_low_byte_into_high_byte() {
             cpu.step(&mut memory).unwrap(),
             CpuStepResult::Continue
         ));
-        expected_registers[0] = expected_ax;
+        expected_registers.ax = expected_ax;
         assert_eq!(registers(&cpu), expected_registers);
         assert_eq!(cpu.ip, next_ip);
         assert_flags(cpu.flags, 0x0FD7, flags, 2);
@@ -459,7 +443,7 @@ fn sbb_propagates_borrow_from_low_byte_into_high_byte() {
             cpu.step(&mut memory).unwrap(),
             CpuStepResult::Continue
         ));
-        expected_registers[0] = expected_ax;
+        expected_registers.ax = expected_ax;
         assert_eq!(registers(&cpu), expected_registers);
         assert_eq!(cpu.ip, next_ip);
         assert_flags(cpu.flags, 0x0FD7, flags, 3);

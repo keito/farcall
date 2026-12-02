@@ -1,5 +1,6 @@
 use super::super::{SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Install caches directly, independently of segment loading and PE transitions.
@@ -70,23 +71,6 @@ fn setup(bytes: &[u8], segment: SegmentReg, cache: Option<(u32, u16, u8)>) -> (C
         memory[address..address + 6].copy_from_slice(&INPUT);
     }
     (cpu, memory)
-}
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
 }
 
 fn tables(cpu: &Cpu) -> [(u32, u16); 2] {

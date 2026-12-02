@@ -1,22 +1,6 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 #[test]
 fn rep_stosw_stores_separate_words_and_moves_di_by_two_in_both_directions() {
@@ -48,8 +32,8 @@ fn rep_stosw_stores_separate_words_and_moves_di_by_two_in_both_directions() {
                     expected_memory[address..address + 2].copy_from_slice(&[0x34, 0x12]);
                 }
                 let mut expected = registers(&cpu);
-                expected[1] = 0;
-                expected[7] = next_di;
+                expected.cx = 0;
+                expected.di = next_di;
 
                 assert!(matches!(
                     cpu.step(&mut memory).unwrap(),
@@ -79,7 +63,7 @@ fn stosw_without_rep_stores_once_and_preserves_cx() {
             cpu.di = 0x2000;
             cpu.flags = flags;
             let mut expected = registers(&cpu);
-            expected[7] = next_di;
+            expected.di = next_di;
             let mut memory = vec![0xCC; 0x20000];
             memory[0] = 0xAB;
             let mut expected_memory = memory.clone();

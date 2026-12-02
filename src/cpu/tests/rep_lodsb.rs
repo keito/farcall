@@ -1,22 +1,6 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuModel};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -39,10 +23,6 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
         memory[0x10000 + usize::from(ip.wrapping_add(index as u16))] = byte;
     }
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 #[test]
@@ -72,9 +52,9 @@ fn rep_lodsb_uses_full_cx_and_leaves_the_last_byte_in_al_regardless_of_zf() {
             }
             let original_memory = memory.clone();
             let mut expected = registers(&cpu);
-            expected[0] = 0xA573; // AH survives; only the final loaded byte remains.
-            expected[1] = 0;
-            expected[6] = if backwards { backward_si } else { forward_si };
+            expected.ax = 0xA573; // AH survives; only the final loaded byte remains.
+            expected.cx = 0;
+            expected.si = if backwards { backward_si } else { forward_si };
 
             step(&mut cpu, &mut memory);
 
@@ -122,9 +102,9 @@ fn rep_lodsb_wraps_si_in_both_directions_within_the_source_segment() {
         }
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[0] = 0xA573;
-        expected[1] = 0;
-        expected[6] = next_si;
+        expected.ax = 0xA573;
+        expected.cx = 0;
+        expected.si = next_si;
 
         step(&mut cpu, &mut memory);
 
@@ -152,17 +132,17 @@ fn rep_lodsb_accepts_both_prefix_orders_and_expires_before_the_next_instruction(
                 memory[0x22003] = 0x42; // Next unprefixed LODSB must use DS again.
                 let original_memory = memory.clone();
                 let mut expected = registers(&cpu);
-                expected[0] = 0xA573;
-                expected[1] = 0;
-                expected[6] = 0x2003;
+                expected.ax = 0xA573;
+                expected.cx = 0;
+                expected.si = 0x2003;
 
                 step(&mut cpu, &mut memory);
 
                 assert_eq!(registers(&cpu), expected, "prefixes={prefixes:02X?}");
                 assert_eq!(cpu.ip, ip.wrapping_add(3));
                 assert_eq!(cpu.flags, 0x0BD7);
-                expected[0] = 0xA542;
-                expected[6] = 0x2004;
+                expected.ax = 0xA542;
+                expected.si = 0x2004;
 
                 step(&mut cpu, &mut memory);
 

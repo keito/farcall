@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // OUTSW: output a little-endian word from DS:SI (segment overrides allowed),
@@ -7,23 +8,6 @@ use crate::registers::SegmentReg;
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
 // On 8088, 6F instead aliases 7F (JG: ZF clear and SF=OF).
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn setup(model: CpuModel, instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
@@ -46,8 +30,8 @@ fn check_write(cpu: &mut Cpu, memory: &mut [u8], word: u16, si: u16, cx: u16, ip
     let port = cpu.dx;
     let flags = cpu.flags;
     let mut expected = registers(cpu);
-    expected[1] = cx;
-    expected[6] = si;
+    expected.cx = cx;
+    expected.si = si;
     let original_memory = memory.to_vec();
 
     let result = cpu

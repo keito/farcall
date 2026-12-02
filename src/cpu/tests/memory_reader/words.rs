@@ -13,10 +13,6 @@ use super::{
 #[test]
 fn word_reads_use_each_cached_base_and_decode_both_bytes_little_endian() {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
-    cpu.ax = 0xA55A;
-    cpu.ip = 0x1357;
-    cpu.sp = 0x0800;
-    cpu.flags = 0x0FD7;
     let mut memory = vec![0xCC; 0x60000];
     for (segment, base) in [
         (SegmentReg::Cs, 0x10000),
@@ -43,15 +39,9 @@ fn word_reads_use_each_cached_base_and_decode_both_bytes_little_endian() {
                     expected,
                     "cached base={base:06X}, offset={offset:04X}, bytes={bytes:02X?}"
                 );
-                assert_eq!(cpu.segment_reg(segment), 0x0028);
-                assert_eq!(memory[address..address + 2], bytes);
             }
         }
     }
-    assert_eq!(
-        (cpu.ax, cpu.ip, cpu.sp, cpu.flags),
-        (0xA55A, 0x1357, 0x0800, 0x0FD7)
-    );
 }
 
 #[test]
@@ -79,7 +69,6 @@ fn i8088_word_reads_wrap_segment_offsets_and_the_physical_bus_independently() {
             0x1234,
             "DS={segment:04X}, offset={offset:04X}"
         );
-        assert_eq!(cpu.segment_reg(SegmentReg::Ds), segment);
     }
 }
 

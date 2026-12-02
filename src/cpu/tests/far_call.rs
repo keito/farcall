@@ -1,24 +1,8 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 const POINTER: [u8; 4] = [0x34, 0x12, 0x78, 0x56]; // 5678:1234, offset first.
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -39,10 +23,6 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     }
     memory[0x579B4] = 0xCB; // RETF at 5678:1234.
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn check_round_trip(mut cpu: Cpu, mut memory: Vec<u8>, instruction_len: u16) {
@@ -66,8 +46,8 @@ fn check_round_trip(mut cpu: Cpu, mut memory: Vec<u8>, instruction_len: u16) {
         expected_memory[high_address] = high;
     }
     let mut expected = original;
-    expected[4] = next_sp;
-    expected[9] = 0x5678;
+    expected.sp = next_sp;
+    expected.cs = 0x5678;
 
     step(&mut cpu, &mut memory);
 

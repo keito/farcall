@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::{Registers, registers};
 use crate::registers::SegmentReg;
 
 #[derive(Clone, Copy, Debug)]
@@ -82,23 +83,6 @@ const ENCODINGS: &[Encoding] = &[
     (0xF7, Width::Word, Form::Unary(2), Operation::Not),
 ];
 
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
-
 fn setup() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     // All halves differ; byte register codes 4..7 must select AH..BH, not SP..DI.
@@ -117,14 +101,14 @@ fn setup() -> Cpu {
 
 // The test oracle uses snapshots and numeric register codes, never production
 // register getters, operand decoders, memory helpers, or flag helpers.
-fn reg_value(regs: &[u16; 12], width: Width, code: u8) -> u16 {
+fn reg_value(regs: &Registers, width: Width, code: u8) -> u16 {
     match width {
         Width::Word => regs[code as usize],
         Width::Byte => (regs[(code & 3) as usize] >> (8 * (code / 4))) & 0xFF,
     }
 }
 
-fn set_reg_value(regs: &mut [u16; 12], width: Width, code: u8, value: u16) {
+fn set_reg_value(regs: &mut Registers, width: Width, code: u8, value: u16) {
     match width {
         Width::Word => regs[code as usize] = value,
         Width::Byte => {

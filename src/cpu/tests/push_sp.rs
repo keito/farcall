@@ -44,7 +44,7 @@ fn check_push_sp(
 ) {
     let mut cpu = Cpu::new(model, 0);
     for &(initial_sp, expected_sp, stack_bytes) in cases {
-        for initial_flags in [0x0002, 0x0FD7] {
+        for initial_flags in [0x0000, 0x0002, 0x0FD7] {
             [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
                 [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
             cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
@@ -94,11 +94,6 @@ fn check_push_sp(
                     cpu.segment_reg(SegmentReg::Es),
                 ],
                 other_registers
-            );
-            assert_eq!(
-                &memory[address..address + 2],
-                &stack_bytes,
-                "PUSH SP {instruction:02X?}, initial SP={initial_sp:04X}"
             );
             assert!(memory == expected_memory, "write only the two stack bytes");
         }

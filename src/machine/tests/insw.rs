@@ -1,8 +1,7 @@
-use super::{
-    BiosKeyboard, CgaVideo, Cpu, CpuModel, Dma, Fdc, KeyboardInputMode, LoadMode, Machine,
-    MachineStepResult, PcKeyboard, Pic, Pit, Ppi,
-};
+use super::string_input::{check_input, machine_for, step};
+use super::{Cpu, CpuModel, Machine};
 use crate::cpu::CpuStepResult;
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // INSW writes a little-endian word to ES:DI, ignores segment overrides, moves DI
@@ -14,99 +13,6 @@ use crate::registers::SegmentReg;
 
 const FIFO: u16 = 0x3F5;
 const INPUT_BYTES: [u8; 7] = [0xA5, 0xB6, 0xC7, 0xD8, 0xE9, 0xFA, 0x0B];
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
-
-fn machine_for(instruction: &[u8]) -> Machine {
-    let mut machine = Machine {
-        bios: None,
-        bios_keyboard: BiosKeyboard::new(),
-        cga_video: CgaVideo::new(),
-        cpu: Cpu::new(CpuModel::I80286, 0),
-        dma: Dma::new(),
-        dos: None,
-        fdc: Fdc::new(),
-        floppy_images: [None, None],
-        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-        load_mode: LoadMode::Rom,
-        memory: vec![0xCC; 0x60000],
-        pc_keyboard: PcKeyboard::new(),
-        pic: Pic::new(),
-        pit: Pit::new(),
-        pit_cycle_remainder: 0,
-        ppi: Ppi::new(),
-        synthetic_int09_pending: false,
-        xt_cf: None,
-        total_elapsed_cycles: 0,
-        verbosity: 0,
-    };
-    [
-        machine.cpu.ax,
-        machine.cpu.cx,
-        machine.cpu.dx,
-        machine.cpu.bx,
-        machine.cpu.sp,
-        machine.cpu.bp,
-        machine.cpu.si,
-        machine.cpu.di,
-    ] = [
-        0x5A3C, 0x2345, 0x0020, 0x3456, 0x0800, 0x4567, 0x6789, 0x0200,
-    ];
-    machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
-    machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
-    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
-    machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
-    machine.cpu.ip = 0x0100;
-    machine.memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
-    machine
-}
-
-fn step(machine: &mut Machine) {
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
-}
-
-fn check_input(machine: &mut Machine, bytes: [u8; 2], di: u16, cx: u16, ip: u16) {
-    let mut expected_registers = registers(&machine.cpu);
-    expected_registers[1] = cx;
-    expected_registers[7] = di;
-    let flags = machine.cpu.flags;
-    let mut expected_memory = machine.memory.clone();
-    let address =
-        usize::from(machine.cpu.segment_reg(SegmentReg::Es)) * 16 + usize::from(machine.cpu.di);
-    expected_memory[address..address + 2].copy_from_slice(&bytes);
-
-    step(machine);
-
-    assert_eq!(
-        registers(&machine.cpu),
-        expected_registers,
-        "INSW preserves AX, DX, SI and segments"
-    );
-    assert_eq!(machine.cpu.ip, ip);
-    assert_eq!(machine.cpu.flags, flags);
-    assert!(
-        machine.memory == expected_memory,
-        "store exactly two bytes at old ES:DI in little-endian order"
-    );
-}
 
 fn pic_word(machine: &mut Machine, low: u8, high: u8) {
     // The PIC is an 8-bit device: a word input at 20h reads IRR at 20h and
@@ -147,12 +53,12 @@ fn i286_insw_without_rep_stores_words_and_moves_di_by_two_in_both_directions() {
                     [0x34, 0xA5],
                     [0xFF, 0xFF],
                 ] {
-                    let mut machine = machine_for(&[0x6D]);
+                    let mut machine = machine_for(&[0x6D], 0x20);
                     machine.cpu.di = di;
                     machine.cpu.cx = cx;
                     machine.cpu.flags = flags;
                     pic_word(&mut machine, bytes[0], bytes[1]);
-                    check_input(&mut machine, bytes, final_di, cx, 0x0101);
+                    check_input(&mut machine, &bytes, final_di, cx, 0x0101);
                 }
             }
         }
@@ -171,7 +77,7 @@ fn i286_insw_ignores_segment_overrides_and_writes_only_es_di() {
     ] {
         let instruction: Vec<u8> = prefixes.iter().copied().chain([0x6D]).collect();
         for (flags, di) in [(0x09D7, 0x0202), (0x0DD7, 0x01FE)] {
-            let mut machine = machine_for(&instruction);
+            let mut machine = machine_for(&instruction, 0x20);
             machine.cpu.flags = flags;
             pic_word(&mut machine, 0x34, 0xA5);
             machine.memory[0x10200..0x10202].fill(0x11);
@@ -179,7 +85,7 @@ fn i286_insw_ignores_segment_overrides_and_writes_only_es_di() {
             machine.memory[0x40200..0x40202].fill(0x44);
             check_input(
                 &mut machine,
-                [0x34, 0xA5],
+                &[0x34, 0xA5],
                 di,
                 0x2345,
                 0x0100 + instruction.len() as u16,
@@ -196,10 +102,10 @@ fn i286_insw_uses_full_dx_without_truncating_the_port() {
         (0x8000, [0xFF, 0xFF]),
         (0xFFFF, [0xFF, 0xFF]),
     ] {
-        let mut machine = machine_for(&[0x6D]);
+        let mut machine = machine_for(&[0x6D], 0x20);
         pic_word(&mut machine, 0x34, 0xA5);
         machine.cpu.dx = port;
-        check_input(&mut machine, bytes, 0x0202, 0x2345, 0x0101);
+        check_input(&mut machine, &bytes, 0x0202, 0x2345, 0x0101);
     }
 }
 
@@ -215,7 +121,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
             for instruction in [&[0xF3, 0x6D][..], &[0x3E, 0xF3, 0x6D], &[0xF3, 0x3E, 0x6D]] {
                 for other_flags in [0x0002, 0x0BD7] {
                     // REP ignores ZF.
-                    let mut machine = machine_for(instruction);
+                    let mut machine = machine_for(instruction, 0x20);
                     machine.cpu.cx = count;
                     machine.cpu.di = offsets[0];
                     machine.cpu.flags = other_flags | if backward { 0x0400 } else { 0 };
@@ -226,7 +132,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
                         let remaining = count - index as u16 - 1;
                         check_input(
                             &mut machine,
-                            [INPUT_BYTES[index], 0xFF],
+                            &[INPUT_BYTES[index], 0xFF],
                             offsets[index + 1],
                             remaining,
                             if remaining == 0 { next_ip } else { 0x0100 },
@@ -259,7 +165,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
 fn i286_rep_insw_zero_count_skips_input_and_the_ffff_destination_check() {
     for instruction in [&[0xF3, 0x6D][..], &[0x26, 0xF3, 0x6D], &[0xF3, 0x3E, 0x6D]] {
         for flags in [0x0002, 0x0BD7, 0x0FD7] {
-            let mut machine = machine_for(instruction);
+            let mut machine = machine_for(instruction, 0x20);
             machine.cpu.cx = 0;
             machine.cpu.di = 0xFFFF;
             machine.cpu.flags = flags;
@@ -299,7 +205,7 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             if repeated && count == 0 {
                 continue;
             } // Tested separately above.
-            let mut machine = machine_for(instruction);
+            let mut machine = machine_for(instruction, 0x20);
             machine.cpu.di = 0xFFFF;
             machine.cpu.cx = count;
             machine.cpu.flags = 0x0FD7;
@@ -332,12 +238,12 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
 
 #[test]
 fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
-    let mut machine = machine_for(&[0x3E, 0xF3, 0x6D]);
+    let mut machine = machine_for(&[0x3E, 0xF3, 0x6D], 0x20);
     machine.cpu.di = 0xFFFD;
     machine.cpu.cx = 2;
     machine.cpu.flags = 0x0BD7;
     queue_input(&mut machine);
-    check_input(&mut machine, [0xA5, 0xFF], 0xFFFF, 1, 0x0100);
+    check_input(&mut machine, &[0xA5, 0xFF], 0xFFFF, 1, 0x0100);
     let saved = registers(&machine.cpu);
     let original_memory = machine.memory.clone();
 
@@ -362,33 +268,33 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
 
 #[test]
 fn i286_insw_decodes_one_opcode_byte_and_writes_exactly_two_bytes() {
-    let mut machine = machine_for(&[]);
+    let mut machine = machine_for(&[], 0x20);
     machine.cpu.ip = 0x3FFF;
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.memory.truncate(0x14000);
     machine.memory[0x13FFF] = 0x6D; // No ModR/M or immediate follows.
     pic_word(&mut machine, 0x34, 0xA5);
-    check_input(&mut machine, [0x34, 0xA5], 0x0202, 0x2345, 0x4000);
+    check_input(&mut machine, &[0x34, 0xA5], 0x0202, 0x2345, 0x4000);
 
-    let mut machine = machine_for(&[0x6D]);
+    let mut machine = machine_for(&[0x6D], 0x20);
     machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0);
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.cpu.di = 0x13FE;
     machine.memory.truncate(0x1400);
     machine.memory[0x0100] = 0x6D;
     pic_word(&mut machine, 0x34, 0xA5);
-    check_input(&mut machine, [0x34, 0xA5], 0x1400, 0x2345, 0x0101);
+    check_input(&mut machine, &[0x34, 0xA5], 0x1400, 0x2345, 0x0101);
 }
 
 #[test]
 fn i286_rep_insw_resumes_remaining_words_after_irq_and_iret() {
-    let mut machine = machine_for(&[0xF3, 0x3E, 0x6D, 0x90]);
+    let mut machine = machine_for(&[0xF3, 0x3E, 0x6D, 0x90], 0x20);
     machine.cpu.cx = 3;
     machine.cpu.flags = 0x0AD7; // IF=1, DF=0.
     queue_input(&mut machine);
     machine.memory[0x002C..0x0030].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
     machine.memory[0x50400] = 0xCF; // IRQ3 handler: IRET.
-    check_input(&mut machine, [0xA5, 0xFF], 0x0202, 2, 0x0100);
+    check_input(&mut machine, &[0xA5, 0xFF], 0x0202, 2, 0x0100);
     let saved = registers(&machine.cpu);
     let mut expected_memory = machine.memory.clone();
     expected_memory[0x407FA..0x40800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0A]);
@@ -398,8 +304,8 @@ fn i286_rep_insw_resumes_remaining_words_after_irq_and_iret() {
     assert_eq!(machine.cpu.ip, 0x0100);
     assert_eq!(machine.cpu.flags, 0x0AD7);
     assert!(machine.memory == expected_memory);
-    check_input(&mut machine, [0xB6, 0xFF], 0x0204, 1, 0x0100);
-    check_input(&mut machine, [0xC7, 0xFF], 0x0206, 0, 0x0103);
+    check_input(&mut machine, &[0xB6, 0xFF], 0x0204, 1, 0x0100);
+    check_input(&mut machine, &[0xC7, 0xFF], 0x0206, 0, 0x0103);
     step(&mut machine);
     assert_eq!(machine.cpu.ip, 0x0104);
     assert_eq!(machine.fdc.read(FIFO), 0xD8);
@@ -407,22 +313,22 @@ fn i286_rep_insw_resumes_remaining_words_after_irq_and_iret() {
 
 #[test]
 fn i286_in_ax_and_insw_route_word_input_to_different_destinations() {
-    let mut machine = machine_for(&[0xED, 0x6D, 0xE5, 0x20]);
+    let mut machine = machine_for(&[0xED, 0x6D, 0xE5, 0x20], 0x20);
     pic_word(&mut machine, 0x34, 0xA5);
     let mut expected = registers(&machine.cpu);
     let original_memory = machine.memory.clone();
     step(&mut machine); // IN AX,DX.
-    expected[0] = 0xA534;
+    expected.ax = 0xA534;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0101);
     assert!(machine.memory == original_memory);
     machine.pic.write(0x21, 0xB6);
-    check_input(&mut machine, [0x34, 0xB6], 0x0202, 0x2345, 0x0102);
-    expected[7] = 0x0202;
+    check_input(&mut machine, &[0x34, 0xB6], 0x0202, 0x2345, 0x0102);
+    expected.di = 0x0202;
     machine.pic.write(0x21, 0xC7);
     let original_memory = machine.memory.clone();
     step(&mut machine); // IN AX,20h.
-    expected[0] = 0xC734;
+    expected.ax = 0xC734;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0104);
     assert_eq!(machine.cpu.flags, 0x0002);

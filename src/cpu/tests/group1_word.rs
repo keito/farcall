@@ -1,22 +1,6 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 // Operand, imm16, initial CF, result, literal CF/PF/AF/ZF/SF/OF expectations.
 type WordCase = (u16, u16, bool, u16, u16);
@@ -262,7 +246,7 @@ fn group_81_fetches_both_immediate_bytes_across_ip_wrap() {
         }
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[0] = 0x1336;
+        expected.ax = 0x1336;
 
         assert!(matches!(
             cpu.step(&mut memory).unwrap(),

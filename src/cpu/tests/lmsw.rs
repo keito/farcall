@@ -1,5 +1,7 @@
 use super::super::{SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::segment_caches as segments;
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::Reg16;
 use crate::registers::SegmentReg;
 
@@ -9,23 +11,6 @@ use crate::registers::SegmentReg;
 // LMSW can set PE, but cannot clear an already-set PE. Successful loads assert
 // the four functional MSW bits, without specifying reserved bits 15..4. Setting
 // PE does not reload segment registers or their cached descriptors.
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn tables(cpu: &Cpu) -> (u32, u16, u32, u16) {
     (cpu.gdtr.base, cpu.gdtr.limit, cpu.idtr.base, cpu.idtr.limit)
@@ -50,22 +35,6 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut memory = vec![0xCC; 0x60000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
-fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
-    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
-        (
-            state.value,
-            state
-                .cache
-                .as_ref()
-                .map(|cache| (cache.base, cache.limit, cache.access)),
-        )
-    })
 }
 
 fn install_protected_segments(cpu: &mut Cpu) {
@@ -237,8 +206,8 @@ fn i286_lmsw_set_pe_then_clear_attempt_remains_visible_through_smsw() {
     assert_eq!(cpu.dx & 0x000F, 0x000F);
 
     let mut expected = saved;
-    expected[3] = cpu.bx; // Ignore reserved MSW bits reported by SMSW.
-    expected[2] = cpu.dx;
+    expected.bx = cpu.bx; // Ignore reserved MSW bits reported by SMSW.
+    expected.dx = cpu.dx;
     assert_eq!(registers(&cpu), expected);
     assert_eq!(segments(&cpu), saved_segments);
     assert_eq!(cpu.flags, flags);
@@ -287,8 +256,8 @@ fn i286_lmsw_mode_entry_uses_cpl_zero_regardless_of_real_mode_cs_low_bits() {
             assert_eq!(cpu.ip, 0x0020);
             step(&mut cpu, &mut memory);
             let mut expected_registers = saved_registers;
-            expected_registers[0] = 0xBEEF;
-            expected_registers[8] = 0x0008;
+            expected_registers.ax = 0xBEEF;
+            expected_registers.cs = 0x0008;
             assert_eq!(registers(&cpu), expected_registers);
             assert_eq!(segments(&cpu), expected_segments);
             assert_eq!(cpu.ip, 0x0023);
@@ -664,8 +633,8 @@ fn i286_lmsw_smsw_clts_round_trip_changes_only_the_requested_control_bits() {
     assert_eq!(cpu.cx & 0x000F, 0x0006);
     step(&mut cpu, &mut memory); // NOP.
     let mut expected = saved;
-    expected[3] = cpu.bx; // Reserved MSW bits are outside these tests' scope.
-    expected[1] = cpu.cx;
+    expected.bx = cpu.bx; // Reserved MSW bits are outside these tests' scope.
+    expected.cx = cpu.cx;
     assert_eq!(registers(&cpu), expected);
     assert_eq!(cpu.ip, 0x010C);
     assert_eq!(cpu.flags, 0x0FD7);

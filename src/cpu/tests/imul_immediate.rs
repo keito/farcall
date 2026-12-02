@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 // Intel IMUL: 69 /r iw and 6B /r ib store a truncated signed product in r16.
@@ -55,23 +56,6 @@ const IMM16_CASES: &[Case] = &[
     (0x0002, 0x4000, 0x8000, 0x0801),
 ];
 
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Es),
-    ]
-}
-
 fn seed_registers(cpu: &mut Cpu) {
     [
         cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
@@ -115,10 +99,34 @@ fn i286_69_signed_register_products_and_overflow() {
 
 fn check_register_cases(opcode: u8, cases: &[Case]) {
     for &case in cases {
-        // Include AX/DX, SP, and overlapping source/destination registers.
+        // Arithmetic boundaries are independent of the register encoding.
+        check_register_case(opcode, 3, 2, case);
+    }
+}
+
+// Keep both a negative product and overflow for every encoding, including
+// AX/DX, SP and equal source/destination registers. The full arithmetic tables
+// above do not need to be multiplied by all 64 register pairs.
+fn encoding_cases(opcode: u8) -> [Case; 2] {
+    [
+        (
+            0x0004,
+            if opcode == 0x6B { 0xFD } else { 0xFFFD },
+            0xFFF4,
+            0,
+        ),
+        (0x7FFF, 2, 0xFFFE, 0x0801),
+    ]
+}
+
+#[test]
+fn i286_immediate_imul_covers_all_register_pairs_including_overlapping_operands() {
+    for opcode in [0x69, 0x6B] {
         for destination in 0..8 {
             for source in 0..8 {
-                check_register_case(opcode, destination, source, case);
+                for case in encoding_cases(opcode) {
+                    check_register_case(opcode, destination, source, case);
+                }
             }
         }
     }
@@ -138,7 +146,7 @@ fn check_register_case(
         expected_registers[usize::from(source)] = operand;
         [
             cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-        ] = expected_registers[..8].try_into().unwrap();
+        ] = expected_registers.general();
         expected_registers[usize::from(destination)] = product;
         let mut instruction = vec![opcode, 0xC0 | (destination << 3) | source];
         append_immediate(&mut instruction, opcode, immediate);
@@ -176,15 +184,45 @@ fn i286_6b_sign_extends_every_immediate_byte() {
 
 #[test]
 fn i286_6b_memory_sources_use_original_addresses_and_segment_overrides() {
-    check_memory_cases(0x6B, IMM8_CASES);
+    check_memory_cases(0x6B);
 }
 
 #[test]
 fn i286_69_memory_sources_use_original_addresses_and_segment_overrides() {
-    check_memory_cases(0x69, IMM16_CASES);
+    check_memory_cases(0x69);
 }
 
-fn check_memory_cases(opcode: u8, cases: &[Case]) {
+#[test]
+fn i286_memory_imul_distinguishes_word_and_byte_immediates_after_displacement() {
+    for (instruction, expected_ax, next_ip) in [
+        // IMUL AX,[BP+0101h],0080h: -1 * 128 = -128.
+        (&[0x69, 0x86, 0x01, 0x01, 0x80, 0x00][..], 0xFF80, 0x0106),
+        // IMUL AX,[BP+0101h],80h: imm8 sign-extends to -128, giving +128.
+        (&[0x6B, 0x86, 0x01, 0x01, 0x80][..], 0x0080, 0x0105),
+    ] {
+        for flags in [0x0002, 0x0FD7] {
+            let mut cpu = Cpu::new(CpuModel::I80286, 0);
+            seed_registers(&mut cpu);
+            cpu.flags = flags;
+            let mut expected_registers = registers(&cpu);
+            expected_registers.ax = expected_ax;
+            let mut memory = vec![0xCC; 0x6000];
+            memory[0x1100..0x1100 + instruction.len()].copy_from_slice(instruction);
+            // SS base 3000h + BP 0300h + displacement 0101h.
+            memory[0x3401..0x3403].copy_from_slice(&[0xFF, 0xFF]);
+            let original_memory = memory.clone();
+
+            step(&mut cpu, &mut memory);
+
+            assert_eq!(registers(&cpu), expected_registers, "{instruction:02X?}");
+            assert_eq!(cpu.ip, next_ip);
+            assert_flags(cpu.flags, flags, 0);
+            assert!(memory == original_memory, "IMUL must not write its source");
+        }
+    }
+}
+
+fn check_memory_cases(opcode: u8) {
     // (ModR/M addressing bits + displacement, effective offset, default segment base).
     for (encoding, offset, default_base) in [
         (&[0x00][..], 0x0240, 0x2000),             // BX+SI.
@@ -207,7 +245,9 @@ fn check_memory_cases(opcode: u8, cases: &[Case]) {
             (Some(0x3E), 0x2000),
         ] {
             for destination in 0..8u8 {
-                for &(operand, immediate, product, cf_of) in cases {
+                // All destinations remain here: changing BX/BP/SI/DI must not
+                // change the source address used by this instruction.
+                for (operand, immediate, product, cf_of) in encoding_cases(opcode) {
                     for flags in [0x0002, 0x0FD7] {
                         let mut cpu = Cpu::new(CpuModel::I80286, 0);
                         seed_registers(&mut cpu);
@@ -264,7 +304,7 @@ fn i286_immediate_imul_consumes_only_its_encoded_bytes() {
         cpu.cx = 4;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0xFFF4; // AX := CX * -3.
+        expected_registers.ax = 0xFFF4; // AX := CX * -3.
         let mut memory = vec![0xCC; 0x4000];
         memory[usize::from(ip)..].copy_from_slice(instruction);
         let original_memory = memory.clone();

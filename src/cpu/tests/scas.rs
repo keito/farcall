@@ -1,22 +1,6 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -34,10 +18,6 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
         memory[0x10000 + usize::from(ip.wrapping_add(index as u16))] = byte;
     }
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn assert_flags(cpu: &Cpu, initial: u16, arithmetic: u16) {
@@ -68,7 +48,7 @@ fn check_single_comparisons(opcode: u8, cases: &[(u16, u16, u16)]) {
                 put_operand(&mut memory, opcode, 0x43000, operand);
                 let original_memory = memory.clone();
                 let mut expected = registers(&cpu);
-                expected[7] = if flags & 0x0400 == 0 {
+                expected.di = if flags & 0x0400 == 0 {
                     0x3000 + width
                 } else {
                     0x3000 - width
@@ -145,7 +125,7 @@ fn scas_wraps_di_in_both_directions_and_reads_unaligned_words() {
         }
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[7] = next_di;
+        expected.di = next_di;
 
         step(&mut cpu, &mut memory);
 
@@ -165,7 +145,7 @@ fn scas_uses_es_even_with_segment_override_prefixes() {
             // Other segments and ES:SI still contain CC, which cannot compare equal.
             let original_memory = memory.clone();
             let mut expected = registers(&cpu);
-            expected[7] = if opcode == 0xAE { 0x3001 } else { 0x3002 };
+            expected.di = if opcode == 0xAE { 0x3001 } else { 0x3002 };
 
             step(&mut cpu, &mut memory);
 
@@ -206,8 +186,8 @@ fn check_repeat_stops(prefix: u8) {
                 }
                 let original_memory = memory.clone();
                 let mut expected = registers(&cpu);
-                expected[1] = 2 - stop_at;
-                expected[7] = if backwards {
+                expected.cx = 2 - stop_at;
+                expected.di = if backwards {
                     0x3000 - (stop_at + 1) * width
                 } else {
                     0x3000 + (stop_at + 1) * width
@@ -267,8 +247,8 @@ fn repeated_scas_exhausts_full_cx_and_wraps_di_between_elements() {
                     }
                     let original_memory = memory.clone();
                     let mut expected = registers(&cpu);
-                    expected[1] = 0;
-                    expected[7] = if backwards {
+                    expected.cx = 0;
+                    expected.di = if backwards {
                         0u16.wrapping_sub(count * width)
                     } else {
                         0xFFFEu16.wrapping_add(count * width)
@@ -342,8 +322,8 @@ fn scas_accepts_prefix_orders_across_ip_wrap_and_repeat_expires_after_one_instru
                     }
                     let original_memory = memory.clone();
                     let mut expected = registers(&cpu);
-                    expected[1] = 2;
-                    expected[7] += 2 * width as u16;
+                    expected.cx = 2;
+                    expected.di += 2 * width as u16;
 
                     step(&mut cpu, &mut memory);
 
@@ -351,7 +331,7 @@ fn scas_accepts_prefix_orders_across_ip_wrap_and_repeat_expires_after_one_instru
                     assert_eq!(cpu.ip, ip.wrapping_add(3));
                     step(&mut cpu, &mut memory);
 
-                    expected[7] += width as u16;
+                    expected.di += width as u16;
                     assert_eq!(
                         registers(&cpu),
                         expected,
@@ -378,7 +358,7 @@ fn scas_reads_across_the_twenty_bit_physical_address_boundary() {
         memory[0] = 0x12;
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[7] = if opcode == 0xAE { 0x0010 } else { 0x0011 };
+        expected.di = if opcode == 0xAE { 0x0010 } else { 0x0011 };
 
         step(&mut cpu, &mut memory);
 

@@ -1,22 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn assert_mul_flags(actual: u16, initial: u16, expected_cf_of: u16) {
     // MUL/IMUL define CF/OF; SF/ZF/AF/PF are undefined, so do not constrain them.
@@ -40,7 +24,7 @@ fn mul_byte_computes_every_unsigned_product_and_sets_or_clears_cf_of() {
                 cpu.flags = flags;
                 let product = al * bl;
                 let mut expected_registers = registers(&cpu);
-                expected_registers[0] = product;
+                expected_registers.ax = product;
                 let mut memory = [0xF6, 0xE3]; // MUL BL; no immediate bytes exist.
 
                 assert!(matches!(
@@ -75,7 +59,7 @@ fn mul_byte_reads_every_register_before_overwriting_ax() {
         cpu.bx = 0x0807;
         cpu.flags = 0x0700;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = product;
+        expected_registers.ax = product;
         let mut memory = [0xF6, 0xE0 | source as u8];
         let original_memory = memory;
 
@@ -113,7 +97,7 @@ fn mul_byte_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0xFE01; // FF * FF = FE01.
+        expected_registers.ax = 0xFE01; // FF * FF = FE01.
         let mut memory = vec![0xCC; 0x100000];
         memory[0x0100..0x0100 + instruction.len()].copy_from_slice(instruction);
         memory[address] = 0xFF;
@@ -143,7 +127,7 @@ fn mul_byte_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         cpu.dx = 0xDEAD;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0x0068; // 02 * 34; old AH is replaced with zero.
+        expected_registers.ax = 0x0068; // 02 * 34; old AH is replaced with zero.
         let mut memory = vec![0xCC; 0x50000];
         for (index, byte) in instruction.into_iter().enumerate() {
             memory[0x30000 + usize::from(ip.wrapping_add(index as u16))] = byte;
@@ -201,8 +185,8 @@ fn mul_word_computes_full_unsigned_product_and_sets_or_clears_cf_of() {
             cpu.dx = 0xDEAD; // MUL ignores the old high half and replaces it.
             cpu.flags = flags;
             let mut expected_registers = registers(&cpu);
-            expected_registers[0] = expected_ax;
-            expected_registers[2] = expected_dx;
+            expected_registers.ax = expected_ax;
+            expected_registers.dx = expected_dx;
             let mut memory = [0xF7, 0xE3]; // MUL BX; no immediate bytes exist.
 
             assert!(matches!(
@@ -242,8 +226,8 @@ fn mul_word_reads_every_register_before_overwriting_ax_and_dx() {
         ] = initial;
         cpu.flags = 0x0700;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = ax;
-        expected_registers[2] = dx;
+        expected_registers.ax = ax;
+        expected_registers.dx = dx;
         let mut memory = [0xF7, 0xE0 | source as u8];
         let original_memory = memory;
 
@@ -278,8 +262,8 @@ fn mul_word_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0x3400;
-        expected_registers[2] = 0x0012; // 0100 * 1234 = 00123400.
+        expected_registers.ax = 0x3400;
+        expected_registers.dx = 0x0012; // 0100 * 1234 = 00123400.
         let mut memory = vec![0xCC; 0x100000];
         memory[0x0100..0x0100 + instruction.len()].copy_from_slice(instruction);
         memory[low] = 0x34;
@@ -309,7 +293,7 @@ fn mul_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         cpu.ax = 2;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0x2468;
+        expected_registers.ax = 0x2468;
         let mut memory = vec![0xCC; 0x50000];
         let before_wrap = 0x10000 - usize::from(ip);
         memory[0x30000 + usize::from(ip)..0x40000].copy_from_slice(&instruction[..before_wrap]);
@@ -366,7 +350,7 @@ fn imul_byte_computes_every_signed_product_and_sets_or_clears_cf_of() {
                 cpu.flags = flags;
                 let product = lhs * rhs;
                 let mut expected = registers(&cpu);
-                expected[0] = product as u16;
+                expected.ax = product as u16;
                 let mut memory = [0xF6, 0xEB]; // IMUL BL.
 
                 assert!(matches!(
@@ -408,8 +392,8 @@ fn imul_word_signed_products_and_overflow_boundaries() {
             cpu.dx = 0xDEAD; // The old DX does not contribute to the product.
             cpu.flags = flags;
             let mut expected = registers(&cpu);
-            expected[0] = low;
-            expected[2] = dx;
+            expected.ax = low;
+            expected.dx = dx;
             let mut memory = [0xF7, 0xEB]; // IMUL BX.
 
             assert!(matches!(
@@ -439,8 +423,8 @@ fn imul_reads_overlapping_source_registers_before_writing_the_product() {
         cpu.dx = dx;
         cpu.flags = 0x0FD7;
         let mut expected = registers(&cpu);
-        expected[0] = expected_ax;
-        expected[2] = expected_dx;
+        expected.ax = expected_ax;
+        expected.dx = expected_dx;
         let mut memory = [opcode, mod_rm];
 
         assert!(matches!(
@@ -476,9 +460,9 @@ fn imul_memory_operands_use_the_right_width_segment_and_wrapping() {
             cpu.ip = 0x0100;
             cpu.flags = 0x0FD7;
             let mut expected = registers(&cpu);
-            expected[0] = if opcode == 0xF6 { 6 } else { 0xFD06 };
+            expected.ax = if opcode == 0xF6 { 6 } else { 0xFD06 };
             if opcode == 0xF7 {
-                expected[2] = 0xFFFF; // -3 * 00FEh = -762.
+                expected.dx = 0xFFFF; // -3 * 00FEh = -762.
             }
             let mut memory = vec![0xCC; 0x100000];
             memory[0x100..0x100 + instruction.len()].copy_from_slice(&instruction);

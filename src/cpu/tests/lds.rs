@@ -1,22 +1,6 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -34,10 +18,6 @@ fn setup() -> Cpu {
     cpu
 }
 
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
 #[test]
 fn lds_loads_little_endian_offset_and_segment_into_every_word_register() {
     for reg in 0..8 {
@@ -51,7 +31,7 @@ fn lds_loads_little_endian_offset_and_segment_into_every_word_register() {
                 cpu.flags = flags;
                 let mut expected = registers(&cpu);
                 expected[reg] = offset;
-                expected[11] = segment;
+                expected.ds = segment;
                 let mut memory = vec![0xCC; 0x50000];
                 // Unaligned pointer at the old DS:0201h.
                 memory[0x10100..0x10104].copy_from_slice(&[
@@ -103,7 +83,7 @@ fn lds_resolves_the_whole_pointer_before_changing_ds_or_an_address_register() {
             let original_memory = memory.clone();
             let mut expected = registers(&cpu);
             expected[reg] = 0x1234;
-            expected[11] = 0x5678; // Even an ES/SS/CS override still loads DS.
+            expected.ds = 0x5678; // Even an ES/SS/CS override still loads DS.
 
             step(&mut cpu, &mut memory);
 
@@ -137,8 +117,8 @@ fn lds_reads_a_pointer_across_the_twenty_bit_address_boundary() {
         }
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[6] = 0x1234;
-        expected[11] = 0x5678;
+        expected.si = 0x1234;
+        expected.ds = 0x5678;
 
         step(&mut cpu, &mut memory);
 
@@ -161,8 +141,8 @@ fn lds_decodes_modrm_and_displacement_across_ip_wrap() {
         memory[0x20201..0x20205].copy_from_slice(&[0x34, 0x12, 0x78, 0x56]);
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[3] = 0x1234;
-        expected[11] = 0x5678;
+        expected.bx = 0x1234;
+        expected.ds = 0x5678;
 
         step(&mut cpu, &mut memory);
 

@@ -1,4 +1,5 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 // Intel PUSH: 68 iw pushes a word; 6A ib sign-extends the byte to a word.
@@ -14,23 +15,6 @@ const STACKS: [(u16, u16, usize); 4] = [
     (0xFFFE, 0xFFFC, 0x3FFFC),
 ];
 
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
-
 fn seed_registers(cpu: &mut Cpu) {
     [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
         [0xA55A, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
@@ -40,10 +24,6 @@ fn seed_registers(cpu: &mut Cpu) {
     cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     cpu.sp = 0x1000;
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 #[test]
@@ -97,7 +77,7 @@ fn check_push(instruction: &[u8], bytes: [u8; 2], (sp, final_sp, address): (u16,
         cpu.sp = sp;
         cpu.flags = flags;
         let mut expected_registers = registers(&cpu);
-        expected_registers[4] = final_sp;
+        expected_registers.sp = final_sp;
         let mut memory = vec![0xCC; 0x50000];
         memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
         let mut expected_memory = memory.clone();
@@ -128,8 +108,8 @@ fn i286_immediate_pushes_round_trip_through_pop() {
             cpu.sp = sp;
             cpu.flags = flags;
             let mut expected_registers = registers(&cpu);
-            expected_registers[0] = 0x1234; // AX after POP AX.
-            expected_registers[3] = 0xFFFF; // BX after POP BX.
+            expected_registers.ax = 0x1234; // AX after POP AX.
+            expected_registers.bx = 0xFFFF; // BX after POP BX.
             let mut memory = vec![0xCC; 0x50000];
             memory[0x10100..0x10107].copy_from_slice(&[
                 0x68, 0x34, 0x12, // PUSH word 1234h.
@@ -169,7 +149,7 @@ fn i286_immediate_pushes_do_not_fetch_past_the_immediate() {
         cpu.ip = ip;
         let flags = cpu.flags;
         let mut expected_registers = registers(&cpu);
-        expected_registers[4] = 0x0FFE;
+        expected_registers.sp = 0x0FFE;
         let mut memory = vec![0xCC; 0x4000];
         memory[usize::from(ip)..].copy_from_slice(instruction);
         let mut expected_memory = memory.clone();
@@ -207,7 +187,7 @@ fn i286_immediate_pushes_report_short_ram_without_partial_word_writes() {
 
             // A failed write may have decremented SP; no guest fault rollback is asserted.
             let mut expected_registers = original_registers;
-            expected_registers[4] = cpu.sp;
+            expected_registers.sp = cpu.sp;
             assert_eq!(registers(&cpu), expected_registers);
             assert_eq!(cpu.flags, flags);
             assert_eq!(cpu.ip, 0x0100 + instruction.len() as u16);

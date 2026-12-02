@@ -1,27 +1,11 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 // 286 SMSW (0F 01 /4) stores MSW into r/m16, without changing FLAGS or MSW.
 // In real mode a memory destination at FFFFh raises interrupt 13, restarting
 // at the instruction's first prefix. Intel 286 manual, B-103 and chapter 5:
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
@@ -40,17 +24,13 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
 #[test]
 fn i286_smsw_ax_reports_reset_msw_without_changing_flags_or_memory() {
     let (mut cpu, mut memory) = setup(&[0x0F, 0x01, 0xE0]);
     assert_eq!(cpu.msw, 0xFFF0, "286 MSW reset value");
     let flags = cpu.flags;
     let mut expected = registers(&cpu);
-    expected[0] = 0xFFF0;
+    expected.ax = 0xFFF0;
     let original_memory = memory.clone();
 
     step(&mut cpu, &mut memory);
@@ -299,7 +279,7 @@ fn i286_smsw_consumes_exact_opcode_modrm_and_displacement_bytes() {
         let mut expected = registers(&cpu);
         let mut expected_memory = memory.clone();
         if instruction == [0x0F, 0x01, 0xE0] {
-            expected[0] = 0xFFF0;
+            expected.ax = 0xFFF0;
         } else {
             expected_memory[0x0200..0x0202].copy_from_slice(&[0xF0, 0xFF]);
         }

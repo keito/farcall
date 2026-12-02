@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::segment_caches as segments;
 use crate::registers::{Reg16, SegmentReg};
 
 // MOV CS,r/m16 (8E /1) is invalid on the 286, including in real mode.
@@ -11,18 +12,6 @@ fn registers(cpu: &Cpu) -> [u16; 8] {
     [
         cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
     ]
-}
-
-fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
-    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
-        (
-            state.value,
-            state
-                .cache
-                .as_ref()
-                .map(|cache| (cache.base, cache.limit, cache.access)),
-        )
-    })
 }
 
 fn setup(instruction: &[u8], start_ip: u16) -> (Cpu, Vec<u8>) {

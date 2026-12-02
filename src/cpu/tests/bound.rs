@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Intel 286 BOUND: signed, inclusive word limits; #BR=5, register operand #UD=6,
@@ -6,23 +7,6 @@ use crate::registers::SegmentReg;
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
 // On 8088, 62 aliases 72 (JB); the next byte is a signed branch displacement.
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
@@ -115,7 +99,7 @@ fn i286_bound_signed_comparisons_include_both_endpoints_and_all_registers() {
                 // Assign the selected register without depending on Reg16 decoding.
                 [
                     cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-                ] = values[..8].try_into().unwrap();
+                ] = values.general();
                 cpu.flags = flags;
                 memory[0x10100..0x10104].copy_from_slice(&[0x62, (reg as u8) << 3 | 6, 0, 2]);
                 write_bounds(&mut memory, 0x20200, lower, upper);
@@ -359,7 +343,7 @@ fn i286_bound_guest_handler_can_fix_the_index_and_iret_to_retry() {
     memory[20..24].copy_from_slice(&[0, 4, 0, 0x50]);
     memory[0x50400..0x50404].copy_from_slice(&[0xB8, 0, 0, 0xCF]); // MOV AX,0; IRET.
     let mut expected_registers = registers(&cpu);
-    expected_registers[0] = 0;
+    expected_registers.ax = 0;
     check_step(&mut cpu, &mut memory, Some(5), 0x0100);
     cpu.enter_interrupt(&mut memory, 5, cpu.ip).unwrap();
     // Execute exactly MOV, IRET, BOUND; a broken retry cannot loop indefinitely.

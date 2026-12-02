@@ -1,26 +1,6 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
 
 fn assert_flags(actual: u16, initial: u16, expected: u16, count: u8) {
     if count == 0 {
@@ -42,7 +22,7 @@ fn check_dh_cases(cases: &[(u8, u8, u8, u16)]) {
             cpu.cx = 0xA500 | u16::from(count);
             cpu.flags = initial_flags;
             let mut expected = registers(&cpu);
-            expected[2] = (u16::from(result) << 8) | 0x5A;
+            expected.dx = (u16::from(result) << 8) | 0x5A;
             let mut memory = [0xD2, 0xE6]; // SHL DH, CL; no immediate byte.
 
             step(&mut cpu, &mut memory);
@@ -153,7 +133,7 @@ fn shifting_cl_uses_the_original_count_even_though_cl_is_the_destination() {
         cpu.cx = 0xA500 | count;
         cpu.flags = 0x0FD7;
         let mut expected = registers(&cpu);
-        expected[1] = 0xA500 | result;
+        expected.cx = 0xA500 | result;
         let mut memory = [0xD2, 0xE1]; // SHL CL, CL
 
         step(&mut cpu, &mut memory);

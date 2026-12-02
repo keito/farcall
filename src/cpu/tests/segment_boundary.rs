@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::step;
 use crate::registers::SegmentReg;
 
 // 8088 word accesses wrap the OFFSET, independently of the 20-bit bus wrap.
@@ -22,10 +23,6 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut memory = vec![0xCC; 0x100000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn assert_memory(actual: &[u8], expected: &[u8]) {

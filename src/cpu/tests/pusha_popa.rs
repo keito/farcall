@@ -1,4 +1,5 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuModel};
+use crate::cpu::tests::support::{Registers, registers, step};
 use crate::registers::SegmentReg;
 
 // Intel PUSHA/POPA: save AX,CX,DX,BX,original SP,BP,SI,DI; restore in
@@ -6,23 +7,6 @@ use crate::registers::SegmentReg;
 // https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2b-manual.pdf
 // 8088 60/61 are JO/JNO aliases, established by microcode analysis:
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn seed_registers(cpu: &mut Cpu) {
     [cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.bp, cpu.si, cpu.di] =
@@ -45,10 +29,6 @@ fn setup_286(instruction: &[u8], sp: u16, flags: u16) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
 #[test]
 fn i286_pusha_writes_exact_frame_with_original_sp_and_preserves_flags() {
     // These stacks stay within the segment, including a final SP of zero.
@@ -61,7 +41,7 @@ fn i286_pusha_writes_exact_frame_with_original_sp_and_preserves_flags() {
             for flags in [0x0002, 0x0FD7] {
                 let (mut cpu, mut memory) = setup_286(instruction, sp, flags);
                 let mut expected_registers = registers(&cpu);
-                expected_registers[4] = final_sp;
+                expected_registers.sp = final_sp;
                 let [sp_low, sp_high] = sp.to_le_bytes();
                 let mut expected_memory = memory.clone();
                 // Ascending addresses from final SS:SP: DI,SI,BP,SP,BX,DX,CX,AX.
@@ -112,10 +92,20 @@ fn i286_popa_restores_prebuilt_frame_and_ignores_saved_sp() {
 
                     assert_eq!(
                         registers(&cpu),
-                        [
-                            0xDEF0, 0x9ABC, 0x5678, 0x1234, final_sp, 0xE5F6, 0xC3D4, 0xA1B2,
-                            0x1000, 0x2000, 0x4000, 0x3000,
-                        ],
+                        Registers {
+                            ax: 0xDEF0,
+                            cx: 0x9ABC,
+                            dx: 0x5678,
+                            bx: 0x1234,
+                            sp: final_sp,
+                            bp: 0xE5F6,
+                            si: 0xC3D4,
+                            di: 0xA1B2,
+                            cs: 0x1000,
+                            ds: 0x2000,
+                            es: 0x4000,
+                            ss: 0x3000,
+                        },
                         "saved SP slot={saved_sp:04X}"
                     );
                     assert_eq!(cpu.ip, 0x0100 + instruction.len() as u16);

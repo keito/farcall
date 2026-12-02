@@ -12,6 +12,7 @@ mod disk;
 mod general_protection;
 mod insb;
 mod insw;
+mod string_input;
 mod xt_cf;
 
 #[test]

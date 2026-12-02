@@ -1,5 +1,6 @@
 use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult};
-use crate::{memory::MemoryError, registers::SegmentReg};
+use crate::cpu::tests::support::registers;
+use crate::memory::MemoryError;
 
 // A 286 instruction must not wrap around the end of its code segment.
 // AMD 80286 datasheet, PDF page 14:
@@ -21,23 +22,6 @@ fn setup(model: CpuModel, start_ip: u16, instruction: &[u8]) -> (Cpu, Vec<u8>) {
     memory[0x0200..0x0202].copy_from_slice(&[0x34, 0x12]);
     memory[0x0800..0x0802].copy_from_slice(&[0x00, 0x01]);
     (cpu, memory)
-}
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.bx,
-        cpu.cx,
-        cpu.dx,
-        cpu.si,
-        cpu.di,
-        cpu.bp,
-        cpu.sp,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
 }
 
 #[test]

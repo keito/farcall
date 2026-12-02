@@ -1,4 +1,5 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult};
+use super::{Cpu, CpuError, CpuModel};
+use crate::cpu::tests::support::{registers, step};
 use crate::memory::MemoryError;
 use crate::registers::SegmentReg;
 
@@ -6,23 +7,6 @@ use crate::registers::SegmentReg;
 // https://www.intel.com/content/dam/www/public/us/en/documents/manuals/64-ia-32-architectures-software-developer-vol-2a-manual.pdf
 // On 8088, C9 instead aliases CB (RETF: pop IP, then CS).
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(model, 0);
@@ -37,10 +21,6 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
     cpu.ip = 0x0100;
     (cpu, vec![0xCC; 0x50000])
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 #[test]
@@ -68,8 +48,8 @@ fn i286_leave_restores_bp_from_ss_and_discards_locals_preserving_flags() {
                         memory[address..address + 2].copy_from_slice(&saved_bp.to_le_bytes());
                         let original_memory = memory.clone();
                         let mut expected = registers(&cpu);
-                        expected[4] = final_sp;
-                        expected[5] = saved_bp;
+                        expected.sp = final_sp;
+                        expected.bp = saved_bp;
 
                         step(&mut cpu, &mut memory);
 
@@ -153,8 +133,8 @@ fn i286_leave_then_ret_unwinds_a_guest_stack_frame() {
     let flags = cpu.flags;
     let original_memory = memory.clone();
     let mut expected = registers(&cpu);
-    expected[4] = 0x1000;
-    expected[5] = 0x5678;
+    expected.sp = 0x1000;
+    expected.bp = 0x5678;
 
     step(&mut cpu, &mut memory);
 
@@ -164,7 +144,7 @@ fn i286_leave_then_ret_unwinds_a_guest_stack_frame() {
 
     step(&mut cpu, &mut memory);
 
-    expected[4] = 0x1002;
+    expected.sp = 0x1002;
     assert_eq!(registers(&cpu), expected);
     assert_eq!(cpu.ip, 0x2479);
     assert_eq!(cpu.flags, flags);
@@ -225,8 +205,8 @@ fn check_far_return(is_286: bool, opcode: u8) {
                     }
                     let original_memory = memory.clone();
                     let mut expected = registers(&cpu);
-                    expected[4] = final_sp;
-                    expected[8] = 0x4567;
+                    expected.sp = final_sp;
+                    expected.cs = 0x4567;
 
                     step(&mut cpu, &mut memory);
 

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::{Registers, registers};
 use crate::registers::SegmentReg;
 
 // Intel SDM: the 8088 uses all eight count bits; the 286 masks to five.
@@ -296,24 +297,7 @@ const TARGETS: [Target; 12] = [
     Target::EsOverride,
 ];
 
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Es),
-    ]
-}
-
-fn set_register(words: &mut [u16; 12], width: Width, rm: u8, value: u16) {
+fn set_register(words: &mut Registers, width: Width, rm: u8, value: u16) {
     match width {
         Width::Word => words[usize::from(rm)] = value,
         Width::Byte => {
@@ -441,7 +425,7 @@ fn check_case(
         set_register(&mut expected_registers, width, rm, input);
         [
             cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-        ] = expected_registers[..8].try_into().unwrap();
+        ] = expected_registers.general();
     } else {
         let address = address.unwrap();
         let length = if matches!(width, Width::Byte) { 1 } else { 2 };
@@ -492,7 +476,14 @@ fn check_cl_counts(is_286: bool, operation_index: usize) {
         for (index, cl) in COUNTS.into_iter().enumerate() {
             let fixture = if is_286 { I286_INDEXES[index] } else { index };
             for (carry, flag_pattern) in [0x0000, 0x0FD5].into_iter().enumerate() {
-                for target in TARGETS {
+                // Exercise the complete count table in both register and memory
+                // paths. Other destinations cover no-op, one-bit and model masking.
+                let targets: &[Target] = if matches!(cl, 0 | 1 | 32 | 33) {
+                    &TARGETS
+                } else {
+                    &[Target::Register(0), Target::DsDirect]
+                };
+                for &target in targets {
                     check_case(
                         is_286,
                         operation,
@@ -543,7 +534,14 @@ fn check_immediate_counts(operation_index: usize, width: Width) {
         // A different CL verifies that the immediate supplies the count.
         for cl in [0, 0xE7] {
             for (carry, flag_pattern) in [0x0000, 0x0FD5].into_iter().enumerate() {
-                for target in TARGETS.into_iter().chain([Target::Register(1)]) {
+                let targets: &[Target] = if matches!(immediate, 0 | 1 | 32 | 33) {
+                    &TARGETS
+                } else {
+                    &[Target::Register(0), Target::DsDirect]
+                };
+                // CL/CX remains covered at every count: the immediate, not the
+                // overlapping register's low byte, supplies the count.
+                for target in targets.iter().copied().chain([Target::Register(1)]) {
                     check_case(
                         true,
                         operation,
@@ -602,7 +600,12 @@ fn check_implicit_one(is_286: bool) {
             };
             for cl in [0, 32, 255] {
                 for (carry, flag_pattern) in [0x0000, 0x0FD5].into_iter().enumerate() {
-                    for target in TARGETS {
+                    let targets: &[Target] = if cl == 255 {
+                        &TARGETS
+                    } else {
+                        &[Target::Register(0), Target::DsDirect]
+                    };
+                    for &target in targets {
                         check_case(
                             is_286,
                             operation,

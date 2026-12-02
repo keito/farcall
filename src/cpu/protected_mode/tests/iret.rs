@@ -1,3 +1,4 @@
+use crate::cpu::tests::support::{CpuSnapshot as Snapshot, segment_snapshot, step};
 use crate::cpu::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, SegmentState};
 
 use super::super::SegmentDescriptor;
@@ -211,52 +212,7 @@ impl Fixture {
     }
 
     fn run(&mut self) {
-        assert!(matches!(
-            self.cpu.step(&mut self.memory).unwrap(),
-            CpuStepResult::Continue
-        ));
-    }
-}
-
-type SegmentSnapshot = (u16, Option<(u32, u16, u8)>);
-
-fn segment_snapshot(state: &SegmentState) -> SegmentSnapshot {
-    (
-        state.value,
-        state.cache.as_ref().map(|d| (d.base, d.limit, d.access)),
-    )
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Snapshot {
-    general: [u16; 8],
-    segments: [SegmentSnapshot; 6],
-    ip: u16,
-    flags: u16,
-    msw: u16,
-    cpl: u8,
-    tables: [(u32, u16); 2],
-    halted: bool,
-}
-
-impl Snapshot {
-    fn new(cpu: &Cpu) -> Self {
-        Self {
-            general: [
-                cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-            ],
-            segments: [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss, &cpu.ldtr, &cpu.tr]
-                .map(segment_snapshot),
-            ip: cpu.ip,
-            flags: cpu.flags,
-            msw: cpu.msw,
-            cpl: cpu.cpl,
-            tables: [
-                (cpu.gdtr.base, cpu.gdtr.limit),
-                (cpu.idtr.base, cpu.idtr.limit),
-            ],
-            halted: cpu.halted,
-        }
+        step(&mut self.cpu, &mut self.memory);
     }
 }
 

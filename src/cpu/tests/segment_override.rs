@@ -1,4 +1,5 @@
-use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use super::{Cpu, CpuError, CpuModel, MemoryError};
+use crate::cpu::tests::support::step;
 use crate::registers::SegmentReg;
 
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
@@ -18,10 +19,6 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut memory = vec![0xCC; 0x50000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn segments(cpu: &Cpu) -> [u16; 4] {

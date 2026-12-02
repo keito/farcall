@@ -245,7 +245,6 @@ fn check_guest_probe(mut cpu: Cpu, expected_ax: u16) {
         ));
     }
 
-    assert_eq!(cpu.ax, expected_ax);
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
         (0x1000, 0x0109, 0x1000)

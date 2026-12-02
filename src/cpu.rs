@@ -15,7 +15,7 @@ mod protected_mode;
 mod value;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 pub(crate) struct Cpu {
     pub(crate) ax: u16,

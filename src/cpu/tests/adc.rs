@@ -1,26 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Es),
-    ]
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
 
 // LHS, RHS, incoming CF, result, literal CF/PF/AF/ZF/SF/OF expectations.
 type Case = (u16, u16, bool, u16, u16);
@@ -158,7 +138,7 @@ fn check_memory(opcode: u8, mut cpu: Cpu, instruction: &[u8], address: usize, hi
     if opcode < 0x12 {
         expected_memory[address] = 4;
     } else {
-        expected_registers[0] = if word { 4 } else { 0x045A };
+        expected_registers.ax = if word { 4 } else { 0x045A };
     }
     let next_ip = cpu.ip.wrapping_add(instruction.len() as u16);
 
@@ -260,7 +240,7 @@ fn adc_memory_address_uses_register_value_before_destination_changes() {
                 expected_memory[0x102] = 1;
             }
         } else {
-            expected_registers[3] = 0x0104;
+            expected_registers.bx = 0x0104;
         }
 
         step(&mut cpu, &mut memory);
@@ -293,7 +273,7 @@ fn adc_reads_exact_operand_width_and_preserves_state_on_missing_memory() {
                 if opcode < 0x12 {
                     expected_memory[offset as usize] = 3;
                 } else {
-                    expected_registers[0] = 3;
+                    expected_registers.ax = 3;
                 }
                 assert_eq!(cpu.flags, (0xFFD7 & !0x08D5) | 0x0004);
             } else {

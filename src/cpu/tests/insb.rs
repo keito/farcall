@@ -1,5 +1,6 @@
 use super::super::{PortReadDest8, SegmentState, protected_mode::SegmentDescriptor};
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Install caches directly to test INSB's destination resolution independently
@@ -46,27 +47,10 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
-
 fn check_input_event(cpu: &mut Cpu, memory: &mut [u8], address: usize, di: u16, cx: u16, ip: u16) {
     let mut expected = registers(cpu);
-    expected[1] = cx;
-    expected[7] = di;
+    expected.cx = cx;
+    expected.di = di;
     let flags = cpu.flags;
     let original_memory = memory.to_vec();
 

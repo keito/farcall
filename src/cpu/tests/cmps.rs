@@ -1,22 +1,6 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuModel};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -34,10 +18,6 @@ fn setup(instruction: &[u8], ip: u16) -> (Cpu, Vec<u8>) {
         memory[0x10000 + usize::from(ip.wrapping_add(index as u16))] = byte;
     }
     (cpu, memory)
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn assert_flags(actual: u16, initial: u16, arithmetic: u16) {
@@ -66,8 +46,8 @@ fn cmpsb_subtracts_ds_si_minus_es_di_without_storing_or_changing_cx() {
                 memory[0x43000] = destination;
                 let original_memory = memory.clone();
                 let mut expected = registers(&cpu);
-                expected[6] = if flags & 0x0400 == 0 { 0x2001 } else { 0x1FFF };
-                expected[7] = if flags & 0x0400 == 0 { 0x3001 } else { 0x2FFF };
+                expected.si = if flags & 0x0400 == 0 { 0x2001 } else { 0x1FFF };
+                expected.di = if flags & 0x0400 == 0 { 0x3001 } else { 0x2FFF };
 
                 step(&mut cpu, &mut memory);
 
@@ -98,8 +78,8 @@ fn cmpsb_wraps_both_indexes_according_to_df() {
         memory[0x40000 + usize::from(di)] = 0x01;
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[6] = next_si;
-        expected[7] = next_di;
+        expected.si = next_si;
+        expected.di = next_di;
 
         step(&mut cpu, &mut memory);
 
@@ -123,8 +103,8 @@ fn cmpsb_segment_overrides_change_only_the_si_source() {
         memory[0x43000] = 0x01; // Destination is always ES:DI.
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[6] = 0x2001;
-        expected[7] = 0x3001;
+        expected.si = 0x2001;
+        expected.di = 0x3001;
 
         step(&mut cpu, &mut memory);
 
@@ -158,9 +138,9 @@ fn check_early_stop(prefix: u8, source: &[u8], destination: &[u8], arithmetic: u
         }
         let original_memory = memory.clone();
         let mut expected = registers(&cpu);
-        expected[1] = 1; // Initial CX=3, two comparisons completed.
-        expected[6] = if backwards { 0x1FFE } else { 0x2002 };
-        expected[7] = if backwards { 0x2FFE } else { 0x3002 };
+        expected.cx = 1; // Initial CX=3, two comparisons completed.
+        expected.si = if backwards { 0x1FFE } else { 0x2002 };
+        expected.di = if backwards { 0x2FFE } else { 0x3002 };
 
         step(&mut cpu, &mut memory);
 
@@ -199,9 +179,9 @@ fn repeated_cmpsb_is_limited_by_full_cx_instead_of_the_prefix_byte() {
             });
             let original_memory = memory.clone();
             let mut expected = registers(&cpu);
-            expected[1] = 0;
-            expected[6] = 0x2000 + count;
-            expected[7] = 0x3000 + count;
+            expected.cx = 0;
+            expected.si = 0x2000 + count;
+            expected.di = 0x3000 + count;
 
             step(&mut cpu, &mut memory);
 
@@ -256,17 +236,17 @@ fn repe_cmpsb_accepts_either_prefix_order_and_does_not_leak_prefixes() {
             memory[0x22002] = 0x33; // Next, plain CMPSB uses DS again.
             let original_memory = memory.clone();
             let mut expected = registers(&cpu);
-            expected[1] = 1;
-            expected[6] = 0x2002;
-            expected[7] = 0x3002;
+            expected.cx = 1;
+            expected.si = 0x2002;
+            expected.di = 0x3002;
 
             step(&mut cpu, &mut memory);
 
             assert_eq!(registers(&cpu), expected);
             assert_flags(cpu.flags, 0x0BD7, 0x0000); // 22-20=02: nonzero, odd parity.
             assert_eq!(cpu.ip, ip.wrapping_add(3));
-            expected[6] = 0x2003;
-            expected[7] = 0x3003;
+            expected.si = 0x2003;
+            expected.di = 0x3003;
 
             step(&mut cpu, &mut memory);
 

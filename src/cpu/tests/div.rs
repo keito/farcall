@@ -1,22 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn assert_control_flags(actual: u16, initial: u16) {
     // DIV/IDIV leave CF/PF/AF/ZF/SF/OF undefined. Only check the other bits.
@@ -41,8 +25,8 @@ fn div_word_uses_the_full_unsigned_dividend_and_returns_quotient_and_remainder()
             cpu.bx = divisor;
             cpu.flags = flags;
             let mut expected_registers = registers(&cpu);
-            expected_registers[0] = quotient;
-            expected_registers[2] = remainder;
+            expected_registers.ax = quotient;
+            expected_registers.dx = remainder;
             let mut memory = [0xF7, 0xF3]; // DIV BX; no immediate follows.
 
             assert!(matches!(
@@ -80,8 +64,8 @@ fn div_word_register_sources_include_ax_and_preserve_unrelated_registers() {
         ] = [100, 3, 0, 6, 7, 8, 9, 10];
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = quotient;
-        expected_registers[2] = remainder;
+        expected_registers.ax = quotient;
+        expected_registers.dx = remainder;
         let mut memory = [0xF7, 0xF0 | source];
         let original_memory = memory;
 
@@ -125,8 +109,8 @@ fn div_word_zero_divisor_and_oversized_quotient_report_interrupt_zero() {
             // On an 8086 divide error, quotient/remainder are undefined.
             // Do not require a particular AX/DX value; other registers must survive.
             let mut actual_registers = registers(&cpu);
-            actual_registers[0] = original_registers[0];
-            actual_registers[2] = original_registers[2];
+            actual_registers.ax = original_registers.ax;
+            actual_registers.dx = original_registers.dx;
             assert_eq!(actual_registers, original_registers);
             assert_control_flags(cpu.flags, flags);
             assert_eq!(cpu.ip, 2, "8086 return IP points after DIV");
@@ -177,8 +161,8 @@ fn div_word_reads_segmented_memory_with_displacements_and_bus_wrapping() {
         cpu.ip = 0x0100;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0x0100;
-        expected_registers[2] = 3; // 00010203h / 0102h = 0100h remainder 3.
+        expected_registers.ax = 0x0100;
+        expected_registers.dx = 3; // 00010203h / 0102h = 0100h remainder 3.
         let mut memory = vec![0xCC; 0x100000];
         memory[0x0100..0x0100 + instruction.len()].copy_from_slice(instruction);
         memory[low] = 0x02;
@@ -208,8 +192,8 @@ fn div_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         cpu.ax = 10;
         cpu.flags = 0x0FD7;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 3;
-        expected_registers[2] = 1;
+        expected_registers.ax = 3;
+        expected_registers.dx = 1;
         let mut memory = vec![0xCC; 0x50000];
         let before_wrap = 0x10000 - usize::from(ip);
         memory[0x30000 + usize::from(ip)..0x40000].copy_from_slice(&instruction[..before_wrap]);
@@ -279,7 +263,7 @@ fn idiv_byte_signed_quotients_remainders_and_8086_boundaries() {
             cpu.dx = 0xBEEF;
             cpu.flags = flags;
             let mut expected = registers(&cpu);
-            expected[0] = (remainder << 8) | quotient;
+            expected.ax = (remainder << 8) | quotient;
             let mut memory = [0xF6, 0xFB]; // IDIV BL.
 
             assert!(matches!(
@@ -321,8 +305,8 @@ fn idiv_word_signed_quotients_remainders_and_8086_boundaries() {
             cpu.bx = divisor;
             cpu.flags = flags;
             let mut expected = registers(&cpu);
-            expected[0] = quotient;
-            expected[2] = remainder;
+            expected.ax = quotient;
+            expected.dx = remainder;
             let mut memory = [0xF7, 0xFB]; // IDIV BX.
 
             assert!(matches!(
@@ -383,9 +367,9 @@ fn idiv_zero_divisors_and_signed_overflow_report_interrupt_zero_without_panickin
 
             // Error quotient/remainder are undefined, but unrelated registers survive.
             let mut actual = registers(&cpu);
-            actual[0] = original[0];
+            actual.ax = original.ax;
             if opcode == 0xF7 {
-                actual[2] = original[2];
+                actual.dx = original.dx;
             }
             assert_eq!(actual, original);
             assert_control_flags(cpu.flags, flags);
@@ -408,8 +392,8 @@ fn idiv_reads_overlapping_source_registers_before_writing_results() {
         cpu.dx = dx;
         cpu.flags = 0x0FD7;
         let mut expected = registers(&cpu);
-        expected[0] = expected_ax;
-        expected[2] = expected_dx;
+        expected.ax = expected_ax;
+        expected.dx = expected_dx;
         let mut memory = [opcode, mod_rm];
 
         assert!(matches!(
@@ -445,9 +429,9 @@ fn idiv_memory_operands_use_the_right_width_segment_and_wrapping() {
             cpu.ip = 0x0100;
             cpu.flags = 0x0FD7;
             let mut expected = registers(&cpu);
-            expected[0] = if opcode == 0xF6 { 0xFF02 } else { 0x0000 };
+            expected.ax = if opcode == 0xF6 { 0xFF02 } else { 0x0000 };
             if opcode == 0xF7 {
-                expected[2] = 0xFFF9; // -7 / +253 = 0 remainder -7.
+                expected.dx = 0xFFF9; // -7 / +253 = 0 remainder -7.
             }
             let mut memory = vec![0xCC; 0x100000];
             memory[0x100..0x100 + instruction.len()].copy_from_slice(&instruction);
@@ -536,11 +520,11 @@ fn check_idiv_quotient_limit(
                     );
                     let mut expected_registers = original;
                     if opcode == 0xF6 {
-                        expected_registers[0] =
+                        expected_registers.ax =
                             (u16::from(remainder as u8) << 8) | u16::from(quotient as u8);
                     } else {
-                        expected_registers[0] = quotient as u16;
-                        expected_registers[2] = remainder as u16;
+                        expected_registers.ax = quotient as u16;
+                        expected_registers.dx = remainder as u16;
                     }
                     assert_eq!(registers(&cpu), expected_registers, "{context}");
                     assert_eq!(cpu.ip, after_ip, "{context}");
@@ -558,9 +542,9 @@ fn check_idiv_quotient_limit(
                     let mut actual_registers = registers(&cpu);
                     if !is_286 {
                         // 8088 fault results may alter AX (and DX for word IDIV).
-                        actual_registers[0] = original[0];
+                        actual_registers.ax = original.ax;
                         if opcode == 0xF7 {
-                            actual_registers[2] = original[2];
+                            actual_registers.dx = original.dx;
                         }
                     }
                     assert_eq!(

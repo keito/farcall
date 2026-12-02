@@ -1,22 +1,6 @@
-use super::{Cpu, CpuModel, CpuStepResult};
+use super::{Cpu, CpuModel};
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -34,10 +18,6 @@ fn setup(instruction: &[u8]) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
-}
-
 #[test]
 fn movsb_copies_one_byte_in_either_direction_without_changing_ax_cx_or_flags() {
     for (flags, next_si, next_di) in [(0x0BD7, 0x2001, 0x3001), (0x0FD7, 0x1FFF, 0x2FFF)] {
@@ -49,8 +29,8 @@ fn movsb_copies_one_byte_in_either_direction_without_changing_ax_cx_or_flags() {
             let mut expected_memory = memory.clone();
             expected_memory[0x43000] = 0x42;
             let mut expected = registers(&cpu);
-            expected[6] = next_si;
-            expected[7] = next_di;
+            expected.si = next_si;
+            expected.di = next_di;
 
             step(&mut cpu, &mut memory);
 
@@ -91,13 +71,13 @@ fn rep_movsb_copies_full_cx_adjacent_bytes_in_both_directions_regardless_of_zf()
                 expected_memory[dest] = value;
             }
             let mut expected = registers(&cpu);
-            expected[1] = 0;
-            expected[6] = if backwards {
+            expected.cx = 0;
+            expected.si = if backwards {
                 0x2000 - count
             } else {
                 0x2000 + count
             };
-            expected[7] = if backwards {
+            expected.di = if backwards {
                 0x3000 - count
             } else {
                 0x3000 + count
@@ -132,9 +112,9 @@ fn rep_movsb_wraps_both_indexes_by_one_within_their_segments() {
             expected_memory[0x40000 + usize::from(offset)] = value;
         }
         let mut expected = registers(&cpu);
-        expected[1] = 0;
-        expected[6] = next_index;
-        expected[7] = next_index;
+        expected.cx = 0;
+        expected.si = next_index;
+        expected.di = next_index;
 
         step(&mut cpu, &mut memory);
 
@@ -179,8 +159,8 @@ fn movsw_copies_one_word_in_either_direction_without_changing_ax_cx_or_flags() {
             let mut expected_memory = memory.clone();
             expected_memory[0x43000..0x43002].copy_from_slice(&[0x34, 0x12]);
             let mut expected = registers(&cpu);
-            expected[6] = next_si;
-            expected[7] = next_di;
+            expected.si = next_si;
+            expected.di = next_di;
 
             step(&mut cpu, &mut memory);
 
@@ -218,13 +198,13 @@ fn rep_movsw_copies_full_cx_words_in_both_directions_regardless_of_zf() {
                 expected_memory[dest..dest + 2].copy_from_slice(&bytes);
             }
             let mut expected = registers(&cpu);
-            expected[1] = 0;
-            expected[6] = if backwards {
+            expected.cx = 0;
+            expected.si = if backwards {
                 0x2000 - 2 * count
             } else {
                 0x2000 + 2 * count
             };
-            expected[7] = if backwards {
+            expected.di = if backwards {
                 0x3000 - 2 * count
             } else {
                 0x3000 + 2 * count
@@ -260,9 +240,9 @@ fn rep_movsw_wraps_both_indexes_within_their_segments() {
             expected_memory[dest..dest + 2].copy_from_slice(&bytes);
         }
         let mut expected = registers(&cpu);
-        expected[1] = 0;
-        expected[6] = next_index;
-        expected[7] = next_index;
+        expected.cx = 0;
+        expected.si = next_index;
+        expected.di = next_index;
 
         step(&mut cpu, &mut memory);
 
@@ -288,9 +268,9 @@ fn rep_movsw_segment_prefixes_override_only_the_source_in_either_order() {
             let mut expected_memory = memory.clone();
             expected_memory[0x43000..0x43004].copy_from_slice(&[0x34, 0x12, 0xCD, 0xAB]);
             let mut expected = registers(&cpu);
-            expected[1] = 0;
-            expected[6] = 0x2004;
-            expected[7] = 0x3004;
+            expected.cx = 0;
+            expected.si = 0x2004;
+            expected.di = 0x3004;
 
             step(&mut cpu, &mut memory);
 
@@ -301,8 +281,8 @@ fn rep_movsw_segment_prefixes_override_only_the_source_in_either_order() {
 
             // Prefixes expire: copy once from DS even though REP left CX=0.
             expected_memory[0x43004..0x43006].copy_from_slice(&[0x78, 0x56]);
-            expected[6] = 0x2006;
-            expected[7] = 0x3006;
+            expected.si = 0x2006;
+            expected.di = 0x3006;
             step(&mut cpu, &mut memory);
 
             assert_eq!(registers(&cpu), expected);
@@ -353,9 +333,9 @@ fn rep_movsw_reads_each_word_after_the_previous_write_when_ranges_overlap() {
         // Each write overwrites the next source, propagating one word through all four.
         expected_memory[0x22000..0x22008].copy_from_slice(&bytes.repeat(4));
         let mut expected = registers(&cpu);
-        expected[1] = 0;
-        expected[6] = next_si;
-        expected[7] = next_di;
+        expected.cx = 0;
+        expected.si = next_si;
+        expected.di = next_di;
 
         step(&mut cpu, &mut memory);
 

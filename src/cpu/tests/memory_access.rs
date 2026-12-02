@@ -1,23 +1,7 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::memory::{MemoryError, RealModeAddr};
 use crate::registers::SegmentReg;
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
-}
 
 fn cpu_for_memory_access() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -51,7 +35,7 @@ fn a0_reads_one_byte_from_ds_preserving_ah_flags_and_other_registers() {
                 cpu.set_real_mode_segment(SegmentReg::Ds, ds);
                 cpu.flags = flags;
                 let mut expected_registers = registers(&cpu);
-                expected_registers[0] = 0xA500 | u16::from(value);
+                expected_registers.ax = 0xA500 | u16::from(value);
                 let [low, high] = offset.to_le_bytes();
                 // Keep both the code segment and the source byte accessible.
                 let mut memory = vec![0xCC; (physical + 1).max(0x40000)];
@@ -83,7 +67,7 @@ fn a0_fetches_both_offset_bytes_across_ip_wrap() {
         cpu.set_real_mode_segment(SegmentReg::Cs, 0x3000);
         cpu.ip = ip;
         let mut expected_registers = registers(&cpu);
-        expected_registers[0] = 0xA57E;
+        expected_registers.ax = 0xA57E;
         let mut memory = vec![0xCC; 0x50000];
         memory[0x30000 + usize::from(ip)] = 0xA0;
         memory[low_address] = 0x34;
@@ -118,7 +102,7 @@ fn a0_accepts_the_last_available_byte_and_reports_missing_operands() {
 
         if offset == 0x01FF {
             assert!(matches!(result.unwrap(), CpuStepResult::Continue));
-            expected_registers[0] = 0xA5CC;
+            expected_registers.ax = 0xA5CC;
             assert_eq!(cpu.ip, 0x0103);
         } else {
             assert!(matches!(
@@ -606,9 +590,9 @@ fn assert_access(mut cpu: Cpu, opcode: u8, operand: &[u8], low: usize, high: usi
     let mut expected_memory = memory.clone();
     let mut expected_registers = registers(&cpu);
     match opcode {
-        0x8A => expected_registers[0] = 0xA573, // MOV AL, memory: preserve AH.
+        0x8A => expected_registers.ax = 0xA573, // MOV AL, memory: preserve AH.
         0x88 => expected_memory[low] = 0x5A,    // MOV memory, AL: one byte only.
-        0x8E => expected_registers[8] = 0xE273, // MOV ES, memory: little endian.
+        0x8E => expected_registers.es = 0xE273, // MOV ES, memory: little endian.
         0x8C => {
             expected_memory[low] = 0xEF; // MOV memory, ES: little endian.
             expected_memory[high] = 0xBE;

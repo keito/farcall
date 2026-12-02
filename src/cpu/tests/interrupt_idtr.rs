@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::step;
 use crate::registers::SegmentReg;
 
 // In 286 real mode, IDTR.base locates the four-byte IP:CS vector entries.
@@ -48,10 +49,6 @@ fn system_registers(cpu: &Cpu) -> (u16, u32, u16, u32, u16) {
         cpu.idtr.base,
         cpu.idtr.limit,
     )
-}
-
-fn step(cpu: &mut Cpu, memory: &mut [u8]) {
-    assert!(matches!(cpu.step(memory).unwrap(), CpuStepResult::Continue));
 }
 
 fn check_entry(model: CpuModel, base: u32, vector: u8, flags: u16, vector_address: usize) {

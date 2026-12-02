@@ -1,4 +1,5 @@
 use super::super::{Cpu, SegmentDescriptor};
+use crate::cpu::tests::support::segment_caches as segments;
 use crate::cpu::{CpuError, CpuFault, CpuModel, CpuStepResult, SegmentState};
 use crate::memory::MemoryError;
 use crate::registers::SegmentReg;
@@ -38,18 +39,6 @@ fn assert_gp(result: Result<SegmentDescriptor, CpuError>, error_code: u16) {
         "expected #GP({error_code:04X}), got {:?}",
         result.as_ref().err()
     );
-}
-
-fn segments(cpu: &Cpu) -> [(u16, Option<(u32, u16, u8)>); 4] {
-    [&cpu.cs, &cpu.ds, &cpu.es, &cpu.ss].map(|state| {
-        (
-            state.value,
-            state
-                .cache
-                .as_ref()
-                .map(|cache| (cache.base, cache.limit, cache.access)),
-        )
-    })
 }
 
 fn registers(cpu: &Cpu) -> [u16; 8] {

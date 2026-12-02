@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 fn address_test_cpu() -> Cpu {
@@ -14,24 +15,6 @@ fn address_test_cpu() -> Cpu {
     cpu.ip = 0x0100;
     cpu.flags = 0x0FD7;
     cpu
-}
-
-// AX, CX, DX, BX, SP, BP, SI, DI, ES, CS, SS, DS.
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ss),
-        cpu.segment_reg(SegmentReg::Ds),
-    ]
 }
 
 fn assert_memory_form(mod_rm: u8, displacement: &[u8], address: u16, word: bool) {
@@ -54,12 +37,12 @@ fn assert_memory_form(mod_rm: u8, displacement: &[u8], address: u16, word: bool)
         memory[address as usize..address as usize + 2].copy_from_slice(&[0x73, 0xE2]);
         let mut expected_memory = memory.clone();
         match opcode {
-            0x8A => expected_registers[0] = 0xA673, // MOV AL, [address].
+            0x8A => expected_registers.ax = 0xA673, // MOV AL, [address].
             0x88 => expected_memory[address as usize] = 0x5B, // MOV [address], AL.
-            0x8E => expected_registers[8] = 0xE273, // MOV ES, [address].
+            0x8E => expected_registers.es = 0xE273, // MOV ES, [address].
             0x8C => expected_memory[address as usize..address as usize + 2]
                 .copy_from_slice(&[0xEF, 0xBE]), // MOV [address], ES.
-            0x8D => expected_registers[0] = address, // LEA AX, [address].
+            0x8D => expected_registers.ax = address, // LEA AX, [address].
             _ => unreachable!(),
         }
 
@@ -139,9 +122,9 @@ fn register_mode_uses_byte_or_word_register_encoding() {
             cpu.ip = 0;
             let mut expected = registers(&cpu);
             if opcode == 0x8A {
-                expected[0] = 0xA600 | byte_values[rm];
+                expected.ax = 0xA600 | byte_values[rm];
             } else {
-                expected[8] = word_values[rm];
+                expected.es = word_values[rm];
             }
             // No displacement or guest data should be read in register mode.
             let mut memory = [opcode, 0xC0 | rm as u8];

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Single-transfer OUTSB: byte from DS:SI (segment override allowed) to port DX;
@@ -7,23 +8,6 @@ use crate::registers::SegmentReg;
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
 // On 8088, 6E aliases 7E: JLE, taken when ZF=1 or SF != OF.
 // https://www.righto.com/2023/07/undocumented-8086-instructions.html
-
-fn registers(cpu: &Cpu) -> [u16; 12] {
-    [
-        cpu.ax,
-        cpu.cx,
-        cpu.dx,
-        cpu.bx,
-        cpu.sp,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn seed_cpu(model: CpuModel) -> Cpu {
     let mut cpu = Cpu::new(model, 0);
@@ -44,7 +28,7 @@ fn check_output(cpu: &mut Cpu, memory: &mut [u8], value: u8, final_si: u16, next
     let port = cpu.dx;
     let flags = cpu.flags;
     let mut expected = registers(cpu);
-    expected[6] = final_si;
+    expected.si = final_si;
     let original_memory = memory.to_vec();
 
     let result = cpu
@@ -317,8 +301,8 @@ fn i286_rep_outsb_emits_one_byte_per_step_and_finishes_after_the_last_transfer()
                                 "count={count}, transfer={index}, backward={backward}, instruction={instruction:02X?}"
                             );
                             let remaining = count - index as u16 - 1;
-                            expected_registers[1] = remaining;
-                            expected_registers[6] = offsets[index + 1];
+                            expected_registers.cx = remaining;
+                            expected_registers.si = offsets[index + 1];
                             assert_eq!(registers(&cpu), expected_registers);
                             assert_eq!(cpu.flags, flags);
                             assert_eq!(
