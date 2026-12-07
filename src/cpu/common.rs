@@ -1094,6 +1094,7 @@ impl Cpu {
                 // IN AL, imm8
                 let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("in al, {:X}h", port));
+                self.check_io_privilege()?;
                 return Ok(CpuStepResult::PortRead8 {
                     port: port as u16,
                     dest: PortReadDest8::Al,
@@ -1103,6 +1104,7 @@ impl Cpu {
                 // IN AX, imm8
                 let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("in ax, {:X}h", port));
+                self.check_io_privilege()?;
                 return Ok(CpuStepResult::PortRead16 {
                     port: port as u16,
                     dest: PortReadDest16::Ax,
@@ -1112,6 +1114,7 @@ impl Cpu {
                 // OUT imm8, AL
                 let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("out {:X}h, al", port));
+                self.check_io_privilege()?;
                 return Ok(CpuStepResult::PortWrite8 {
                     port: port as u16,
                     value: self.reg(Reg8::Al),
@@ -1121,6 +1124,7 @@ impl Cpu {
                 // OUT imm8, AX
                 let port = self.fetch_next_byte_and_advance_ip(memory)?;
                 self.print_instruction(&format_args!("out {:X}h, ax", port));
+                self.check_io_privilege()?;
                 return Ok(CpuStepResult::PortWrite16 {
                     port: port as u16,
                     value: self.reg(Reg16::Ax),
@@ -1159,6 +1163,7 @@ impl Cpu {
             0xEC => {
                 // IN AL, DX
                 self.print_instruction(&format_args!("in al, dx"));
+                self.check_io_privilege()?;
                 let port = self.dx;
                 return Ok(CpuStepResult::PortRead8 {
                     port: port,
@@ -1168,6 +1173,7 @@ impl Cpu {
             0xED => {
                 // IN AX, DX
                 self.print_instruction(&format_args!("in ax, dx"));
+                self.check_io_privilege()?;
                 let port = self.dx;
                 return Ok(CpuStepResult::PortRead16 {
                     port: port,
@@ -1177,6 +1183,7 @@ impl Cpu {
             0xEE => {
                 // OUT DX, AL
                 self.print_instruction(&format_args!("out dx, al"));
+                self.check_io_privilege()?;
                 let port = self.dx;
                 return Ok(CpuStepResult::PortWrite8 {
                     port: port,
@@ -1186,6 +1193,7 @@ impl Cpu {
             0xEF => {
                 // OUT DX, AX
                 self.print_instruction(&format_args!("out dx, ax"));
+                self.check_io_privilege()?;
                 return Ok(CpuStepResult::PortWrite16 {
                     port: self.dx,
                     value: self.ax,
@@ -1391,9 +1399,7 @@ impl Cpu {
             0xFA => {
                 // CLI
                 self.print_instruction(&format_args!("cli"));
-                if self.is_protected_mode() && self.cpl > self.iopl() {
-                    return Err(CpuFault::GeneralProtection(0).into());
-                }
+                self.check_io_privilege()?;
                 self.set_flag(Flag::InterruptEnable, false);
             }
             0xFB => {
@@ -1401,9 +1407,7 @@ impl Cpu {
                 // TODO: When hardware IRQs are implemented, defer maskable interrupt delivery
                 // until after the next instruction.
                 self.print_instruction(&format_args!("sti"));
-                if self.is_protected_mode() && self.cpl > self.iopl() {
-                    return Err(CpuFault::GeneralProtection(0).into());
-                }
+                self.check_io_privilege()?;
                 self.set_flag(Flag::InterruptEnable, true);
             }
             0xFC => {

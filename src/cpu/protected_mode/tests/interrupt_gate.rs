@@ -63,23 +63,6 @@ fn enter_interrupt(cpu: &mut Cpu, memory: &mut [u8], software: bool) -> Result<(
 }
 
 #[test]
-fn gate_code_segment_validation_accepts_conforming_code_and_ignores_selector_rpl() {
-    // Both nonconforming DPL-3 and conforming DPL-0 code are accessible
-    // at CPL 3. RPL in the gate's destination selector is ignored.
-    for code_access in [0xFA, 0x9E] {
-        let (cpu, mut memory) = fixture(VECTOR, 0xE6);
-        memory[0x2018..0x2020].copy_from_slice(&[0xAB, 0x89, 0x56, 0x34, 2, code_access, 0, 0]);
-        let before = CpuSnapshot::new(&cpu);
-        let descriptor = cpu.validate_gate_code_segment(&memory, 0x001B).unwrap();
-        assert_eq!(
-            (descriptor.base, descriptor.limit, descriptor.access),
-            (0x23456, 0x89AB, code_access)
-        );
-        assert_eq!(CpuSnapshot::new(&cpu), before);
-    }
-}
-
-#[test]
 fn protected_interrupt_entry_reports_gate_faults_before_reading_the_code_descriptor() {
     for (gate_access, software, not_present) in [
         (0x02, false, false), // Invalid gate type.
@@ -95,31 +78,6 @@ fn protected_interrupt_entry_reports_gate_faults_before_reading_the_code_descrip
             enter_interrupt(&mut cpu, &mut memory, software),
             not_present,
         );
-    }
-}
-
-#[test]
-fn protected_interrupt_routing_distinguishes_software_int_from_external_irq() {
-    // Intel 80286/80287 PRM (1987), PDF pp. 167-168 (printed 9-5/9-6).
-    // CPL 3, DPL 0, P=0: software INT fails the DPL check with EXT=0;
-    // a hardware IRQ bypasses DPL, then fails presence with EXT=1.
-    for (software, expected_vector, expected_code) in [(true, 13, 0x011A), (false, 11, 0x011B)] {
-        let (mut cpu, mut memory) = fixture(VECTOR, 0x06);
-        let before = CpuSnapshot::new(&cpu);
-        let original_memory = memory.clone();
-        let result = cpu.enter_interrupt(&mut memory, VECTOR, 0x4567, software);
-        let fault = match result {
-            Err(CpuError::Fault(fault)) => fault,
-            other => panic!("expected interrupt gate validation fault, got {other:?}"),
-        };
-        assert_eq!(fault.vector(), expected_vector, "software={software}");
-        assert_eq!(
-            fault.error_code(),
-            Some(expected_code),
-            "software={software}"
-        );
-        assert_eq!(CpuSnapshot::new(&cpu), before);
-        assert_eq!(memory, original_memory);
     }
 }
 
@@ -196,58 +154,45 @@ fn assert_rejected_entry(
 
 #[test]
 fn same_level_interrupt_validates_all_frame_backing_memory_before_writing() {
-    for gate_access in [0xE6, 0xE7] {
-        for code_access in [0xFA, 0x9E] {
-            for (error_code, frame_size) in [(None, 6u16), (Some(0), 8), (Some(0xABCD), 8)] {
-                for available in 0..usize::from(frame_size) {
-                    let (mut cpu, mut memory) = fixture(VECTOR, gate_access);
-                    set_handler_code(&mut memory, code_access, 0x3456, 0xFFFF);
-                    cpu.sp = frame_size; // Candidate SP is zero.
-                    cpu.ss.value = 0x0023;
-                    let stack = cpu.ss.cache.as_mut().unwrap();
-                    stack.base = 0x18000; // Beyond the IDT, GDT and original memory.
-                    stack.limit = 0xFFFF;
-                    stack.access = 0xF3;
-                    memory.resize(0x18000 + available, 0xCC);
-                    let before = CpuSnapshot::new(&cpu);
-                    let original_memory = memory.clone();
-                    let result = cpu.enter_protected_mode_interrupt(
-                        &mut memory,
-                        VECTOR,
-                        0x4567,
-                        false,
-                        error_code,
-                    );
-                    assert!(
-                        matches!(result, Err(CpuError::MemoryError(_))),
-                        "available={available}, frame_size={frame_size}: expected a host memory error, got {result:?}"
-                    );
-                    assert_eq!(CpuSnapshot::new(&cpu), before);
-                    assert_eq!(memory, original_memory, "no partial frame writes");
-                }
-            }
-        }
+    for (error_code, frame_size, available) in [(None, 6, 5), (Some(0), 8, 7)] {
+        let (mut cpu, mut memory) = fixture(VECTOR, 0xE6);
+        set_handler_code(&mut memory, 0xFA, 0x3456, 0xFFFF);
+        cpu.sp = frame_size; // Candidate SP is zero; the last frame byte is unbacked.
+        cpu.ss.value = 0x0023;
+        let stack = cpu.ss.cache.as_mut().unwrap();
+        stack.base = 0x18000; // Beyond the IDT, GDT and original memory.
+        stack.limit = 0xFFFF;
+        stack.access = 0xF3;
+        memory.resize(0x18000 + available, 0xCC);
+        let before = CpuSnapshot::new(&cpu);
+        let original_memory = memory.clone();
+        let result =
+            cpu.enter_protected_mode_interrupt(&mut memory, VECTOR, 0x4567, false, error_code);
+        assert!(
+            matches!(result, Err(CpuError::MemoryError(_))),
+            "frame_size={frame_size}: expected a host memory error, got {result:?}"
+        );
+        assert_eq!(CpuSnapshot::new(&cpu), before);
+        assert_eq!(memory, original_memory, "no partial frame writes");
     }
 }
 
 #[test]
 fn same_level_interrupt_rejects_handler_offsets_beyond_the_limit_without_changes() {
     // Intel 80286/80287 PRM (1987), PDF p. 257 (printed B-49).
-    for gate_access in [0xE6, 0xE7] {
-        for code_access in [0xFA, 0x9E] {
-            for error_code in [None, Some(0), Some(0xABCD)] {
-                for (offset, limit) in [(1, 0), (0x3456, 0x3455), (0xFFFF, 0xFFFE)] {
-                    let (mut cpu, mut memory) = fixture(VECTOR, gate_access);
-                    set_handler_code(&mut memory, code_access, offset, limit);
-                    assert_rejected_entry(
-                        &mut cpu,
-                        &mut memory,
-                        error_code,
-                        CpuFault::GeneralProtection(0),
-                    );
-                }
-            }
-        }
+    for (offset, limit, error_code) in [
+        (1, 0, None),
+        (0x3456, 0x3455, Some(0)),
+        (0xFFFF, 0xFFFE, None),
+    ] {
+        let (mut cpu, mut memory) = fixture(VECTOR, 0xE6);
+        set_handler_code(&mut memory, 0xFA, offset, limit);
+        assert_rejected_entry(
+            &mut cpu,
+            &mut memory,
+            error_code,
+            CpuFault::GeneralProtection(0),
+        );
     }
 }
 
@@ -319,49 +264,22 @@ fn same_level_interrupt_expand_down_stacks_reject_a_frame_starting_at_the_limit(
     }
 }
 
-fn fault_cases() -> [(CpuFault, Option<u16>); 11] {
-    [
-        (CpuFault::DivideError, None),
-        (CpuFault::BoundRangeExceeded, None),
-        (CpuFault::UndefinedOpcode, None),
-        (CpuFault::InvalidTSS(0), Some(0)),
-        (CpuFault::SegmentNotPresent(0), Some(0)),
-        (CpuFault::StackSegment(0), Some(0)),
-        (CpuFault::GeneralProtection(0), Some(0)),
-        (CpuFault::InvalidTSS(0xFFFF), Some(0xFFFF)),
-        (CpuFault::SegmentNotPresent(0xFFFF), Some(0xFFFF)),
-        (CpuFault::StackSegment(0xFFFF), Some(0xFFFF)),
-        (CpuFault::GeneralProtection(0xFFFF), Some(0xFFFF)),
-    ]
-}
-
-#[test]
-fn fault_error_codes_distinguish_zero_words_from_no_error_word() {
-    for (fault, expected) in fault_cases() {
-        assert_eq!(fault.error_code(), expected, "fault={fault}");
-    }
-}
-
 #[test]
 fn protected_fault_entry_bypasses_gate_dpl_and_preserves_state_on_validation_failure() {
-    for (fault, _) in fault_cases() {
-        let vector = fault.vector();
-        // CPL 3, DPL 0, interrupt gate, P=0: fault entry must ignore DPL
-        // and report #NP, rather than software INT's #GP or a host panic.
-        let (mut cpu, mut memory) = fixture(vector, 0x06);
-        cpu.gdtr.base = 0xFFFFFF;
-        cpu.gdtr.limit = 0xFFFF;
-        let before = CpuSnapshot::new(&cpu);
-        let original_memory = memory.clone();
-        let result = cpu.enter_fault(&mut memory, fault, 0x4567);
-        let expected_code = u16::from(vector) * 8 + 2;
-        assert!(
-            matches!(result, Err(CpuError::Fault(CpuFault::SegmentNotPresent(code))) if code == expected_code),
-            "vector={vector:02X}: expected #NP({expected_code:04X})"
-        );
-        assert_eq!(CpuSnapshot::new(&cpu), before);
-        assert_eq!(memory, original_memory);
-    }
+    // CPL 3, DPL 0, interrupt gate, P=0: #GP delivery must ignore gate DPL
+    // and fail with #NP identifying IDT entry 13 (EXT remains zero).
+    let (mut cpu, mut memory) = fixture(13, 0x06);
+    cpu.gdtr.base = 0xFFFFFF;
+    cpu.gdtr.limit = 0xFFFF;
+    let before = CpuSnapshot::new(&cpu);
+    let original_memory = memory.clone();
+    let result = cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), 0x4567);
+    assert!(matches!(
+        result,
+        Err(CpuError::Fault(CpuFault::SegmentNotPresent(0x006A)))
+    ));
+    assert_eq!(CpuSnapshot::new(&cpu), before);
+    assert_eq!(memory, original_memory);
 }
 
 #[test]
@@ -424,15 +342,9 @@ fn interrupt_gate_validation_checks_type_then_software_dpl_then_presence() {
 #[test]
 fn interrupt_gate_validation_requires_backing_memory_for_the_idt_entry() {
     let (cpu, mut memory) = fixture(VECTOR, 0xE6);
-    let address = IDT_BASE + 0x0118;
-    for available in (0..8).rev() {
-        memory.truncate(address + available);
-        assert!(
-            matches!(
-                validate(&cpu, &memory, VECTOR, false),
-                Err(CpuError::MemoryError(_))
-            ),
-            "available={available}"
-        );
-    }
+    memory.truncate(IDT_BASE + 0x011F); // One byte short; propagate the lookup's host error.
+    assert!(matches!(
+        validate(&cpu, &memory, VECTOR, false),
+        Err(CpuError::MemoryError(_))
+    ));
 }

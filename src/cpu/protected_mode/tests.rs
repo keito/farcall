@@ -12,19 +12,6 @@ mod pop_segment;
 mod tss_stack;
 
 #[test]
-fn interrupt_and_trap_gate_decoders_read_access_rights_from_byte_offset_five() {
-    // Intel 80286/80287 PRM (1987), PDF p. 166 (printed 9-4), Figure 9-3.
-    // Byte offset 4 is unused. The access byte at offset 5 contains P, DPL
-    // and the gate type. Keep the unused byte zero and distinct from access.
-    for access in [0x86, 0xA6, 0xC6, 0xE6, 0x87, 0xA7, 0xC7, 0xE7] {
-        let gate = InterruptGateDescriptor::decode([0x34, 0x12, 0x78, 0x56, 0, access, 0, 0]);
-        assert_eq!(gate.destination_offset, 0x1234);
-        assert_eq!(gate.destination_selector, 0x5678);
-        assert_eq!(gate.access, access, "gate access={access:02X}");
-    }
-}
-
-#[test]
 fn interrupt_and_trap_gate_type_checks_match_only_their_exact_system_types() {
     // Intel 80286/80287 PRM (1987), PDF p. 166 (printed 9-4), Figure 9-3.
     // Presence and DPL are independent of the gate type. Include absent

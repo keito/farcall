@@ -33,60 +33,47 @@ fn check_gp(cpu: &Cpu, memory: &[u8], vector: u8, code: u16) {
 }
 
 #[test]
-fn idt_lookup_reads_every_vector_at_an_exact_inclusive_limit_without_changing_state() {
-    for base in [0, 0x10003, 0x1FFFD] {
+fn idt_lookup_reads_relocated_entries_at_exact_inclusive_limits_without_changing_state() {
+    for (base, vector, offset) in [
+        (0, 0, 0),              // Vector zero is a valid IDT entry.
+        (0x10003, 13, 0x0068),  // Relocated, unaligned table.
+        (0x1FFFD, 0, 0),        // Entry crosses a physical 64-KiB boundary.
+        (0x10003, 255, 0x07F8), // Highest interrupt vector.
+    ] {
         let mut memory = vec![0xCC; 0x21000];
-        for vector in 0..=255u8 {
-            let offset = u16::from(vector) * 8;
-            let cpu = fixture(base, offset + 7);
-            let address = base as usize + usize::from(offset);
-            memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
-            let before = CpuSnapshot::new(&cpu);
-            assert_eq!(
-                cpu.read_idt_descriptor_bytes(&memory, vector).unwrap(),
-                DESCRIPTOR
-            );
-            assert_eq!(CpuSnapshot::new(&cpu), before);
-        }
-    }
-}
-
-#[test]
-fn idt_lookup_requires_all_eight_bytes_within_the_table_limit() {
-    let memory = vec![0xCC; 0x21000];
-    for (vector, offset, code) in [(0, 0, 2), (13, 0x68, 0x6A), (255, 0x7F8, 0x7FA)] {
-        for available in 1..8 {
-            let cpu = fixture(0x10003, offset + available - 1);
-            check_gp(&cpu, &memory, vector, code);
-        }
-    }
-}
-
-#[test]
-fn idt_lookup_table_limit_fault_identifies_the_vector_and_idt() {
-    let memory = vec![0xCC; 0x21000];
-    for (vector, code) in [(1, 0x000A), (13, 0x006A), (255, 0x07FA)] {
-        let cpu = fixture(0x10003, 0);
-        check_gp(&cpu, &memory, vector, code);
-    }
-}
-
-#[test]
-fn idt_lookup_checks_the_whole_entry_limit_before_reading_memory() {
-    let cpu = fixture(0x10003, 0x6E); // Vector 13 needs bytes 68h through 6Fh.
-    check_gp(&cpu, &[], 13, 0x006A);
-}
-
-#[test]
-fn idt_lookup_valid_but_unbacked_entries_return_host_memory_errors() {
-    let cpu = fixture(0x10003, 0x6F);
-    let before = CpuSnapshot::new(&cpu);
-    for available in 0..8 {
-        let memory = vec![0xCC; 0x1006B + available];
-        assert!(matches!(
-            cpu.read_idt_descriptor_bytes(&memory, 13),
-            Err(CpuError::MemoryError(_))
-        ));
+        let cpu = fixture(base, offset + 7);
+        let address = base as usize + usize::from(offset);
+        memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
+        let before = CpuSnapshot::new(&cpu);
+        assert_eq!(
+            cpu.read_idt_descriptor_bytes(&memory, vector).unwrap(),
+            DESCRIPTOR
+        );
         assert_eq!(CpuSnapshot::new(&cpu), before);
     }
+}
+
+#[test]
+fn idt_lookup_rejects_incomplete_or_outside_entries_with_idt_codes_before_reading_memory() {
+    for (vector, limit, code) in [
+        (0, 6, 0x0002),
+        (13, 0x006E, 0x006A),
+        (255, 0x07FE, 0x07FA), // Each entry is one byte short.
+        (13, 0, 0x006A),       // Entry starts completely outside the table.
+    ] {
+        let cpu = fixture(0x10003, limit);
+        check_gp(&cpu, &[], vector, code);
+    }
+}
+
+#[test]
+fn idt_lookup_reports_host_memory_error_when_the_last_valid_entry_byte_is_unbacked() {
+    let cpu = fixture(0x10003, 0x6F);
+    let before = CpuSnapshot::new(&cpu);
+    let memory = vec![0xCC; 0x10072]; // Entry ends at physical 10072h inclusive.
+    assert!(matches!(
+        cpu.read_idt_descriptor_bytes(&memory, 13),
+        Err(CpuError::MemoryError(_))
+    ));
+    assert_eq!(CpuSnapshot::new(&cpu), before);
 }

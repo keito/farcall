@@ -1,4 +1,3 @@
-use crate::cpu::CpuFault::{GeneralProtection, SegmentNotPresent};
 use crate::memory::{
     MemoryError, PhysAddr, read_buffer, read_byte, validate_buffer, write_buffer, write_byte,
 };
@@ -480,31 +479,36 @@ impl Cpu {
         is_software_interrupt: bool,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
-            self.enter_protected_mode_interrupt(
-                memory,
-                vector,
-                self.ip,
-                is_software_interrupt,
-                None,
-            )
-            // Faults raised during hardware interrupt delivery have
-            // error codes with EXT bit set to 1
-            .map_err(|err| match err {
-                err if is_software_interrupt => err,
-                CpuError::Fault(CpuFault::SegmentNotPresent(code)) => {
-                    CpuFault::SegmentNotPresent(code | 0x1).into()
-                }
-                CpuError::Fault(CpuFault::GeneralProtection(code)) => {
-                    CpuFault::GeneralProtection(code | 0x1).into()
-                }
-                CpuError::Fault(CpuFault::StackSegment(code)) => {
-                    CpuFault::StackSegment(code | 0x1).into()
-                }
-                CpuError::Fault(CpuFault::InvalidTSS(code)) => {
-                    CpuFault::InvalidTSS(code | 0x1).into()
-                }
-                err => err,
-            })?;
+            let result = self
+                .enter_protected_mode_interrupt(
+                    memory,
+                    vector,
+                    self.ip,
+                    is_software_interrupt,
+                    None,
+                )
+                // Faults raised during hardware interrupt delivery have
+                // error codes with EXT bit set to 1
+                .map_err(|err| match err {
+                    err if is_software_interrupt => err,
+                    CpuError::Fault(CpuFault::SegmentNotPresent(code)) => {
+                        CpuFault::SegmentNotPresent(code | 0x1).into()
+                    }
+                    CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                        CpuFault::GeneralProtection(code | 0x1).into()
+                    }
+                    CpuError::Fault(CpuFault::StackSegment(code)) => {
+                        CpuFault::StackSegment(code | 0x1).into()
+                    }
+                    CpuError::Fault(CpuFault::InvalidTSS(code)) => {
+                        CpuFault::InvalidTSS(code | 0x1).into()
+                    }
+                    err => err,
+                });
+            return match result {
+                Err(CpuError::Fault(fault)) => self.enter_fault(memory, fault, restart_ip),
+                other => other,
+            };
         } else {
             self.enter_real_mode_interrupt(memory, vector, restart_ip)?;
         }

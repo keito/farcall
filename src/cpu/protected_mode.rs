@@ -543,6 +543,13 @@ impl Cpu {
 
         Ok(dest_descriptor)
     }
+
+    pub(super) fn check_io_privilege(&self) -> Result<(), CpuError> {
+        if self.is_protected_mode() && self.cpl > self.iopl() {
+            return Err(CpuFault::GeneralProtection(0).into());
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
