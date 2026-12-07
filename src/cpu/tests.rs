@@ -5,6 +5,7 @@ use crate::{cpu::CpuModel, memory::MemoryError};
 mod adc;
 mod addressing;
 mod bound;
+mod cli_sti;
 mod cmp;
 mod cmps;
 mod daa;

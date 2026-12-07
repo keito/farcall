@@ -241,6 +241,10 @@ impl Cpu {
         self.flags & mask != 0
     }
 
+    pub(crate) fn iopl(&self) -> u8 {
+        ((self.flags & 0x3000) >> 12) as u8
+    }
+
     pub(crate) fn set_reg8(&mut self, reg: Reg8, value: u8) {
         match reg {
             Reg8::Al => self.ax = (self.ax & 0xFF00) | value as u16,
@@ -445,6 +449,20 @@ impl Cpu {
     /// vector exceeds the IDTR limit. On 8088, the return address is always
     /// the current IP.
     pub(crate) fn enter_interrupt(
+        &mut self,
+        memory: &mut [u8],
+        interrupt: u8,
+        restart_ip: u16,
+    ) -> Result<(), CpuError> {
+        if self.is_protected_mode() {
+            unimplemented!();
+        } else {
+            self.enter_real_mode_interrupt(memory, interrupt, restart_ip)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn enter_real_mode_interrupt(
         &mut self,
         memory: &mut [u8],
         interrupt: u8,

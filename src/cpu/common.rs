@@ -1387,6 +1387,9 @@ impl Cpu {
             0xFA => {
                 // CLI
                 self.print_instruction(&format_args!("cli"));
+                if self.is_protected_mode() && self.cpl > self.iopl() {
+                    return Err(CpuFault::GeneralProtection(0).into());
+                }
                 self.set_flag(Flag::InterruptEnable, false);
             }
             0xFB => {
@@ -1394,6 +1397,9 @@ impl Cpu {
                 // TODO: When hardware IRQs are implemented, defer maskable interrupt delivery
                 // until after the next instruction.
                 self.print_instruction(&format_args!("sti"));
+                if self.is_protected_mode() && self.cpl > self.iopl() {
+                    return Err(CpuFault::GeneralProtection(0).into());
+                }
                 self.set_flag(Flag::InterruptEnable, true);
             }
             0xFC => {
