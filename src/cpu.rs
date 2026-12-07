@@ -77,6 +77,8 @@ pub(crate) enum CpuFault {
     BoundRangeExceeded,
     #[error("Divide Error")]
     DivideError,
+    #[error("Invalid Task State Segment (error code: {0:#06X})")]
+    InvalidTSS(u16),
     #[error("Segmented access fault (error code: {0:#06X})")]
     GeneralProtection(u16),
     #[error("Segment not present (error code: {0:#06X})")]
@@ -93,6 +95,7 @@ impl CpuFault {
             Self::DivideError => 0,
             Self::BoundRangeExceeded => 5,
             Self::UndefinedOpcode => 6,
+            Self::InvalidTSS(_) => 10,
             Self::SegmentNotPresent(_) => 11,
             Self::StackSegment(_) => 12,
             Self::GeneralProtection(_) => 13,

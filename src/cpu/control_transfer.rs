@@ -1,6 +1,15 @@
-use crate::registers::SegmentReg;
+use std::iter::zip;
+
+use crate::{
+    cpu::protected_mode::CallGateDescriptor,
+    memory::{PhysAddr, read_byte, validate_buffer, write_buffer},
+    registers::SegmentReg,
+};
 
 use super::{Cpu, CpuError, CpuFault, FarPointer, MemoryAccess, SegmentState};
+
+#[cfg(test)]
+mod tests;
 
 impl Cpu {
     pub(super) fn jump_far(&mut self, memory: &[u8], target: FarPointer) -> Result<(), CpuError> {
@@ -17,12 +26,147 @@ impl Cpu {
         Ok(())
     }
 
+    pub(super) fn call_via_gate(
+        &mut self,
+        memory: &mut [u8],
+        target: FarPointer,
+        gate: CallGateDescriptor,
+    ) -> Result<(), CpuError> {
+        // Validate the gate
+        let dpl = gate.dpl();
+        let rpl = (target.segment & 0x3) as u8;
+        if dpl < self.cpl || dpl < rpl {
+            return Err(CpuFault::GeneralProtection(target.segment & 0xFFFC).into());
+        }
+
+        if !gate.is_present() {
+            return Err(CpuFault::SegmentNotPresent(target.segment & 0xFFFC).into());
+        }
+
+        let Some(dest_descriptor) =
+            self.lookup_segment_descriptor(memory, gate.destination_selector)?
+        else {
+            return Err(CpuFault::GeneralProtection(gate.destination_selector & 0xFFFC).into());
+        };
+
+        if !dest_descriptor.is_code() || dest_descriptor.dpl() > self.cpl {
+            return Err(CpuFault::GeneralProtection(gate.destination_selector & 0xFFFC).into());
+        }
+
+        if !dest_descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(gate.destination_selector & 0xFFFC).into());
+        }
+
+        let dpl = dest_descriptor.dpl();
+        let new_cpl = if !dest_descriptor.is_conforming_code() {
+            // Use destination descriptor's DPL as the new CPL
+            dpl
+        } else {
+            self.cpl
+        };
+
+        // Obtain and validate candidate stack from the current TSS
+        if new_cpl < self.cpl {
+            // Handle only calls with 0 arguments for now
+            if gate.word_count > 0 {
+                unimplemented!();
+            }
+
+            let candidate = self.tss_candidate_stack_pointer(memory, dpl)?;
+            let stack_descriptor =
+                self.validate_ss_load_for_tss(memory, candidate.segment, new_cpl)?;
+            let frame_sp = candidate.offset.wrapping_sub(8);
+            self.validate_candidate_stack_span(frame_sp, 8, &stack_descriptor)?;
+
+            if gate.destination_offset > dest_descriptor.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            // Create return frame
+            let frame_words = [self.ip, self.cs.value, self.sp, self.ss.value];
+            let mut frame_bytes: [u8; 8] = [0; 8];
+            for (word, chunk) in zip(frame_words.iter(), frame_bytes.chunks_exact_mut(2)) {
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+
+            let address = PhysAddr::from_u32(stack_descriptor.base + u32::from(frame_sp));
+            let destination = validate_buffer(memory, address, frame_bytes.len())?;
+            write_buffer(destination, &frame_bytes)?;
+
+            // Mark descriptors accessed and install values
+            self.mark_descriptor_accessed(memory, gate.destination_selector)?;
+            self.mark_descriptor_accessed(memory, candidate.segment)?;
+            self.set_segment_state(
+                SegmentReg::Ss,
+                SegmentState {
+                    value: candidate.segment,
+                    cache: Some(stack_descriptor),
+                },
+            );
+            self.sp = frame_sp;
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState {
+                    // Destination selector, with RPL set to new_cpl
+                    value: (gate.destination_selector & 0xFFFC) | u16::from(new_cpl),
+                    cache: Some(dest_descriptor),
+                },
+            );
+            self.ip = gate.destination_offset;
+            self.cpl = new_cpl;
+
+            return Ok(());
+        }
+
+        unimplemented!()
+    }
+
+    fn tss_candidate_stack_pointer(&self, memory: &[u8], dpl: u8) -> Result<FarPointer, CpuError> {
+        let Some(cache) = self.tr.cache.as_ref() else {
+            return Err(CpuFault::GeneralProtection(0).into());
+        };
+
+        let offset = 2 + 4 * dpl as u16;
+
+        // Do the 4 bytes fit within the TSS limit
+        if offset + 3 > cache.limit {
+            return Err(CpuFault::InvalidTSS(self.tr.value & 0xFFFC).into());
+        }
+
+        // Read the bytes
+        let mut bytes = [0u8; 4];
+        for (i, byte) in bytes.iter_mut().enumerate() {
+            let byte_offset = offset.wrapping_add(i as u16);
+            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            *byte = read_byte(memory, address)?;
+        }
+
+        let offset = u16::from_le_bytes([bytes[0], bytes[1]]);
+        let segment = u16::from_le_bytes([bytes[2], bytes[3]]);
+
+        Ok(FarPointer { segment, offset })
+    }
+
     pub(super) fn call_far(
         &mut self,
         memory: &mut [u8],
         target: FarPointer,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
+            // Figure out the type of descriptor of the target segment
+            let Some(descriptor_bytes) = self.lookup_descriptor_bytes(memory, target.segment)?
+            else {
+                return Err(CpuFault::GeneralProtection(0).into());
+            };
+
+            let access = descriptor_bytes[5];
+            let is_call_gate = access & 0x1F == 0x04;
+            if is_call_gate {
+                let call_gate = CallGateDescriptor::decode(descriptor_bytes);
+                return self.call_via_gate(memory, target, call_gate);
+            }
+
+            // Is a direct code segment
             let descriptor = self.validate_direct_code_segment(memory, target.segment)?;
 
             // Make sure there's enough space for CS and IP to be pushed

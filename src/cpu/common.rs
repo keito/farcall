@@ -1,4 +1,7 @@
-use crate::registers::{Reg8, Reg16, SegmentReg};
+use crate::{
+    cpu::protected_mode::SegmentDescriptor,
+    registers::{Reg8, Reg16, SegmentReg},
+};
 
 use super::{
     AluOp, Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
@@ -1562,21 +1565,30 @@ impl Cpu {
         Ok(())
     }
 
-    pub(crate) fn validate_stack_span(&self, offset: u16, size: u32) -> Result<(), CpuFault> {
-        let Some(cache) = self.ss.cache.as_ref() else {
-            return Err(CpuFault::GeneralProtection(0));
-        };
-
+    pub(crate) fn validate_candidate_stack_span(
+        &self,
+        offset: u16,
+        size: u32,
+        stack: &SegmentDescriptor,
+    ) -> Result<(), CpuFault> {
         let last_offset = u32::from(offset) + size - 1;
-        let within_limit = if cache.is_expand_down_data() {
-            offset > cache.limit && last_offset <= 0xFFFF
+        let within_limit = if stack.is_expand_down_data() {
+            offset > stack.limit && last_offset <= 0xFFFF
         } else {
-            last_offset <= u32::from(cache.limit)
+            last_offset <= u32::from(stack.limit)
         };
         if !within_limit {
             return Err(CpuFault::StackSegment(0));
         }
 
+        Ok(())
+    }
+
+    pub(crate) fn validate_stack_span(&self, offset: u16, size: u32) -> Result<(), CpuFault> {
+        let Some(cache) = self.ss.cache.as_ref() else {
+            return Err(CpuFault::GeneralProtection(0));
+        };
+        self.validate_candidate_stack_span(offset, size, &cache)?;
         Ok(())
     }
 

@@ -12,8 +12,8 @@ pub(crate) struct SegmentDescriptor {
 }
 
 impl SegmentDescriptor {
-    pub fn decode(bytes: [u8; 8]) -> SegmentDescriptor {
-        SegmentDescriptor {
+    pub fn decode(bytes: [u8; 8]) -> Self {
+        Self {
             base: u32::from_le_bytes([bytes[2], bytes[3], bytes[4], 0]),
             limit: u16::from_le_bytes([bytes[0], bytes[1]]),
             access: bytes[5],
@@ -50,6 +50,32 @@ impl SegmentDescriptor {
             MemoryAccess::Fetch => true,
             MemoryAccess::Read => self.is_data() || self.is_readable_code(),
             MemoryAccess::Write => self.is_writable_data(),
+        }
+    }
+
+    pub(crate) fn dpl(&self) -> u8 {
+        (self.access & 0x60) >> 5
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        self.access & 0x80 != 0
+    }
+}
+
+pub(crate) struct CallGateDescriptor {
+    pub(super) destination_offset: u16,
+    pub(super) destination_selector: u16,
+    pub(super) word_count: u8,
+    access: u8,
+}
+
+impl CallGateDescriptor {
+    pub fn decode(bytes: [u8; 8]) -> Self {
+        Self {
+            destination_offset: u16::from_le_bytes([bytes[0], bytes[1]]),
+            destination_selector: u16::from_le_bytes([bytes[2], bytes[3]]),
+            word_count: bytes[4] & 0x1F,
+            access: bytes[5],
         }
     }
 
@@ -257,6 +283,53 @@ impl Cpu {
         // Descriptor's DPL must equal the target level
         if descriptor.dpl() != target_level {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        // Descriptor must be present; otherwise, stack-segment fault
+        if !descriptor.is_present() {
+            return Err(CpuFault::StackSegment(selector & 0xFFFC).into());
+        }
+
+        Ok(descriptor)
+    }
+
+    pub(crate) fn validate_ss_load_for_tss(
+        &self,
+        memory: &[u8],
+        selector: u16,
+        target_level: u8,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        // Reject null selectors
+        if selector <= 0x3 {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        }
+
+        let Some(descriptor) = self
+            .lookup_segment_descriptor(memory, selector)
+            .map_err(|err| match err {
+                CpuError::Fault(CpuFault::GeneralProtection(_)) => {
+                    CpuFault::InvalidTSS(selector & 0xFFFC).into()
+                }
+                err => err,
+            })?
+        else {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        };
+
+        // Selector's RPL must equal the target level
+        let rpl = (selector & 0x3) as u8;
+        if rpl != target_level {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        }
+
+        // Descriptor's DPL must equal the target level
+        if descriptor.dpl() != target_level {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        }
+
+        // Descriptor must be writable data
+        if !descriptor.is_writable_data() {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
         }
 
         // Descriptor must be present; otherwise, stack-segment fault
