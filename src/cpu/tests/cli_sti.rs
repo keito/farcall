@@ -1,33 +1,5 @@
-use super::support::CpuSnapshot;
+use super::support::{CpuSnapshot, instruction_privilege_fixture as fixture};
 use super::{Cpu, CpuFault, CpuModel, CpuStepResult};
-use crate::cpu::{SegmentState, protected_mode::SegmentDescriptor};
-
-fn fixture(
-    model: CpuModel,
-    level: Option<u8>,
-    flags: u16,
-    ip: u16,
-    instruction: &[u8],
-) -> (Cpu, Vec<u8>) {
-    let mut cpu = Cpu::new(model, 0);
-    if let Some(level) = level {
-        cpu.msw |= 1;
-        cpu.cpl = level;
-        cpu.cs = SegmentState::from_descriptor(
-            0x0008 | u16::from(level),
-            SegmentDescriptor {
-                base: 0,
-                limit: 0xFFFF,
-                access: 0x9B | (level << 5),
-            },
-        );
-    }
-    cpu.ip = ip;
-    cpu.flags = flags;
-    let mut memory = vec![0xCC; 0x10000];
-    memory[usize::from(ip)..usize::from(ip) + instruction.len()].copy_from_slice(instruction);
-    (cpu, memory)
-}
 
 fn check_allowed(mut cpu: Cpu, mut memory: Vec<u8>, opcode: u8, next_ip: u16) {
     let mut expected = CpuSnapshot::new(&cpu);

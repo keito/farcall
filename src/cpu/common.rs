@@ -1193,6 +1193,10 @@ impl Cpu {
             }
             0xF4 => {
                 // HLT
+                self.print_instruction(&format_args!("hlt"));
+                if self.is_protected_mode() && self.cpl != 0 {
+                    return Err(CpuFault::GeneralProtection(0).into());
+                }
                 self.halted = true;
                 return Ok(CpuStepResult::Continue);
             }

@@ -1,8 +1,35 @@
 //! Test observations only: expected addresses, values and flags stay in the tests.
 
-use super::super::{Cpu, CpuStepResult, SegmentState};
+use super::super::{Cpu, CpuModel, CpuStepResult, SegmentState, protected_mode::SegmentDescriptor};
 use crate::registers::SegmentReg;
 use std::ops::{Index, IndexMut};
+
+pub(crate) fn instruction_privilege_fixture(
+    model: CpuModel,
+    level: Option<u8>,
+    flags: u16,
+    ip: u16,
+    instruction: &[u8],
+) -> (Cpu, Vec<u8>) {
+    let mut cpu = Cpu::new(model, 0);
+    if let Some(level) = level {
+        cpu.msw |= 1;
+        cpu.cpl = level;
+        cpu.cs = SegmentState::from_descriptor(
+            0x0008 | u16::from(level),
+            SegmentDescriptor {
+                base: 0,
+                limit: 0xFFFF,
+                access: 0x9B | (level << 5),
+            },
+        );
+    }
+    cpu.ip = ip;
+    cpu.flags = flags;
+    let mut memory = vec![0xCC; 0x10000];
+    memory[usize::from(ip)..usize::from(ip) + instruction.len()].copy_from_slice(instruction);
+    (cpu, memory)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Registers {
