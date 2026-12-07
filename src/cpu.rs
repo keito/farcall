@@ -1,9 +1,13 @@
-use crate::memory::{MemoryError, PhysAddr, read_buffer, read_byte, write_byte};
+use crate::cpu::CpuFault::{GeneralProtection, SegmentNotPresent};
+use crate::memory::{
+    MemoryError, PhysAddr, read_buffer, read_byte, validate_buffer, write_buffer, write_byte,
+};
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
 use mod_rm::{RegisterOrMemoryOperand, parse_mod_rm};
 use protected_mode::SegmentDescriptor;
 use std::fmt::Display;
+use std::iter::zip;
 use thiserror::Error;
 pub(crate) use value::CpuValue;
 
@@ -101,6 +105,16 @@ impl CpuFault {
             Self::GeneralProtection(_) => 13,
         }
     }
+
+    pub(crate) fn error_code(&self) -> Option<u16> {
+        match self {
+            Self::GeneralProtection(error_code) => Some(*error_code),
+            Self::StackSegment(error_code) => Some(*error_code),
+            Self::SegmentNotPresent(error_code) => Some(*error_code),
+            Self::InvalidTSS(error_code) => Some(*error_code),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) enum PortReadDest8 {
@@ -125,7 +139,6 @@ pub(crate) enum CpuStepResult {
 }
 
 #[derive(Clone, Copy)]
-#[allow(dead_code)]
 pub(crate) enum Flag {
     Carry = 0,           // CF
     Parity = 2,          // PF
@@ -136,6 +149,7 @@ pub(crate) enum Flag {
     InterruptEnable = 9, // IF
     Direction = 10,      // DF
     Trap = 8,            // TF
+    NestedTask = 14,     // NT
 }
 
 #[derive(PartialEq, Eq)]
@@ -441,7 +455,17 @@ impl Cpu {
         fault: CpuFault,
         restart_ip: u16,
     ) -> Result<(), CpuError> {
-        self.enter_interrupt(memory, fault.vector(), restart_ip)?;
+        if self.is_protected_mode() {
+            self.enter_protected_mode_interrupt(
+                memory,
+                fault.vector(),
+                restart_ip,
+                false,
+                fault.error_code(),
+            )?;
+        } else {
+            self.enter_interrupt(memory, fault.vector(), restart_ip, false)?;
+        }
         Ok(())
     }
 
@@ -451,13 +475,38 @@ impl Cpu {
     pub(crate) fn enter_interrupt(
         &mut self,
         memory: &mut [u8],
-        interrupt: u8,
+        vector: u8,
         restart_ip: u16,
+        is_software_interrupt: bool,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
-            unimplemented!();
+            self.enter_protected_mode_interrupt(
+                memory,
+                vector,
+                self.ip,
+                is_software_interrupt,
+                None,
+            )
+            // Faults raised during hardware interrupt delivery have
+            // error codes with EXT bit set to 1
+            .map_err(|err| match err {
+                err if is_software_interrupt => err,
+                CpuError::Fault(CpuFault::SegmentNotPresent(code)) => {
+                    CpuFault::SegmentNotPresent(code | 0x1).into()
+                }
+                CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                    CpuFault::GeneralProtection(code | 0x1).into()
+                }
+                CpuError::Fault(CpuFault::StackSegment(code)) => {
+                    CpuFault::StackSegment(code | 0x1).into()
+                }
+                CpuError::Fault(CpuFault::InvalidTSS(code)) => {
+                    CpuFault::InvalidTSS(code | 0x1).into()
+                }
+                err => err,
+            })?;
         } else {
-            self.enter_real_mode_interrupt(memory, interrupt, restart_ip)?;
+            self.enter_real_mode_interrupt(memory, vector, restart_ip)?;
         }
         Ok(())
     }
@@ -510,6 +559,79 @@ impl Cpu {
         self.halted = false;
 
         Ok(())
+    }
+
+    pub(crate) fn enter_protected_mode_interrupt(
+        &mut self,
+        memory: &mut [u8],
+        vector: u8,
+        return_ip: u16,
+        is_software_interrupt: bool,
+        error_code: Option<u16>,
+    ) -> Result<(), CpuError> {
+        let gate = self.validate_interrupt_gate(memory, vector, is_software_interrupt)?;
+        let segment = self.validate_gate_code_segment(memory, gate.destination_selector)?;
+
+        let dpl = segment.dpl();
+        let new_cpl = if !segment.is_conforming_code() {
+            // Use destination descriptor's DPL as the new CPL
+            dpl
+        } else {
+            self.cpl
+        };
+
+        if new_cpl == self.cpl {
+            let frame_size = 6u16 + error_code.map(|_| 2).unwrap_or(0);
+            let candidate_sp = self.sp.wrapping_sub(frame_size);
+            self.validate_stack_span(candidate_sp, frame_size as u32)?;
+
+            if gate.destination_offset > segment.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            let frame_words = [
+                error_code.unwrap_or(0),
+                return_ip,
+                self.cs.value,
+                self.flags,
+            ];
+            let mut frame_bytes: [u8; 8] = [0; 8];
+            for (word, chunk) in zip(frame_words.iter(), frame_bytes.chunks_exact_mut(2)) {
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+
+            let frame_bytes_slice = match error_code {
+                Some(_) => &frame_bytes[..],
+                None => &frame_bytes[2..],
+            };
+
+            let Some(cached_ss) = self.ss.cache.as_ref() else {
+                return Err(CpuFault::StackSegment(0).into());
+            };
+            let address = PhysAddr::from_u32(cached_ss.base + u32::from(candidate_sp));
+            let destination = validate_buffer(memory, address, frame_bytes_slice.len())?;
+            write_buffer(destination, frame_bytes_slice)?;
+
+            self.mark_descriptor_accessed(memory, gate.destination_selector)?;
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState {
+                    value: (gate.destination_selector & 0xFFFC) | u16::from(self.cpl),
+                    cache: Some(segment),
+                },
+            );
+            self.ip = gate.destination_offset;
+            self.sp = candidate_sp;
+            self.set_flag(Flag::Trap, false);
+            self.set_flag(Flag::NestedTask, false);
+            if gate.is_interrupt_gate() {
+                self.set_flag(Flag::InterruptEnable, false);
+            }
+            self.halted = false;
+            return Ok(());
+        } else {
+            unimplemented!();
+        }
     }
 
     fn set_result_flags<T: CpuValue>(&mut self, result: T) {

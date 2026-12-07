@@ -263,7 +263,7 @@ impl Machine {
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
         self.cpu
-            .enter_interrupt(&mut self.memory, interrupt, restart_ip)?;
+            .enter_interrupt(&mut self.memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
     }
 
@@ -381,7 +381,7 @@ impl Machine {
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
             self.cpu
-                .enter_interrupt(&mut self.memory, vector, self.cpu.ip)?;
+                .enter_interrupt(&mut self.memory, vector, self.cpu.ip, false)?;
         }
 
         // Deliver keyboard IRQ if emulating BIOS keystrokes
@@ -391,7 +391,7 @@ impl Machine {
         {
             self.synthetic_int09_pending = false;
             self.cpu
-                .enter_interrupt(&mut self.memory, 0x09, self.cpu.ip)?;
+                .enter_interrupt(&mut self.memory, 0x09, self.cpu.ip, false)?;
         }
 
         let result = self.cpu.step(&mut self.memory)?;

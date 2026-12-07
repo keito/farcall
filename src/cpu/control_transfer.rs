@@ -43,19 +43,7 @@ impl Cpu {
             return Err(CpuFault::SegmentNotPresent(target.segment & 0xFFFC).into());
         }
 
-        let Some(dest_descriptor) =
-            self.lookup_segment_descriptor(memory, gate.destination_selector)?
-        else {
-            return Err(CpuFault::GeneralProtection(gate.destination_selector & 0xFFFC).into());
-        };
-
-        if !dest_descriptor.is_code() || dest_descriptor.dpl() > self.cpl {
-            return Err(CpuFault::GeneralProtection(gate.destination_selector & 0xFFFC).into());
-        }
-
-        if !dest_descriptor.is_present() {
-            return Err(CpuFault::SegmentNotPresent(gate.destination_selector & 0xFFFC).into());
-        }
+        let dest_descriptor = self.validate_gate_code_segment(memory, gate.destination_selector)?;
 
         let dpl = dest_descriptor.dpl();
         let new_cpl = if !dest_descriptor.is_conforming_code() {

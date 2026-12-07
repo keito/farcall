@@ -88,6 +88,42 @@ impl CallGateDescriptor {
     }
 }
 
+pub(crate) struct InterruptGateDescriptor {
+    pub(super) destination_offset: u16,
+    pub(super) destination_selector: u16,
+    access: u8,
+}
+
+impl InterruptGateDescriptor {
+    pub(crate) fn decode(bytes: [u8; 8]) -> Self {
+        Self {
+            destination_offset: u16::from_le_bytes([bytes[0], bytes[1]]),
+            destination_selector: u16::from_le_bytes([bytes[2], bytes[3]]),
+            access: bytes[5],
+        }
+    }
+
+    pub(crate) fn dpl(&self) -> u8 {
+        (self.access & 0x60) >> 5
+    }
+
+    pub(crate) fn is_present(&self) -> bool {
+        self.access & 0x80 != 0
+    }
+
+    pub(crate) fn is_task_gate(&self) -> bool {
+        (self.access & 0x1F) == 0x05
+    }
+
+    pub(crate) fn is_interrupt_gate(&self) -> bool {
+        (self.access & 0x1F) == 0x06
+    }
+
+    pub(crate) fn is_trap_gate(&self) -> bool {
+        (self.access & 0x1F) == 0x07
+    }
+}
+
 impl Cpu {
     pub(crate) fn lookup_descriptor_bytes(
         &self,
@@ -436,6 +472,76 @@ impl Cpu {
             return true;
         };
         !cache.is_data() && (!cache.is_code() || cache.is_conforming_code()) || cache.dpl() >= rpl
+    }
+
+    pub(crate) fn read_idt_descriptor_bytes(
+        &self,
+        memory: &[u8],
+        vector: u8,
+    ) -> Result<[u8; 8], CpuError> {
+        let offset = vector as u16 * 8;
+        if offset + 7 > self.idtr.limit {
+            return Err(CpuFault::GeneralProtection(vector as u16 * 8 + 2).into());
+        }
+
+        let address = self.idtr.base + offset as u32;
+
+        let source = read_buffer(memory, PhysAddr::from_u32(address), 8)?;
+        let mut bytes = [0; 8];
+        bytes.copy_from_slice(&source);
+
+        Ok(bytes)
+    }
+
+    pub(crate) fn validate_interrupt_gate(
+        &self,
+        memory: &[u8],
+        vector: u8,
+        is_software_interrupt: bool,
+    ) -> Result<InterruptGateDescriptor, CpuError> {
+        let err_code = vector as u16 * 8 + 2;
+        let bytes = self.read_idt_descriptor_bytes(memory, vector)?;
+        let descriptor = InterruptGateDescriptor::decode(bytes);
+
+        if descriptor.is_task_gate() {
+            unimplemented!();
+        }
+
+        if !descriptor.is_interrupt_gate() && !descriptor.is_trap_gate() {
+            return Err(CpuFault::GeneralProtection(err_code).into());
+        }
+
+        if is_software_interrupt {
+            if self.cpl > descriptor.dpl() {
+                return Err(CpuFault::GeneralProtection(err_code).into());
+            }
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(err_code).into());
+        }
+
+        Ok(descriptor)
+    }
+
+    pub(super) fn validate_gate_code_segment(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        let Some(dest_descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        };
+
+        if !dest_descriptor.is_code() || dest_descriptor.dpl() > self.cpl {
+            return Err(CpuFault::GeneralProtection(selector & 0xFFFC).into());
+        }
+
+        if !dest_descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC).into());
+        }
+
+        Ok(dest_descriptor)
     }
 }
 

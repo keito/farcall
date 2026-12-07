@@ -251,7 +251,8 @@ fn real_mode_interrupt_delivery_and_iret_refresh_cs_in_both_directions() {
         memory[0x0084..0x0088].copy_from_slice(&[0x00, 0x02, 0x34, 0x12]);
         memory[0x12540] = 0xCF; // IRET at 1234h:0200h
 
-        cpu.enter_interrupt(&mut memory, 0x21, 0x0100).unwrap();
+        cpu.enter_interrupt(&mut memory, 0x21, 0x0100, true)
+            .unwrap();
 
         assert_real_mode_segment(&cpu, SegmentReg::Cs, 0x1234, 0x12340);
         assert_eq!((cpu.ip, cpu.sp), (0x0200, 0x07FA));

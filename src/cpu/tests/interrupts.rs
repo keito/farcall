@@ -131,7 +131,8 @@ fn interrupt_entry_reads_both_vector_words_and_saves_original_flags_cs_ip() {
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, flags_low, flags_high]);
 
-            cpu.enter_interrupt(&mut memory, interrupt, cpu.ip).unwrap();
+            cpu.enter_interrupt(&mut memory, interrupt, cpu.ip, true)
+                .unwrap();
 
             assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x5678, 0x1234));
             assert_eq!(cpu.sp, 0x07FA);
@@ -201,7 +202,8 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
             expected_memory[(address + 1) & 0xFFFFF] = bytes[1];
         }
 
-        cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
+        cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, true)
+            .unwrap();
         assert_eq!(
             (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x2000, 0x0100, frame_sp, 0xFCD7)
@@ -238,13 +240,15 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
     memory[0x20200..0x20203].copy_from_slice(&[0xCD, 0x61, 0xCF]);
     memory[0x20400] = 0xCF;
 
-    cpu.enter_interrupt(&mut memory, 0x60, cpu.ip).unwrap();
+    cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, true)
+        .unwrap();
     assert!(matches!(
         cpu.step(&mut memory).unwrap(),
         CpuStepResult::Interrupt { vector: 0x61, .. }
     ));
     assert_eq!(cpu.ip, 0x0202);
-    cpu.enter_interrupt(&mut memory, 0x61, cpu.ip).unwrap();
+    cpu.enter_interrupt(&mut memory, 0x61, cpu.ip, true)
+        .unwrap();
     assert_eq!(cpu.sp, 0x07F4);
     assert_eq!(
         &memory[0x307F4..0x30800],
@@ -287,7 +291,7 @@ fn interrupt_entry_reports_missing_stack_or_vector_bytes_as_memory_errors() {
         cpu.flags = 0xF002;
         let mut memory = vec![0xCC; memory_len];
         assert!(matches!(
-            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip),
+            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, true),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
         // No atomic rollback contract is imposed on this multi-access operation.
