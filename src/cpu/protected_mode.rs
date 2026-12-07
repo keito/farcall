@@ -63,11 +63,11 @@ impl SegmentDescriptor {
 }
 
 impl Cpu {
-    pub(crate) fn lookup_segment_descriptor(
+    pub(crate) fn lookup_descriptor_bytes(
         &self,
         memory: &[u8],
         selector: u16,
-    ) -> Result<Option<SegmentDescriptor>, CpuError> {
+    ) -> Result<Option<[u8; 8]>, CpuError> {
         // 0000h..0003h are null (ignore RPL = last 2 bits)
         if selector & 0xFFFC == 0 {
             return Ok(None);
@@ -101,7 +101,17 @@ impl Cpu {
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&source);
 
-        Ok(Some(SegmentDescriptor::decode(bytes)))
+        Ok(Some(bytes))
+    }
+
+    pub(crate) fn lookup_segment_descriptor(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<Option<SegmentDescriptor>, CpuError> {
+        Ok(self
+            .lookup_descriptor_bytes(memory, selector)?
+            .map(SegmentDescriptor::decode))
     }
 
     pub(crate) fn is_protected_mode(&self) -> bool {
