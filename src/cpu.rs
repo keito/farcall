@@ -8,6 +8,7 @@ use thiserror::Error;
 pub(crate) use value::CpuValue;
 
 mod common;
+mod control_transfer;
 mod data_transfer;
 mod i80286;
 mod i8088;

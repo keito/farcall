@@ -1,7 +1,6 @@
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess, SegmentState},
     memory::{PhysAddr, read_buffer, read_byte, write_byte},
-    registers::SegmentReg,
 };
 
 use super::Cpu;
@@ -354,88 +353,6 @@ impl Cpu {
             return true;
         };
         !cache.is_data() && (!cache.is_code() || cache.is_conforming_code()) || cache.dpl() >= rpl
-    }
-
-    pub(crate) fn protected_mode_iret(&mut self, memory: &mut [u8]) -> Result<(), CpuError> {
-        // TODO: This is for NT=0 only. Implement NT=1 as well
-
-        // Stack Limit checks
-        self.validate_stack_span(self.sp, 4)?;
-
-        // Read candidate IP and CS from the current stack without changing SP
-        let ip = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
-        let cs = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 2)?;
-
-        // Check return CS's RPL. IRET rejects RPL < CPL
-        let rpl = (cs & 0x03) as u8;
-        if rpl < self.cpl {
-            return Err(CpuFault::GeneralProtection(cs & 0xFFFC).into());
-        }
-
-        if rpl == self.cpl {
-            // Top 6 bytes on stack must be within limits
-            self.validate_stack_span(self.sp, 6)?;
-
-            let descriptor = self.validate_iret_cs_load(memory, cs, self.cpl)?;
-            if ip > descriptor.limit {
-                return Err(CpuFault::GeneralProtection(0).into());
-            }
-
-            let flags =
-                self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 4)?;
-
-            self.mark_descriptor_accessed(memory, cs)?;
-            self.set_segment_state(
-                SegmentReg::Cs,
-                SegmentState::from_descriptor(cs, descriptor),
-            );
-            self.ip = ip;
-
-            // Normalize and apply permission checks on flags
-            self.flags = self.apply_flags_permissions(self.normalize_flags(flags));
-
-            self.sp = self.sp.wrapping_add(6);
-        } else {
-            // RPL > CPL
-            self.validate_stack_span(self.sp, 10)?;
-            let sp = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 6)?;
-            let ss = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 8)?;
-            let cs_descriptor = self.validate_iret_cs_load(memory, cs, rpl)?;
-            let ss_descriptor = self.validate_ss_load(memory, ss, rpl)?;
-
-            if ip > cs_descriptor.limit {
-                return Err(CpuFault::GeneralProtection(0).into());
-            }
-
-            self.mark_descriptor_accessed(memory, cs)?;
-            self.set_segment_state(
-                SegmentReg::Cs,
-                SegmentState::from_descriptor(cs, cs_descriptor),
-            );
-            self.ip = ip;
-
-            let flags =
-                self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 4)?;
-            self.flags = self.apply_flags_permissions(self.normalize_flags(flags));
-
-            self.mark_descriptor_accessed(memory, ss)?;
-            self.set_segment_state(
-                SegmentReg::Ss,
-                SegmentState::from_descriptor(ss, ss_descriptor),
-            );
-            self.sp = sp;
-
-            self.cpl = rpl;
-
-            if !self.is_register_valid_for_rpl(&self.es, rpl) {
-                self.es = SegmentState::from_null_segment(0);
-            }
-            if !self.is_register_valid_for_rpl(&self.ds, rpl) {
-                self.ds = SegmentState::from_null_segment(0);
-            }
-        }
-
-        Ok(())
     }
 }
 

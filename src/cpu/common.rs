@@ -1,12 +1,9 @@
-use crate::{
-    cpu::SegmentState,
-    registers::{Reg8, Reg16, SegmentReg},
-};
+use crate::registers::{Reg8, Reg16, SegmentReg};
 
 use super::{
     AluOp, Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, FarPointer, Flag, InstructionContext,
-    MemoryAccess, PortReadDest8, PortReadDest16, ShiftOp, mod_rm::RegisterOrMemoryOperand,
-    parse_mod_rm,
+    MemoryAccess, PortReadDest8, PortReadDest16, SegmentState, ShiftOp,
+    mod_rm::RegisterOrMemoryOperand, parse_mod_rm,
 };
 
 impl Cpu {
@@ -966,15 +963,7 @@ impl Cpu {
             0xCF => {
                 // IRET
                 self.print_instruction(&format_args!("iret"));
-                if self.is_protected_mode() {
-                    self.protected_mode_iret(memory)?;
-                } else {
-                    self.ip = self.pop_from_stack(memory)?;
-                    let value = self.pop_from_stack(memory)?;
-                    self.set_real_mode_segment(SegmentReg::Cs, value);
-                    let flags = self.pop_from_stack(memory)?;
-                    self.flags = self.normalize_flags(flags);
-                }
+                self.iret(memory)?;
             }
             0xD0 | 0xD2 => {
                 // 0xD0: Shift ops with R/M8, 1
@@ -1591,58 +1580,6 @@ impl Cpu {
         Ok(())
     }
 
-    fn jump_far(&mut self, memory: &[u8], target: FarPointer) -> Result<(), CpuError> {
-        let FarPointer { offset, segment } = target;
-        if self.is_protected_mode() {
-            let descriptor = self.validate_far_jump_target(memory, segment, offset)?;
-            // Preserve the CPL in the RPL bits (2 least significant bits)
-            self.cs =
-                SegmentState::from_descriptor((segment & 0xFFFC) | self.cpl as u16, descriptor);
-        } else {
-            self.set_real_mode_segment(SegmentReg::Cs, segment);
-        }
-        self.ip = offset;
-        Ok(())
-    }
-
-    fn call_far(&mut self, memory: &mut [u8], target: FarPointer) -> Result<(), CpuError> {
-        if self.is_protected_mode() {
-            let descriptor = self.validate_direct_code_segment(memory, target.segment)?;
-
-            // Make sure there's enough space for CS and IP to be pushed
-            let new_sp = self.sp.wrapping_sub(4);
-            self.validate_stack_span(new_sp, 4)?;
-
-            if target.offset > descriptor.limit {
-                return Err(CpuFault::GeneralProtection(0).into());
-            }
-
-            // Save caller CS:IP
-            let cs = self.cs.value;
-            let ip = self.ip;
-
-            self.mark_descriptor_accessed(memory, target.segment)?;
-
-            self.push_onto_stack(memory, cs)?;
-            self.push_onto_stack(memory, ip)?;
-
-            self.set_segment_state(
-                SegmentReg::Cs,
-                SegmentState::from_descriptor(
-                    (target.segment & 0xFFFC) | u16::from(self.cpl),
-                    descriptor,
-                ),
-            );
-            self.ip = target.offset;
-        } else {
-            self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
-            self.push_onto_stack(memory, self.ip)?;
-            self.set_real_mode_segment(SegmentReg::Cs, target.segment);
-            self.ip = target.offset;
-        }
-        Ok(())
-    }
-
     fn pop_segment_reg(&mut self, memory: &mut [u8], dest: SegmentReg) -> Result<(), CpuError> {
         if self.is_protected_mode() {
             self.validate_stack_span(self.sp, 2)?;
@@ -1650,87 +1587,6 @@ impl Cpu {
         let value: u16 = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
         self.load_segment_reg(memory, dest, value)?;
         self.sp = self.sp.wrapping_add(2);
-        Ok(())
-    }
-
-    fn return_far(&mut self, memory: &mut [u8], cleanup_bytes: u16) -> Result<(), CpuError> {
-        if self.is_protected_mode() {
-            self.validate_stack_span(self.sp, 4)?;
-            let ip: u16 = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
-            let cs: u16 =
-                self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp + 2)?;
-            let return_level = (cs & 3) as u8;
-            if return_level < self.cpl {
-                return Err(CpuFault::GeneralProtection(cs & 0xFFFC).into());
-            } else if return_level == self.cpl {
-                // Same level return
-                let descriptor = self.validate_iret_cs_load(memory, cs, return_level)?;
-
-                if ip > descriptor.limit {
-                    return Err(CpuFault::GeneralProtection(0).into());
-                }
-
-                self.mark_descriptor_accessed(memory, cs)?;
-                self.set_segment_state(
-                    SegmentReg::Cs,
-                    SegmentState::from_descriptor(cs, descriptor),
-                );
-                self.ip = ip;
-                self.sp = self.sp.wrapping_add(4).wrapping_add(cleanup_bytes);
-            } else {
-                // Higher level return
-                let frame_bytes = 8 + u32::from(cleanup_bytes);
-                self.validate_stack_span(self.sp, frame_bytes)?;
-
-                let cs_descriptor = self.validate_iret_cs_load(memory, cs, return_level)?;
-
-                let outer_sp: u16 = self.read_memory(
-                    memory,
-                    MemoryAccess::Read,
-                    SegmentReg::Ss,
-                    self.sp + 4 + cleanup_bytes,
-                )?;
-                let outer_ss = self.read_memory(
-                    memory,
-                    MemoryAccess::Read,
-                    SegmentReg::Ss,
-                    self.sp + 6 + cleanup_bytes,
-                )?;
-
-                let ss_descriptor = self.validate_ss_load(memory, outer_ss, return_level)?;
-
-                if ip > cs_descriptor.limit {
-                    return Err(CpuFault::GeneralProtection(0).into());
-                }
-
-                self.mark_descriptor_accessed(memory, cs)?;
-                self.mark_descriptor_accessed(memory, outer_ss)?;
-                self.set_segment_state(
-                    SegmentReg::Cs,
-                    SegmentState::from_descriptor(cs, cs_descriptor),
-                );
-                self.set_segment_state(
-                    SegmentReg::Ss,
-                    SegmentState::from_descriptor(outer_ss, ss_descriptor),
-                );
-                self.ip = ip;
-                self.sp = outer_sp.wrapping_add(cleanup_bytes);
-                self.cpl = return_level;
-
-                if !self.is_register_valid_for_rpl(&self.es, return_level) {
-                    self.es = SegmentState::from_null_segment(0);
-                }
-                if !self.is_register_valid_for_rpl(&self.ds, return_level) {
-                    self.ds = SegmentState::from_null_segment(0);
-                }
-            }
-        } else {
-            let ip = self.pop_from_stack(memory)?;
-            let cs = self.pop_from_stack(memory)?;
-            self.ip = ip;
-            self.set_real_mode_segment(SegmentReg::Cs, cs);
-            self.sp = self.sp.wrapping_add(cleanup_bytes);
-        }
         Ok(())
     }
 }
