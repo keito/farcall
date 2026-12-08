@@ -167,7 +167,7 @@ impl Cpu {
                                 // bytes or just the first word.
                                 let cache =
                                     self.resolve_segment_descriptor(access, segment, offset, 2)?;
-                                PhysAddr::from_u32(cache.base + offset as u32)
+                                PhysAddr::from_20bit(cache.base + offset as u32)
                             }
                         };
 
@@ -489,7 +489,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead8 {
                     port: self.dx,
-                    dest: PortReadDest8::Memory(PhysAddr::from_u32(dest_addr)),
+                    dest: PortReadDest8::Memory(PhysAddr::from_20bit(dest_addr)),
                 });
             }
             0x6D => {
@@ -525,7 +525,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead16 {
                     port: self.dx,
-                    dest: PortReadDest16::Memory(PhysAddr::from_u32(dest_addr)),
+                    dest: PortReadDest16::Memory(PhysAddr::from_20bit(dest_addr)),
                 });
             }
             0x6E => {

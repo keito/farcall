@@ -234,7 +234,7 @@ impl Machine {
             let iret_addr = PhysAddr::new(0xF000, 0x0100);
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_u32(9 * 4), 4)?;
+            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
             write_buffer(buffer, &[0x00, 0x01, 0x00, 0xF0])?; // Segment:Offset = F000:0100
         }
 
@@ -638,13 +638,16 @@ impl Machine {
                     buffer.extend_from_slice(bytes);
                 }
                 // Write buffer to DMA-requested memory address
-                let validated_buffer =
-                    validate_buffer(&mut self.memory, PhysAddr::from_u32(dma_addr), count_bytes)?;
+                let validated_buffer = validate_buffer(
+                    &mut self.memory,
+                    PhysAddr::from_20bit(dma_addr),
+                    count_bytes,
+                )?;
                 write_buffer(validated_buffer, &buffer)?;
             }
             FloppyOperation::Write => {
                 // Read bytes to write
-                let bytes = read_buffer(&self.memory, PhysAddr::from_u32(dma_addr), count_bytes)?;
+                let bytes = read_buffer(&self.memory, PhysAddr::from_20bit(dma_addr), count_bytes)?;
                 // Now actually perform the writes by sector
                 for (offset, chunk) in offsets.into_iter().zip(bytes.chunks_exact(512)) {
                     floppy_image.bytes[offset..offset + 512].copy_from_slice(chunk);
@@ -833,7 +836,7 @@ impl Machine {
 
         // Copy the ROM to C8000h
         let validated_buffer =
-            validate_buffer(&mut self.memory, PhysAddr::from_u32(0xC8000), length)?;
+            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0xC8000), length)?;
         write_buffer(validated_buffer, &bytes)?;
 
         Ok(())

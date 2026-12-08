@@ -991,7 +991,7 @@ impl Cpu {
 
     fn physical_address(&self, address: u32) -> PhysAddr {
         if self.model == CpuModel::I8088 {
-            PhysAddr::from_u32(address)
+            PhysAddr::from_20bit(address)
         } else {
             PhysAddr::from_24bit(address)
         }
