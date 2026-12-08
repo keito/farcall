@@ -281,6 +281,44 @@ impl Cpu {
 
                 self.set_flag(Flag::Zero, true);
             }
+            0x03 => {
+                // LSL rw,ew - Load Segment Limit
+                let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, seg_override)?;
+                self.print_instruction(&format_args!("lsl {}", rm));
+
+                if !self.is_protected_mode() {
+                    return Err(CpuFault::UndefinedOpcode.into());
+                }
+
+                let selector = self.read_operand(memory, &rm)?;
+                let Some(descriptor) = self.lookup_descriptor_for_query(memory, selector)? else {
+                    self.set_flag(Flag::Zero, false);
+                    return Ok(CpuStepResult::Continue);
+                };
+
+                let desc_type = descriptor.access & 0x1F;
+                if !descriptor.is_code()
+                    && !descriptor.is_data()
+                    && desc_type != 0x01
+                    && desc_type != 0x02
+                    && desc_type != 0x03
+                {
+                    self.set_flag(Flag::Zero, false);
+                    return Ok(CpuStepResult::Continue);
+                }
+
+                if !descriptor.is_conforming_code() {
+                    let dpl = descriptor.dpl();
+                    let rpl = (selector & 0x03) as u8;
+                    if self.cpl > dpl || rpl > dpl {
+                        self.set_flag(Flag::Zero, false);
+                        return Ok(CpuStepResult::Continue);
+                    }
+                }
+
+                self.set_reg(reg, descriptor.limit);
+                self.set_flag(Flag::Zero, true);
+            }
             0x06 => {
                 // CLTS - Clear Task Switched
                 self.print_instruction(&format_args!("clts"));
