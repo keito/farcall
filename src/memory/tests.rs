@@ -1,6 +1,6 @@
 use crate::memory::{read_buffer, validate_buffer, write_buffer};
 
-use super::{MemoryError, PhysAddr, RealModeAddr};
+use super::{MemoryError, MemoryView, PhysAddr, RealModeAddr};
 
 #[test]
 fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
@@ -93,37 +93,67 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
 }
 
 #[test]
-fn buffers_preserve_the_selected_physical_address_width() {
-    for (address, positions) in [
-        (PhysAddr::from_20bit(0xFFFFE), [0xFFFFE, 0xFFFFF, 0, 1]),
+fn buffers_preserve_physical_wrapping_and_apply_a20_per_byte() {
+    for (address, a20_enabled, positions) in [
+        (
+            PhysAddr::from_20bit(0xFFFFE),
+            true,
+            [0xFFFFE, 0xFFFFF, 0, 1],
+        ),
         (
             PhysAddr::from_24bit(0xFFFFE),
+            true,
             [0xFFFFE, 0xFFFFF, 0x100000, 0x100001],
         ),
         (
             PhysAddr::from_24bit(0x100000),
+            true,
             [0x100000, 0x100001, 0x100002, 0x100003],
         ),
-        (PhysAddr::from_24bit(0xFFFFFE), [0xFFFFFE, 0xFFFFFF, 0, 1]),
+        (
+            PhysAddr::from_24bit(0xFFFFFE),
+            true,
+            [0xFFFFFE, 0xFFFFFF, 0, 1],
+        ),
+        // The 1 MiB boundary aliases to zero with A20 disabled.
+        (
+            PhysAddr::from_24bit(0xFFFFE),
+            false,
+            [0xFFFFE, 0xFFFFF, 0, 1],
+        ),
+        // Increment the CPU address before mapping each byte. Incrementing
+        // the mapped FFFFFh address would incorrectly reach 100000h next.
+        (
+            PhysAddr::from_24bit(0x1FFFFF),
+            false,
+            [0xFFFFF, 0x200000, 0x200001, 0x200002],
+        ),
+        // Clearing A20 preserves A21 and all higher address bits.
+        (
+            PhysAddr::from_24bit(0x300000),
+            false,
+            [0x200000, 0x200001, 0x200002, 0x200003],
+        ),
     ] {
         let mut memory = vec![0xCC; 0x1000000];
         for (position, value) in positions.into_iter().zip([0x11, 0x22, 0x33, 0x44]) {
             memory[position] = value;
         }
-        assert_eq!(
-            read_buffer(memory.as_slice(), address, 4).unwrap(),
-            [0x11, 0x22, 0x33, 0x44]
-        );
-
         let mut expected = memory.clone();
         for (position, value) in positions.into_iter().zip([0x55, 0x66, 0x77, 0x88]) {
             expected[position] = value;
         }
-        let destination = validate_buffer(memory.as_mut_slice(), address, 4).unwrap();
+        let mut view = MemoryView::new(memory.as_mut_slice(), a20_enabled);
+        assert_eq!(
+            read_buffer(&view, address, 4).unwrap(),
+            [0x11, 0x22, 0x33, 0x44],
+            "A20 enabled={a20_enabled}, address={address:X}"
+        );
+        let destination = validate_buffer(&mut view, address, 4).unwrap();
         write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
         assert!(
             memory == expected,
-            "buffer writes must retain the selected wrap boundary"
+            "buffer writes must use the same A20 mapping and physical wrapping as reads"
         );
     }
 
@@ -133,6 +163,30 @@ fn buffers_preserve_the_selected_physical_address_width() {
         validate_buffer(memory.as_mut_slice(), PhysAddr::from_24bit(0x100000), 2),
         Err(MemoryError::OutOfBoundsAccess(_))
     ));
+}
+
+#[test]
+fn buffer_write_validation_uses_a20_mapping_before_checking_ram_bounds() {
+    for a20_enabled in [false, true] {
+        let mut memory = vec![0xCC; 0x100000];
+        let mut view = MemoryView::new(memory.as_mut_slice(), a20_enabled);
+        let address = PhysAddr::from_24bit(0xFFFFF);
+        if a20_enabled {
+            assert!(matches!(
+                validate_buffer(&mut view, address, 2),
+                Err(MemoryError::OutOfBoundsAccess(_))
+            ));
+            assert!(memory.iter().all(|&byte| byte == 0xCC));
+        } else {
+            // The second CPU address is outside RAM, but its mapped address
+            // is zero and must be accepted by both validation and writing.
+            let destination = validate_buffer(&mut view, address, 2).unwrap();
+            write_buffer(destination, &[0x12, 0x34]).unwrap();
+            assert_eq!(memory[0xFFFFF], 0x12);
+            assert_eq!(memory[0], 0x34);
+            assert!(memory[1..0xFFFFF].iter().all(|&byte| byte == 0xCC));
+        }
+    }
 }
 
 #[test]

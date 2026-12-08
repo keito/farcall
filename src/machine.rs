@@ -271,7 +271,7 @@ impl Machine {
         interrupt: u8,
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
-        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
         self.cpu
             .enter_interrupt(&mut memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
@@ -390,7 +390,7 @@ impl Machine {
         // Check PIC for pending interrupts
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
-            let mut memory = MemoryView::new(self.memory.as_mut_slice());
+            let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
             self.cpu
                 .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
         }
@@ -401,17 +401,17 @@ impl Machine {
             && self.cpu.flag(Flag::InterruptEnable)
         {
             self.synthetic_int09_pending = false;
-            let mut memory = MemoryView::new(self.memory.as_mut_slice());
+            let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
             self.cpu
                 .enter_interrupt(&mut memory, 0x09, self.cpu.ip, false)?;
         }
 
-        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
         let result = self.cpu.step(&mut memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
-                let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
                 self.cpu.enter_fault(&mut memory, fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
@@ -431,7 +431,7 @@ impl Machine {
                 match dest {
                     PortReadDest8::Al => self.cpu.set_reg(Reg8::Al, value),
                     PortReadDest8::Memory(addr) => {
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
                         memory.write_byte(addr, value)?
                     }
                 }
@@ -442,7 +442,7 @@ impl Machine {
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
                         let buffer = validate_buffer(&mut memory, addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }

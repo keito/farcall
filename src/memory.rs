@@ -158,6 +158,7 @@ pub(crate) fn write_buffer<M: Memory + ?Sized>(
 }
 
 pub(crate) struct MemoryView<'a> {
+    a20_enabled: bool,
     memory: &'a mut [u8],
 }
 
@@ -168,22 +169,37 @@ pub(crate) trait Memory {
 }
 
 impl<'a> MemoryView<'a> {
-    pub(crate) fn new(memory: &'a mut [u8]) -> Self {
-        Self { memory }
+    pub(crate) fn new(memory: &'a mut [u8], a20_enabled: bool) -> Self {
+        Self {
+            memory,
+            a20_enabled,
+        }
+    }
+
+    fn adjusted_address(&self, address: PhysAddr) -> PhysAddr {
+        if self.a20_enabled {
+            address
+        } else {
+            PhysAddr {
+                value: address.as_usize() as u32 & !0x100000,
+                mask: address.mask,
+            }
+        }
     }
 }
 
 impl<'a> Memory for MemoryView<'a> {
     fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
-        self.memory.read_byte(address)
+        self.memory.read_byte(self.adjusted_address(address))
     }
 
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
-        self.memory.validate_write(address)
+        self.memory.validate_write(self.adjusted_address(address))
     }
 
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
-        self.memory.write_byte(address, value)
+        self.memory
+            .write_byte(self.adjusted_address(address), value)
     }
 }
 
