@@ -1,5 +1,5 @@
 use crate::{
-    cpu::{CpuFault, MemoryAccess, SegmentState},
+    cpu::{CpuFault, MemoryAccess, SegmentState, protected_mode::SegmentDescriptor},
     memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
@@ -17,10 +17,10 @@ impl Cpu {
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let second_opcode = self.fetch_next_byte_and_advance_ip(memory)?;
+        let seg_override = context.segment_override;
         match second_opcode {
             0x00 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
-                let seg_override = context.segment_override;
                 match parsed.reg_field {
                     0 => {
                         // /0: SLDT r/m16
@@ -110,14 +110,12 @@ impl Cpu {
                         }
 
                         let selector = self.read_operand(memory, &rm)?;
-                        let descriptor = match self.lookup_segment_descriptor(memory, selector) {
-                            Ok(None) | Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
-                                self.set_flag(Flag::Zero, false);
-                                return Ok(CpuStepResult::Continue);
-                            }
-                            Err(err) => Err(err),
-                            Ok(Some(descriptor)) => Ok(descriptor),
-                        }?;
+                        let Some(descriptor) =
+                            self.lookup_descriptor_for_query(memory, selector)?
+                        else {
+                            self.set_flag(Flag::Zero, false);
+                            return Ok(CpuStepResult::Continue);
+                        };
 
                         // VERR: segment must be readable (i.e., data or readable code)
                         // VERW: segment must be writable data
@@ -153,7 +151,6 @@ impl Cpu {
                         // /1 SIDT - Store Interrupt Descriptor Table Register
                         // /2 LGDT - Load Global Descriptor Table Register
                         // /3 LIDT - Load Interrupt Descriptor Table Register
-                        let seg_override = context.segment_override;
                         let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
 
                         let address = match rm {
@@ -215,11 +212,7 @@ impl Cpu {
                     }
                     4 => {
                         // SMSW r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("smsw {}", rm));
 
                         if matches!(&rm, RegisterOrMemoryOperand::Memory(_, 0xFFFF)) {
@@ -230,11 +223,7 @@ impl Cpu {
                     }
                     6 => {
                         // LMSW r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("lmsw {}", rm));
 
                         // Require ring 0
@@ -262,6 +251,35 @@ impl Cpu {
                         return Err(CpuError::UnsupportedRegisterField(0x01, parsed.reg_field));
                     }
                 }
+            }
+            0x02 => {
+                // LAR rw,ew - Load Access Rights Byte
+                let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, seg_override)?;
+                self.print_instruction(&format_args!("lar {}", rm));
+
+                if !self.is_protected_mode() {
+                    return Err(CpuFault::UndefinedOpcode.into());
+                }
+
+                let selector = self.read_operand(memory, &rm)?;
+                let Some(descriptor) = self.lookup_descriptor_for_query(memory, selector)? else {
+                    self.set_flag(Flag::Zero, false);
+                    return Ok(CpuStepResult::Continue);
+                };
+
+                if !descriptor.is_conforming_code() {
+                    let dpl = descriptor.dpl();
+                    let rpl = (selector & 0x03) as u8;
+                    if self.cpl > dpl || rpl > dpl {
+                        self.set_flag(Flag::Zero, false);
+                        return Ok(CpuStepResult::Continue);
+                    }
+                }
+
+                let reg_value = u16::from_le_bytes([0, descriptor.access]);
+                self.set_reg(reg, reg_value);
+
+                self.set_flag(Flag::Zero, true);
             }
             0x06 => {
                 // CLTS - Clear Task Switched
@@ -597,5 +615,20 @@ impl Cpu {
         }
 
         Ok(CpuStepResult::Continue)
+    }
+
+    fn lookup_descriptor_for_query(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<Option<SegmentDescriptor>, CpuError> {
+        let descriptor = match self.lookup_segment_descriptor(memory, selector) {
+            Ok(None) | Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
+                return Ok(None);
+            }
+            Err(err) => Err(err),
+            Ok(Some(descriptor)) => Ok(Some(descriptor)),
+        }?;
+        Ok(descriptor)
     }
 }
