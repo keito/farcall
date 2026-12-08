@@ -2,6 +2,31 @@ use super::{Cpu, CpuModel, CpuStepResult};
 use crate::registers::SegmentReg;
 
 #[test]
+fn daa_high_digit_adjustment_at_9f_depends_on_cpu_model() {
+    for (model, expected_ax, expected_flags) in [
+        (CpuModel::I8088, 0x05A5, 0x0094),
+        (CpuModel::I80286, 0x0505, 0x0015),
+    ] {
+        let mut cpu = Cpu::new(model, 0);
+        cpu.ax = 0x059F;
+        cpu.flags = 0x0012; // AF set, CF clear.
+        let mut memory = [0x27]; // DAA.
+
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Continue
+        ));
+        assert_eq!(cpu.ax, expected_ax, "DAA must preserve AH");
+        assert_eq!(cpu.ip, 1);
+        assert_eq!(
+            cpu.flags & 0x00D5,
+            expected_flags,
+            "DAA arithmetic flags"
+        );
+    }
+}
+
+#[test]
 fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.ax = 0xA599; // AH sentinel; AL holds packed BCD 99.

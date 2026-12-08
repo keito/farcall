@@ -133,7 +133,14 @@ impl Cpu {
                 } else {
                     self.set_flag(Flag::AuxiliaryCarry, false);
                 }
-                if al > if original_af { 0x9F } else { 0x99 } || self.flag(Flag::Carry) {
+
+                let carry_check = if self.model == CpuModel::I8088 {
+                    al > if original_af { 0x9F } else { 0x99 }
+                } else {
+                    al > 0x99
+                };
+
+                if carry_check || self.flag(Flag::Carry) {
                     result = result.wrapping_add(0x60);
                     self.set_flag(Flag::Carry, true);
                 } else {
