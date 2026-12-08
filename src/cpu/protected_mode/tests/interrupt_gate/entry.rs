@@ -300,3 +300,109 @@ fn fault_callers_save_restart_ip_and_each_faults_actual_error_word() {
         assert_routed_frame(&cpu, &memory, RETURN_IP, error_code);
     }
 }
+
+// Unlike PM286 stage 5, use different user and TSS stack pointers. Both the
+// software interrupt and the fault must enter ring zero and return via IRET.
+fn check_inner_privilege_round_trip(fault: bool) {
+    let flags = 0x03D7;
+    let (mut cpu, mut memory) = setup(if fault { 0x86 } else { 0xE6 }, 0x9A, flags, 0x7FFE, 0xFFFF);
+    memory.resize(0x40000, 0xCC);
+    // Ring-zero stack: selector 0040h, base 28000h, initial SP 6000h.
+    memory[0x2040..0x2048].copy_from_slice(&[0xFF, 0xFF, 0, 0x80, 2, 0x92, 0, 0]);
+    cpu.tr = SegmentState::from_descriptor(
+        0x0048,
+        SegmentDescriptor {
+            base: 0x35000,
+            limit: 43,
+            access: 0x83,
+        },
+    );
+    memory[0x35002..0x35006].copy_from_slice(&[0, 0x60, 0x40, 0]);
+    cpu.ip = 0x0100;
+    cpu.halted = false;
+    let (return_ip, error_code, frame_sp, handler_steps) = if fault {
+        // User CLI at IOPL=0 generates #GP(0); its gate has DPL=0.
+        memory.copy_within(IDT_BASE + 0x0118..IDT_BASE + 0x0120, IDT_BASE + 13 * 8);
+        memory[0x4100] = 0xFA;
+        memory[HANDLER_ADDRESS..HANDLER_ADDRESS + 4].copy_from_slice(&[0x83, 0xC4, 2, 0xCF]);
+        (0x0100, Some(0), 0x5FF4u16, 2)
+    } else {
+        memory[0x4100..0x4102].copy_from_slice(&[0xCD, VECTOR]);
+        memory[HANDLER_ADDRESS] = 0xCF;
+        (0x0102, None, 0x5FF6u16, 1)
+    };
+    let caller = CpuSnapshot::new(&cpu);
+    let mut expected_memory = memory.clone();
+    let mut frame = expected_frame(return_ip, flags, error_code);
+    frame.extend_from_slice(&[0xFE, 0x7F, 0x23, 0]); // Original user SP and SS.
+    let address = 0x28000 + usize::from(frame_sp);
+    expected_memory[address..address + frame.len()].copy_from_slice(&frame);
+    expected_memory[0x201D] |= 1;
+    expected_memory[0x2045] |= 1;
+
+    match (fault, cpu.step(&mut memory).unwrap()) {
+        (false, CpuStepResult::Interrupt { vector, restart_ip }) => {
+            assert_eq!((vector, restart_ip), (VECTOR, 0x0100));
+            cpu.enter_interrupt(&mut memory, vector, restart_ip, true)
+                .unwrap();
+        }
+        (
+            true,
+            CpuStepResult::Fault {
+                fault: CpuFault::GeneralProtection(0),
+                restart_ip,
+            },
+        ) => {
+            assert_eq!(restart_ip, 0x0100);
+            cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), restart_ip)
+                .unwrap();
+        }
+        _ => panic!("expected the guest INT or CLI fault"),
+    }
+
+    assert_eq!(
+        (cpu.sp, cpu.cs.value, cpu.cpl),
+        (frame_sp, 0x0018, 0),
+        "use the TSS stack pointer and set CS RPL to the destination CPL"
+    );
+    let mut expected_cpu = caller;
+    expected_cpu.general[4] = frame_sp;
+    expected_cpu.segments[0] = (0x0018, Some((0x10000, 0xFFFF, 0x9A)));
+    expected_cpu.segments[3] = (0x0040, Some((0x28000, 0xFFFF, 0x92)));
+    expected_cpu.ip = HANDLER_IP;
+    expected_cpu.cpl = 0;
+    expected_cpu.flags = 0x00D7; // Interrupt gate clears IF/TF; other flags survive.
+    let mut actual_cpu = CpuSnapshot::new(&cpu);
+    for index in [0, 3] {
+        actual_cpu.segments[index].1.as_mut().unwrap().2 &= !1;
+    }
+    assert_eq!(actual_cpu, expected_cpu);
+    assert_eq!(
+        memory, expected_memory,
+        "only the new frame and accessed bits change"
+    );
+
+    for _ in 0..handler_steps {
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Continue
+        ));
+    }
+    let mut returned = caller;
+    returned.ip = return_ip;
+    assert_eq!(CpuSnapshot::new(&cpu), returned);
+    assert_eq!(
+        memory, expected_memory,
+        "IRET leaves the saved frame intact"
+    );
+}
+
+#[test]
+fn inner_privilege_int_uses_tss_sp_and_installs_ring_zero_cs_before_iret() {
+    check_inner_privilege_round_trip(false);
+}
+
+#[test]
+fn inner_privilege_cli_fault_saves_error_word_and_returns_to_faulting_ip() {
+    check_inner_privilege_round_trip(true);
+}

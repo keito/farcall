@@ -109,7 +109,11 @@ impl Cpu {
         unimplemented!()
     }
 
-    fn tss_candidate_stack_pointer(&self, memory: &[u8], dpl: u8) -> Result<FarPointer, CpuError> {
+    pub(super) fn tss_candidate_stack_pointer(
+        &self,
+        memory: &[u8],
+        dpl: u8,
+    ) -> Result<FarPointer, CpuError> {
         let Some(cache) = self.tr.cache.as_ref() else {
             return Err(CpuFault::GeneralProtection(0).into());
         };

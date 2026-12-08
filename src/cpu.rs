@@ -626,16 +626,70 @@ impl Cpu {
             );
             self.ip = gate.destination_offset;
             self.sp = candidate_sp;
-            self.set_flag(Flag::Trap, false);
-            self.set_flag(Flag::NestedTask, false);
-            if gate.is_interrupt_gate() {
-                self.set_flag(Flag::InterruptEnable, false);
-            }
-            self.halted = false;
-            return Ok(());
         } else {
-            unimplemented!();
+            let candidate = self.tss_candidate_stack_pointer(memory, new_cpl)?;
+            let stack_descriptor =
+                self.validate_ss_load_for_tss(memory, candidate.segment, new_cpl)?;
+
+            // Validate space for the interrupt frame
+            let frame_size = 10u16 + error_code.map(|_| 2).unwrap_or(0);
+            let candidate_sp = candidate.offset.wrapping_sub(frame_size);
+            self.validate_candidate_stack_span(candidate_sp, frame_size as u32, &stack_descriptor)?;
+
+            if gate.destination_offset > segment.limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            let frame_words = [
+                error_code.unwrap_or(0),
+                return_ip,
+                self.cs.value,
+                self.flags,
+                self.sp,
+                self.ss.value,
+            ];
+            let mut frame_bytes: [u8; 12] = [0; 12];
+            for (word, chunk) in zip(frame_words.iter(), frame_bytes.chunks_exact_mut(2)) {
+                chunk.copy_from_slice(&word.to_le_bytes());
+            }
+
+            let frame_bytes_slice = match error_code {
+                Some(_) => &frame_bytes[..],
+                None => &frame_bytes[2..],
+            };
+
+            let address = PhysAddr::from_u32(stack_descriptor.base + u32::from(candidate_sp));
+            let destination = validate_buffer(memory, address, frame_bytes_slice.len())?;
+            write_buffer(destination, frame_bytes_slice)?;
+
+            self.mark_descriptor_accessed(memory, gate.destination_selector)?;
+            self.mark_descriptor_accessed(memory, candidate.segment)?;
+            self.set_segment_state(
+                SegmentReg::Ss,
+                SegmentState {
+                    value: candidate.segment,
+                    cache: Some(stack_descriptor),
+                },
+            );
+            self.sp = candidate_sp;
+            self.set_segment_state(
+                SegmentReg::Cs,
+                SegmentState {
+                    value: (gate.destination_selector & 0xFFFC) | u16::from(new_cpl),
+                    cache: Some(segment),
+                },
+            );
+            self.ip = gate.destination_offset;
+            self.cpl = new_cpl;
         }
+
+        self.set_flag(Flag::Trap, false);
+        self.set_flag(Flag::NestedTask, false);
+        if gate.is_interrupt_gate() {
+            self.set_flag(Flag::InterruptEnable, false);
+        }
+        self.halted = false;
+        return Ok(());
     }
 
     fn set_result_flags<T: CpuValue>(&mut self, result: T) {
