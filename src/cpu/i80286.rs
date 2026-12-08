@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuFault, MemoryAccess, SegmentState},
-    memory::{PhysAddr, read_buffer, read_byte, validate_buffer, write_buffer, write_byte},
+    memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -20,14 +20,11 @@ impl Cpu {
         match second_opcode {
             0x00 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
+                let seg_override = context.segment_override;
                 match parsed.reg_field {
                     0 => {
                         // /0: SLDT r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("sldt {}", rm));
 
                         // Require PE
@@ -39,11 +36,7 @@ impl Cpu {
                     }
                     1 => {
                         // /1: STR r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("str {}", rm));
 
                         // Require PE
@@ -55,11 +48,7 @@ impl Cpu {
                     }
                     2 => {
                         // /2: LLDT r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("lldt {}", rm));
 
                         // Require PE
@@ -84,11 +73,7 @@ impl Cpu {
                     }
                     3 => {
                         // /3: LTR r/m16
-                        let rm = self.decode_rm_operand::<Reg16>(
-                            memory,
-                            &parsed,
-                            context.segment_override,
-                        )?;
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
                         self.print_instruction(&format_args!("ltr {}", rm));
 
                         // Require PE
