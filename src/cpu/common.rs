@@ -160,15 +160,25 @@ impl Cpu {
                 if (result & 0x0F) > 9 || self.flag(Flag::AuxiliaryCarry) {
                     result = result.wrapping_sub(0x06) & 0xFF;
                     self.set_flag(Flag::AuxiliaryCarry, true);
+                    if self.model != CpuModel::I8088 {
+                        self.set_flag(Flag::Carry, original_cf || original_al < 6);
+                    }
                 } else {
                     self.set_flag(Flag::AuxiliaryCarry, false);
                 }
 
-                if original_al > (if original_af { 0x9F } else { 0x99 }) || original_cf {
+                let high_adjust_cond = if self.model == CpuModel::I8088 {
+                    original_al > (if original_af { 0x9F } else { 0x99 })
+                } else {
+                    original_al > 0x99
+                };
+                if high_adjust_cond || original_cf {
                     result = result.wrapping_sub(0x60) & 0xFF;
                     self.set_flag(Flag::Carry, true);
                 } else {
-                    self.set_flag(Flag::Carry, false);
+                    if self.model == CpuModel::I8088 {
+                        self.set_flag(Flag::Carry, false);
+                    }
                 }
 
                 self.set_reg(Reg8::Al, result);
