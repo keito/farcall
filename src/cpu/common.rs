@@ -1598,6 +1598,7 @@ impl Cpu {
         Ok(())
     }
 
+    /// Validates that the stack offset and size are within the segment's limit.
     pub(crate) fn validate_stack_span(&self, offset: u16, size: u32) -> Result<(), CpuFault> {
         let Some(cache) = self.ss.cache.as_ref() else {
             return Err(CpuFault::GeneralProtection(0));

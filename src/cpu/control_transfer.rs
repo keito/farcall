@@ -57,27 +57,39 @@ impl Cpu {
 
         // Obtain and validate candidate stack from the current TSS
         if new_cpl < self.cpl {
-            // Handle only calls with 0 arguments for now
-            if gate.word_count > 0 {
-                unimplemented!();
-            }
+            let param_size = 2 * u16::from(gate.word_count);
 
             let candidate = self.tss_candidate_stack_pointer(memory, dpl)?;
             let stack_descriptor =
                 self.validate_ss_load_for_tss(memory, candidate.segment, new_cpl)?;
-            let frame_sp = candidate.offset.wrapping_sub(8);
-            self.validate_candidate_stack_span(frame_sp, 8, &stack_descriptor)?;
+            let frame_sp = candidate.offset.wrapping_sub(8 + param_size);
+            self.validate_candidate_stack_span(frame_sp, 8 + param_size as u32, &stack_descriptor)?;
 
             if gate.destination_offset > dest_descriptor.limit {
                 return Err(CpuFault::GeneralProtection(0).into());
             }
 
+            let param_bytes = if param_size > 0 {
+                self.validate_stack_span(self.sp, u32::from(param_size))?;
+
+                // Fetch params
+                let Some(ss_cache) = self.ss.cache.as_ref() else {
+                    return Err(CpuFault::StackSegment(0).into());
+                };
+                let param_address =
+                    PhysAddr::from_u32(u32::from(ss_cache.base) + u32::from(self.sp));
+                read_buffer(memory, param_address, param_size as usize)?
+            } else {
+                Vec::new()
+            };
+
             // Create return frame
-            let frame_words = [self.ip, self.cs.value, self.sp, self.ss.value];
-            let mut frame_bytes: [u8; 8] = [0; 8];
-            for (word, chunk) in zip(frame_words.iter(), frame_bytes.chunks_exact_mut(2)) {
-                chunk.copy_from_slice(&word.to_le_bytes());
-            }
+            let mut frame_bytes: Vec<u8> = Vec::with_capacity(8 + gate.word_count as usize * 2);
+            frame_bytes.extend_from_slice(&self.ip.to_le_bytes());
+            frame_bytes.extend_from_slice(&self.cs.value.to_le_bytes());
+            frame_bytes.extend_from_slice(&param_bytes);
+            frame_bytes.extend_from_slice(&self.sp.to_le_bytes());
+            frame_bytes.extend_from_slice(&self.ss.value.to_le_bytes());
 
             let address = PhysAddr::from_u32(stack_descriptor.base + u32::from(frame_sp));
             let destination = validate_buffer(memory, address, frame_bytes.len())?;
