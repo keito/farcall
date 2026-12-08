@@ -1,7 +1,43 @@
 use super::Pic;
 
-// These tests cover the current fixed-priority, edge-triggered model with
-// explicit EOI. Configure IMR directly until PIC port handling is implemented.
+// Port initialization plus the fixed-priority, edge-triggered model with
+// explicit EOI. The priority tests configure IMR directly to isolate arbitration.
+
+#[test]
+fn initialization_consumes_only_the_icws_requested_by_icw1_before_accepting_masks() {
+    // Intel 8259A datasheet, PDF page 10, Figure 6: ICW3 is present when
+    // SNGL=0; ICW4 is present when IC4=1. Initialization clears IMR.
+    // https://www.pcjs.org/documents/datasheets/intel/INTEL_8259A_PIC.pdf#page=10
+    for (icw1, data_words) in [
+        (0x11, &[0x20, 0x04, 0x01][..]), // Cascaded, ICW4 required: PM286.
+        (0x13, &[0x20, 0x01][..]),       // Single controller, ICW4 required.
+        (0x10, &[0x20, 0x04][..]),       // Cascaded, no ICW4.
+        (0x12, &[0x20][..]),             // Single controller, no ICW4.
+    ] {
+        let mut pic = Pic::new();
+        pic.write(0x21, 0xFF);
+        pic.write(0x20, icw1);
+        assert_eq!(pic.read(0x21), 0, "ICW1 clears the interrupt mask");
+        for &word in data_words {
+            pic.write(0x21, word);
+            assert_eq!(
+                pic.read(0x21),
+                0,
+                "ICW1={icw1:02X}, initialization word {word:02X} must not set IMR"
+            );
+        }
+        pic.write(0x21, 0xFE);
+        assert_eq!(pic.read(0x21), 0xFE, "the first OCW1 must set the mask");
+        if icw1 & 1 != 0 {
+            // These sequences explicitly select 8086 mode in ICW4.
+            pic.set_irq_line(0, true);
+            assert!(pic.interrupt_pending());
+            assert_eq!(pic.acknowledge().unwrap(), 0x20);
+            pic.write(0x20, 0x20); // Non-specific EOI via the command port.
+            assert!(!pic.interrupt_pending());
+        }
+    }
+}
 
 #[test]
 fn new_pic_has_no_pending_interrupt_and_idle_eoi_is_harmless() {

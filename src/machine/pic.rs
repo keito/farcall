@@ -5,17 +5,20 @@ mod tests;
 
 /// Emulates the Programmable Interrupt Controller (PIC) 8259A
 pub(super) struct Pic {
-    irq_lines: u8,   // physical input levels
-    irr: u8,         // pending requests
-    isr: u8,         // requests being serviced
-    imr: u8,         // masked interrupts
-    vector_base: u8, // base address of vectors
+    irq_lines: u8,    // physical input levels
+    irr: u8,          // pending requests
+    isr: u8,          // requests being serviced
+    imr: u8,          // masked interrupts
+    vector_base: u8,  // base address of vectors
+    single: bool,     // SNGL bit from ICW1
+    ic4_needed: bool, // IC4 bit from ICW1
     state: PicState,
     read_selector: ReadSelector,
 }
 
 enum PicState {
     ExpectIcw2,
+    ExpectIcw3,
     ExpectIcw4,
     Normal,
 }
@@ -32,6 +35,8 @@ impl Pic {
             irr: 0,
             isr: 0,
             imr: 0,
+            single: false,
+            ic4_needed: false,
             vector_base: 0x08,
             state: PicState::Normal,
             read_selector: ReadSelector::Irr,
@@ -54,10 +59,11 @@ impl Pic {
             0x20 => {
                 if value & 0x10 != 0 {
                     // Initialization (ICW1)
-                    // TODO: value is ICW1
                     self.state = PicState::ExpectIcw2;
                     self.imr = 0;
                     self.read_selector = ReadSelector::Irr;
+                    self.single = value & 0x02 != 0;
+                    self.ic4_needed = value & 0x01 != 0;
                     return;
                 }
 
@@ -82,7 +88,22 @@ impl Pic {
                 PicState::Normal => self.imr = value,
                 PicState::ExpectIcw2 => {
                     self.vector_base = value;
-                    self.state = PicState::ExpectIcw4;
+                    if self.single {
+                        if self.ic4_needed {
+                            self.state = PicState::ExpectIcw4;
+                        } else {
+                            self.state = PicState::Normal;
+                        }
+                    } else {
+                        self.state = PicState::ExpectIcw3;
+                    }
+                }
+                PicState::ExpectIcw3 => {
+                    if self.ic4_needed {
+                        self.state = PicState::ExpectIcw4;
+                    } else {
+                        self.state = PicState::Normal;
+                    }
                 }
                 PicState::ExpectIcw4 => {
                     // TODO: value is operating mode
