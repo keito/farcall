@@ -59,10 +59,6 @@ impl RealModeAddr {
         Self { segment, offset }
     }
 
-    pub(crate) fn as_usize(&self) -> usize {
-        ((usize::from(self.segment) << 4) + usize::from(self.offset)) & 0xFFFFF
-    }
-
     pub(crate) fn wrapping_add(&self, rhs: u16) -> Self {
         Self {
             segment: self.segment,
@@ -77,7 +73,7 @@ impl RealModeAddr {
 
 impl std::fmt::UpperHex for RealModeAddr {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        std::fmt::UpperHex::fmt(&self.as_usize(), f)
+        write!(f, "{:04X}:{:04X}", self.segment, self.offset)
     }
 }
 

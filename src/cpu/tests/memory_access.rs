@@ -784,6 +784,11 @@ fn physical_address_translation_widens_wraps_and_allows_aliases() {
         (0xFFFF, 0x0010, 0x00000),
         (0xFFFF, 0xFFFF, 0x0FFEF),
     ] {
-        assert_eq!(RealModeAddr::new(segment, offset).as_usize(), expected);
+        assert_eq!(
+            RealModeAddr::new(segment, offset)
+                .to_physical_20bit()
+                .as_usize(),
+            expected
+        );
     }
 }
