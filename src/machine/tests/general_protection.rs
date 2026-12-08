@@ -19,6 +19,7 @@ const PREFIXED_CASES: &[(&[u8], u16)] = &[
 
 fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
     let mut machine = Machine {
+        at_keyboard_controller: None,
         bios: None,
         bios_keyboard: BiosKeyboard::new(),
         cga_video: CgaVideo::new(),

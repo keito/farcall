@@ -9,6 +9,7 @@ use crate::registers::SegmentReg;
 
 pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
     let mut machine = Machine {
+        at_keyboard_controller: None,
         bios: None,
         bios_keyboard: BiosKeyboard::new(),
         cga_video: CgaVideo::new(),

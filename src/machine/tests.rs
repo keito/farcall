@@ -13,6 +13,7 @@ mod disk;
 mod general_protection;
 mod insb;
 mod insw;
+mod keyboard_controller;
 mod string_input;
 mod xt_cf;
 
@@ -62,6 +63,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 (&[0xF7, 0x36, 0x34, 0x12][..], 0xFFFE, 0x0002),
             ] {
                 let mut machine = Machine {
+                    at_keyboard_controller: None,
                     bios: Some(Bios::new(MachineModel::IbmPc)),
                     cpu: Cpu::new(CpuModel::I8088, 0),
                     memory: vec![0xCC; 0x50000],
@@ -200,6 +202,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
 #[test]
 fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segment() {
     let mut machine = Machine {
+        at_keyboard_controller: None,
         bios: Some(Bios::new(MachineModel::IbmPc)),
         cpu: Cpu::new(CpuModel::I8088, 0),
         memory: vec![0xCC; 0x40000],
@@ -303,6 +306,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
 #[test]
 fn write_service_clears_only_carry() {
     let mut machine = Machine {
+        at_keyboard_controller: None,
         bios: Some(Bios::new(MachineModel::IbmPc)),
         cpu: Cpu::new(CpuModel::I8088, 0),
         dma: Dma::new(),
@@ -350,6 +354,7 @@ fn write_service_clears_only_carry() {
 fn dos_termination_returns_al_as_exit_code() {
     for (ax, expected_code) in [(0x4C00, 0), (0x4C01, 1), (0x4CFF, 255)] {
         let mut machine = Machine {
+            at_keyboard_controller: None,
             bios: Some(Bios::new(MachineModel::IbmPc)),
             bios_keyboard: BiosKeyboard::new(),
             cpu: Cpu::new(CpuModel::I8088, 0),
@@ -387,6 +392,7 @@ fn dos_termination_returns_al_as_exit_code() {
 
 fn machine_for_pending_read(max_bytes: u16) -> Machine {
     let mut machine = Machine {
+        at_keyboard_controller: None,
         bios: Some(Bios::new(MachineModel::IbmPc)),
         bios_keyboard: BiosKeyboard::new(),
         cpu: Cpu::new(CpuModel::I8088, 0),

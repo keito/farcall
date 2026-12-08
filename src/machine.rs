@@ -12,6 +12,7 @@ use crate::memory::{
     write_buffer, write_byte,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
+use at_keyboard_controller::AtKeyboardController;
 use bios::{Bios, BiosError};
 use bios_keyboard::{BiosKeyStroke, BiosKeyboard};
 use cga_video::CgaVideo;
@@ -33,6 +34,7 @@ pub(crate) use cga_video::text_terminal::{TextCell, TextCursor};
 pub(crate) use config::{MachineConfig, MachineModel};
 pub use disk::{DiskGeometry, DiskImageConfig, DiskType, parse_disk_geometry};
 
+mod at_keyboard_controller;
 mod bios;
 pub mod bios_keyboard;
 mod cga_video;
@@ -51,6 +53,7 @@ mod xt_cf;
 
 // Owns everything
 pub struct Machine {
+    at_keyboard_controller: Option<AtKeyboardController>,
     bios: Option<Bios>,
     bios_keyboard: BiosKeyboard,
     cga_video: CgaVideo,
@@ -152,6 +155,11 @@ impl Machine {
         };
 
         let mut machine = Machine {
+            at_keyboard_controller: if config.model == MachineModel::IbmAt {
+                Some(AtKeyboardController::new())
+            } else {
+                None
+            },
             bios: (!boot_mode.is_rom()).then(|| Bios::new(config.model)),
             bios_keyboard: BiosKeyboard::new(),
             cga_video: CgaVideo::new(),
@@ -271,7 +279,8 @@ impl Machine {
         interrupt: u8,
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
-        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+        let a20_enabled = self.a20_enabled();
+        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
         self.cpu
             .enter_interrupt(&mut memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
@@ -335,6 +344,13 @@ impl Machine {
         self.total_elapsed_cycles += u64::from(cpu_cycles);
     }
 
+    fn a20_enabled(&self) -> bool {
+        self.at_keyboard_controller
+            .as_ref()
+            .map(|keyb| keyb.a20_enabled())
+            .unwrap_or(true)
+    }
+
     pub fn step(&mut self) -> Result<MachineStepResult, MachineError> {
         if let Some(bios) = self.bios.as_mut()
             && bios.pending_keyboard_read()
@@ -390,7 +406,8 @@ impl Machine {
         // Check PIC for pending interrupts
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
-            let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+            let a20_enabled = self.a20_enabled();
+            let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
             self.cpu
                 .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
         }
@@ -401,17 +418,20 @@ impl Machine {
             && self.cpu.flag(Flag::InterruptEnable)
         {
             self.synthetic_int09_pending = false;
-            let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+            let a20_enabled = self.a20_enabled();
+            let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
             self.cpu
                 .enter_interrupt(&mut memory, 0x09, self.cpu.ip, false)?;
         }
 
-        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+        let a20_enabled = self.a20_enabled();
+        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
         let result = self.cpu.step(&mut memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
-                let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+                let a20_enabled = self.a20_enabled();
+                let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
                 self.cpu.enter_fault(&mut memory, fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
@@ -431,7 +451,8 @@ impl Machine {
                 match dest {
                     PortReadDest8::Al => self.cpu.set_reg(Reg8::Al, value),
                     PortReadDest8::Memory(addr) => {
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+                        let a20_enabled = self.a20_enabled();
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
                         memory.write_byte(addr, value)?
                     }
                 }
@@ -442,7 +463,8 @@ impl Machine {
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), true);
+                        let a20_enabled = self.a20_enabled();
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
                         let buffer = validate_buffer(&mut memory, addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }
@@ -474,6 +496,9 @@ impl Machine {
                 self.pic.set_irq_line(6, self.fdc.irq_output());
                 Ok(result)
             }
+            0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
+                Ok(keyb_con.read(port))
+            }
             0x60..=0x63 => Ok(self.ppi.read(port)),
             0x300 | 0x302 | 0x30E if let Some(xt_cf) = self.xt_cf.as_mut() => Ok(xt_cf.read(port)),
             _ => Ok(0xFF),
@@ -498,6 +523,9 @@ impl Machine {
                 self.pit.write(port, value);
                 // Synchronize PIC's IRQ lines with the PIT's output
                 self.pic.set_irq_line(0, self.pit.output0());
+            }
+            0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
+                keyb_con.write(port, value);
             }
             0x60..=0x63 => {
                 self.ppi.write(port, value);
