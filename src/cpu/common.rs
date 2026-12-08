@@ -211,8 +211,14 @@ impl Cpu {
                 self.print_instruction(&format_args!("aas"));
                 let mut al = self.reg(Reg8::Al);
                 if (al & 0xf) > 9 || self.flag(Flag::AuxiliaryCarry) {
-                    al = al.wrapping_sub(6);
-                    self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_sub(1));
+                    if self.model == CpuModel::I8088 {
+                        al = al.wrapping_sub(6);
+                        self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_sub(1));
+                    } else {
+                        let ax = self.reg(Reg16::Ax).wrapping_sub(0x0106);
+                        self.set_reg(Reg16::Ax, ax);
+                        al = ax as u8;
+                    }
                     self.set_flag(Flag::AuxiliaryCarry, true);
                     self.set_flag(Flag::Carry, true);
                 } else {
