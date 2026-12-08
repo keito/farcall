@@ -22,14 +22,6 @@ pub(crate) struct RealModeAddr {
 }
 
 impl PhysAddr {
-    #[deprecated]
-    pub(crate) fn new(segment: u16, offset: u16) -> Self {
-        Self {
-            value: (((segment as u32) << 4) + (offset as u32)) & 0xFFFFF,
-            mask: 0xFFFFF,
-        }
-    }
-
     pub(crate) fn as_usize(&self) -> usize {
         self.value as usize
     }
@@ -79,7 +71,7 @@ impl RealModeAddr {
     }
 
     pub(crate) fn to_physical(&self) -> PhysAddr {
-        PhysAddr::new(self.segment, self.offset)
+        PhysAddr::from_20bit(((self.segment as u32) << 4) + self.offset as u32)
     }
 }
 

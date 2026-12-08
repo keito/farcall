@@ -231,7 +231,7 @@ impl Machine {
             // Create a stub IRET entry in the Interrupt Vector Table for INT 09h
             // so that applications have a default handler to hook into.
             // TODO: Do this properly
-            let iret_addr = PhysAddr::new(0xF000, 0x0100);
+            let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical();
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
             let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
@@ -705,12 +705,28 @@ impl Machine {
 
         // Set up the program segment prefix (PSP) as DOS would
         // INT 20h at 0000h - 0001h
-        write_byte(&mut self.memory, PhysAddr::new(segment, 0x0000), 0xCD)?;
-        write_byte(&mut self.memory, PhysAddr::new(segment, 0x0001), 0x20)?;
+        write_byte(
+            &mut self.memory,
+            RealModeAddr::new(segment, 0x0000).to_physical(),
+            0xCD,
+        )?;
+        write_byte(
+            &mut self.memory,
+            RealModeAddr::new(segment, 0x0001).to_physical(),
+            0x20,
+        )?;
 
         // Zero word at FFFEh - FFFh
-        write_byte(&mut self.memory, PhysAddr::new(segment, 0xFFFE), 0x00)?;
-        write_byte(&mut self.memory, PhysAddr::new(segment, 0xFFFF), 0x00)?;
+        write_byte(
+            &mut self.memory,
+            RealModeAddr::new(segment, 0xFFFE).to_physical(),
+            0x00,
+        )?;
+        write_byte(
+            &mut self.memory,
+            RealModeAddr::new(segment, 0xFFFF).to_physical(),
+            0x00,
+        )?;
         let reserved_bytes = 2;
 
         // Initialize registers
@@ -751,7 +767,8 @@ impl Machine {
             ));
         }
         // Copy first 512 bytes of the boot sector to 0000:7C00h
-        let validated_buffer = validate_buffer(&mut self.memory, PhysAddr::new(0, 0x7C00), 512)?;
+        let validated_buffer =
+            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0x7C00), 512)?;
         write_buffer(validated_buffer, &bytes[0..512])?;
         self.cpu.cs = SegmentState::from_real_mode_value(0);
         self.cpu.ip = 0x7C00;
@@ -804,7 +821,11 @@ impl Machine {
             ));
         }
         // Copy 8192 bytes of the ROM to 0000h:FE000h
-        let validated_buffer = validate_buffer(&mut self.memory, PhysAddr::new(0xFE00, 0), 8192)?;
+        let validated_buffer = validate_buffer(
+            &mut self.memory,
+            RealModeAddr::new(0xFE00, 0).to_physical(),
+            8192,
+        )?;
         write_buffer(validated_buffer, &bytes)?;
         self.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
         self.cpu.ip = 0x0000;

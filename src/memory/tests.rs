@@ -17,7 +17,7 @@ fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
         (0xFFFF, 0x000F, 0xFFFF, 0x0FFFE), // Largest accepted increment.
         (0xFFFF, 0xFFFF, 1, 0x0FFF0),      // Constructor already wrapped the start.
     ] {
-        let address = PhysAddr::new(segment, offset);
+        let address = RealModeAddr::new(segment, offset).to_physical();
         let original = address.as_usize();
         assert_eq!(
             address.wrapping_add(increment).as_usize(),
@@ -31,7 +31,7 @@ fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
         );
     }
 
-    let last = PhysAddr::new(0xFFFF, 0x000F);
+    let last = RealModeAddr::new(0xFFFF, 0x000F).to_physical();
     assert_eq!(last.wrapping_add(1).wrapping_add(1).as_usize(), 1);
 }
 
@@ -43,7 +43,7 @@ fn read_buffer_returns_exactly_the_requested_bytes() {
         (1, 5, &[0x00, 0x80, 0xFF, b'$', b'A'][..]),
         (5, 2, &[b'A', 0xEE][..]), // Ends exactly at the slice boundary.
     ] {
-        let bytes = read_buffer(&memory, PhysAddr::new(0, offset), length)
+        let bytes = read_buffer(&memory, RealModeAddr::new(0, offset).to_physical(), length)
             .expect("valid buffer should be readable");
         assert_eq!(bytes, expected);
     }
@@ -55,7 +55,7 @@ fn read_segmented_buffer_uses_the_translated_address() {
     memory[0x12345..0x12349].copy_from_slice(b"test");
 
     assert_eq!(
-        read_buffer(&memory, PhysAddr::new(0x1234, 5), 4).unwrap(),
+        read_buffer(&memory, RealModeAddr::new(0x1234, 5).to_physical(), 4).unwrap(),
         b"test"
     );
 }
@@ -73,8 +73,12 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
         (0x000F, 2, &[0x22, 0x33][..]),
         (0x0010, 2, &[0x33, 0x44][..]), // Starting address itself wraps.
     ] {
-        let bytes = read_buffer(&memory, PhysAddr::new(0xFFFF, offset), length)
-            .expect("physical address wrapping should succeed");
+        let bytes = read_buffer(
+            &memory,
+            RealModeAddr::new(0xFFFF, offset).to_physical(),
+            length,
+        )
+        .expect("physical address wrapping should succeed");
         assert_eq!(bytes, expected);
     }
 }
@@ -144,7 +148,11 @@ fn read_buffer_returns_a_bounds_error_instead_of_wrapping_at_the_slice_end() {
         (&[0xAA, 0xBB][..], 0, 0, 3),
         (&[0xAA, 0xBB][..], 0x1000, 0, 1), // Offset fits, physical address doesn't.
     ] {
-        let result = read_buffer(memory, PhysAddr::new(segment, offset), length);
+        let result = read_buffer(
+            memory,
+            RealModeAddr::new(segment, offset).to_physical(),
+            length,
+        );
         assert!(
             matches!(result, Err(MemoryError::OutOfBoundsAccess(_))),
             "memory length={}, segment={segment:04X}, offset={offset:04X}, length={length}",
