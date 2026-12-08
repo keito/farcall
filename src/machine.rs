@@ -8,7 +8,8 @@ use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
 use crate::memory::{
-    MemoryError, PhysAddr, RealModeAddr, read_buffer, validate_buffer, write_buffer, write_byte,
+    Memory, MemoryError, MemoryView, PhysAddr, RealModeAddr, read_buffer, validate_buffer,
+    write_buffer, write_byte,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
 use bios::{Bios, BiosError};
@@ -270,8 +271,9 @@ impl Machine {
         interrupt: u8,
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
+        let mut memory = MemoryView::new(self.memory.as_mut_slice());
         self.cpu
-            .enter_interrupt(self.memory.as_mut_slice(), interrupt, restart_ip, true)?;
+            .enter_interrupt(&mut memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
     }
 
@@ -388,8 +390,9 @@ impl Machine {
         // Check PIC for pending interrupts
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
+            let mut memory = MemoryView::new(self.memory.as_mut_slice());
             self.cpu
-                .enter_interrupt(self.memory.as_mut_slice(), vector, self.cpu.ip, false)?;
+                .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
         }
 
         // Deliver keyboard IRQ if emulating BIOS keystrokes
@@ -398,16 +401,18 @@ impl Machine {
             && self.cpu.flag(Flag::InterruptEnable)
         {
             self.synthetic_int09_pending = false;
+            let mut memory = MemoryView::new(self.memory.as_mut_slice());
             self.cpu
-                .enter_interrupt(self.memory.as_mut_slice(), 0x09, self.cpu.ip, false)?;
+                .enter_interrupt(&mut memory, 0x09, self.cpu.ip, false)?;
         }
 
-        let result = self.cpu.step(self.memory.as_mut_slice())?;
+        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+        let result = self.cpu.step(&mut memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
-                self.cpu
-                    .enter_fault(self.memory.as_mut_slice(), fault, restart_ip)?;
+                let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                self.cpu.enter_fault(&mut memory, fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
             CpuStepResult::Interrupt { vector, restart_ip } => {
@@ -425,7 +430,10 @@ impl Machine {
                 let value = self.read_port8(port)?;
                 match dest {
                     PortReadDest8::Al => self.cpu.set_reg(Reg8::Al, value),
-                    PortReadDest8::Memory(addr) => write_byte(&mut self.memory, addr, value)?,
+                    PortReadDest8::Memory(addr) => {
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                        memory.write_byte(addr, value)?
+                    }
                 }
                 Ok(MachineStepResult::Continue)
             }
@@ -434,7 +442,8 @@ impl Machine {
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
-                        let buffer = validate_buffer(self.memory.as_mut_slice(), addr, 2)?;
+                        let mut memory = MemoryView::new(self.memory.as_mut_slice());
+                        let buffer = validate_buffer(&mut memory, addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }
                 }
