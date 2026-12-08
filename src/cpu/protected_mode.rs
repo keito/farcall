@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess, SegmentState},
-    memory::{read_buffer, read_byte, write_byte},
+    memory::{Memory, read_buffer, read_byte, write_byte},
 };
 
 use super::Cpu;
@@ -127,7 +127,7 @@ impl InterruptGateDescriptor {
 impl Cpu {
     pub(crate) fn lookup_descriptor_bytes(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<[u8; 8]>, CpuError> {
         // 0000h..0003h are null (ignore RPL = last 2 bits)
@@ -163,7 +163,7 @@ impl Cpu {
 
     pub(crate) fn lookup_segment_descriptor(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         Ok(self
@@ -177,7 +177,7 @@ impl Cpu {
 
     pub(crate) fn validate_direct_code_segment(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
@@ -211,7 +211,7 @@ impl Cpu {
 
     pub(crate) fn validate_far_jump_target(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
         offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {

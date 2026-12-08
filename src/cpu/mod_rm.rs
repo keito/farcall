@@ -1,6 +1,9 @@
 use std::fmt::{self, Display};
 
-use crate::registers::{GeneralReg, SegmentReg};
+use crate::{
+    memory::Memory,
+    registers::{GeneralReg, SegmentReg},
+};
 
 use super::{Cpu, CpuError};
 
@@ -58,7 +61,7 @@ impl Cpu {
 
     fn decode_effective_address(
         &mut self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         fields: &ModRmFields,
         segment_override: Option<SegmentReg>,
     ) -> Result<(SegmentReg, u16), CpuError> {
@@ -101,7 +104,7 @@ impl Cpu {
 
     pub(super) fn decode_rm_operand<R>(
         &mut self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         fields: &ModRmFields,
         segment_override: Option<SegmentReg>,
     ) -> Result<RegisterOrMemoryOperand<R>, CpuError>
@@ -126,7 +129,7 @@ impl Cpu {
     /// RM to be decoded and returned.
     pub(super) fn fetch_reg_rm<R>(
         &mut self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         segment_override: Option<SegmentReg>,
     ) -> Result<(R, RegisterOrMemoryOperand<R>), CpuError>
     where

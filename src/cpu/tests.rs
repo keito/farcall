@@ -23,10 +23,10 @@ mod imul_immediate;
 mod indirect_jump;
 mod insb;
 mod instruction_fetch;
-mod io_privilege;
 mod interrupt_idtr;
 mod interrupt_restart;
 mod interrupts;
+mod io_privilege;
 mod lds;
 mod leave;
 mod lmsw;
@@ -1286,7 +1286,7 @@ fn i286_push_onto_stack_preserves_sp_and_memory_on_segment_limit_fault() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.push_onto_stack(&mut memory, 0x1234),
+            cpu.push_onto_stack(memory.as_mut_slice(), 0x1234),
             Err(CpuError::Fault(CpuFault::GeneralProtection(0)))
         ));
 
@@ -1708,7 +1708,7 @@ fn fetch_word_reads_little_endian_and_advances_ip() {
     let memory = [0xAA, 0xBB, 0x34, 0x12, 0xCC];
 
     let word = cpu
-        .fetch_next_word_and_advance_ip(&memory)
+        .fetch_next_word_and_advance_ip(memory.as_slice())
         .expect("fetching a word from backed real-mode memory should succeed");
 
     assert_eq!(word, 0x1234);

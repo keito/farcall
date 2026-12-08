@@ -1,5 +1,6 @@
 use crate::{
     cpu::protected_mode::SegmentDescriptor,
+    memory::Memory,
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -1565,7 +1566,7 @@ impl Cpu {
 
     pub(crate) fn read_far_pointer(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         segment_reg: SegmentReg,
         offset_addr: u16,
     ) -> Result<FarPointer, CpuError> {

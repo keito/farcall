@@ -353,7 +353,7 @@ impl Cpu {
 
     fn read_operand<R: GeneralReg + Copy>(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         operand: &RegisterOrMemoryOperand<R>,
     ) -> Result<R::Value, CpuError> {
         let value = match operand {
@@ -367,7 +367,7 @@ impl Cpu {
 
     fn write_operand<R: GeneralReg + Copy>(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         operand: &RegisterOrMemoryOperand<R>,
         value: R::Value,
     ) -> Result<(), CpuError> {
@@ -460,14 +460,18 @@ impl Cpu {
         self.set_flag(Flag::Parity, result.low_byte().count_ones() % 2 == 0);
     }
 
-    fn push_onto_stack(&mut self, memory: &mut [u8], word: u16) -> Result<(), CpuError> {
+    fn push_onto_stack(
+        &mut self,
+        memory: &mut (impl Memory + ?Sized),
+        word: u16,
+    ) -> Result<(), CpuError> {
         let new_sp = self.sp.wrapping_sub(2);
         self.write_memory(memory, SegmentReg::Ss, new_sp, word)?;
         self.sp = new_sp;
         Ok(())
     }
 
-    fn pop_from_stack(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
+    fn pop_from_stack(&mut self, memory: &(impl Memory + ?Sized)) -> Result<u16, CpuError> {
         let value = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
         self.sp = self.sp.wrapping_add(2);
         Ok(value)
@@ -568,7 +572,10 @@ impl Cpu {
         Ok(())
     }
 
-    fn fetch_next_byte_and_advance_ip(&mut self, memory: &[u8]) -> Result<u8, CpuError> {
+    fn fetch_next_byte_and_advance_ip(
+        &mut self,
+        memory: &(impl Memory + ?Sized),
+    ) -> Result<u8, CpuError> {
         // If the instruction fetch previously wrapped, we generate a fault on the 286
         if self.model == CpuModel::I80286 && self.instruction_fetch_wrapped {
             return Err(CpuFault::GeneralProtection(0).into());
@@ -587,7 +594,10 @@ impl Cpu {
         Ok(byte)
     }
 
-    fn fetch_next_word_and_advance_ip(&mut self, memory: &[u8]) -> Result<u16, CpuError> {
+    fn fetch_next_word_and_advance_ip(
+        &mut self,
+        memory: &(impl Memory + ?Sized),
+    ) -> Result<u16, CpuError> {
         // The next byte is the low-order byte (little endian)
         let lob = self.fetch_next_byte_and_advance_ip(memory)?;
         // The next byte is the high-order byte

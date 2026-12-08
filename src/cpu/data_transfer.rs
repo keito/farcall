@@ -2,13 +2,14 @@ use std::fmt::Display;
 
 use crate::{
     cpu::{Cpu, CpuError, mod_rm::RegisterOrMemoryOperand},
+    memory::Memory,
     registers::{GeneralReg, SegmentReg},
 };
 
 impl Cpu {
     pub(super) fn mov_reg_rm<R>(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         opcode: u8,
         segment_override: Option<SegmentReg>,
     ) -> Result<(), CpuError>
