@@ -43,8 +43,12 @@ fn read_buffer_returns_exactly_the_requested_bytes() {
         (1, 5, &[0x00, 0x80, 0xFF, b'$', b'A'][..]),
         (5, 2, &[b'A', 0xEE][..]), // Ends exactly at the slice boundary.
     ] {
-        let bytes = read_buffer(&memory, RealModeAddr::new(0, offset).to_physical_20bit(), length)
-            .expect("valid buffer should be readable");
+        let bytes = read_buffer(
+            memory.as_slice(),
+            RealModeAddr::new(0, offset).to_physical_20bit(),
+            length,
+        )
+        .expect("valid buffer should be readable");
         assert_eq!(bytes, expected);
     }
 }
@@ -55,7 +59,12 @@ fn read_segmented_buffer_uses_the_translated_address() {
     memory[0x12345..0x12349].copy_from_slice(b"test");
 
     assert_eq!(
-        read_buffer(&memory, RealModeAddr::new(0x1234, 5).to_physical_20bit(), 4).unwrap(),
+        read_buffer(
+            memory.as_slice(),
+            RealModeAddr::new(0x1234, 5).to_physical_20bit(),
+            4,
+        )
+        .unwrap(),
         b"test"
     );
 }
@@ -74,7 +83,7 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
         (0x0010, 2, &[0x33, 0x44][..]), // Starting address itself wraps.
     ] {
         let bytes = read_buffer(
-            &memory,
+            memory.as_slice(),
             RealModeAddr::new(0xFFFF, offset).to_physical_20bit(),
             length,
         )
@@ -102,7 +111,7 @@ fn buffers_preserve_the_selected_physical_address_width() {
             memory[position] = value;
         }
         assert_eq!(
-            read_buffer(&memory, address, 4).unwrap(),
+            read_buffer(memory.as_slice(), address, 4).unwrap(),
             [0x11, 0x22, 0x33, 0x44]
         );
 
@@ -110,7 +119,7 @@ fn buffers_preserve_the_selected_physical_address_width() {
         for (position, value) in positions.into_iter().zip([0x55, 0x66, 0x77, 0x88]) {
             expected[position] = value;
         }
-        let destination = validate_buffer(&mut memory, address, 4).unwrap();
+        let destination = validate_buffer(memory.as_mut_slice(), address, 4).unwrap();
         write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
         assert!(
             memory == expected,
@@ -121,7 +130,7 @@ fn buffers_preserve_the_selected_physical_address_width() {
     // A host slice ending above 1 MiB is not a physical wrap boundary.
     let mut memory = vec![0xCC; 0x100001];
     assert!(matches!(
-        validate_buffer(&mut memory, PhysAddr::from_24bit(0x100000), 2),
+        validate_buffer(memory.as_mut_slice(), PhysAddr::from_24bit(0x100000), 2),
         Err(MemoryError::OutOfBoundsAccess(_))
     ));
 }

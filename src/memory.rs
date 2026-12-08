@@ -96,39 +96,36 @@ pub(crate) fn read_byte(memory: &[u8], address: PhysAddr) -> Result<u8, MemoryEr
     Ok(*data)
 }
 
-pub(crate) fn read_buffer(
-    memory: &[u8],
+pub(crate) fn read_buffer<M: Memory + ?Sized>(
+    memory: &M,
     address: PhysAddr,
     length: usize,
 ) -> Result<Vec<u8>, MemoryError> {
     let mut cur_byte = address;
     let mut bytes = Vec::<u8>::with_capacity(length);
     while bytes.len() < length {
-        let byte = read_byte(memory, cur_byte)?;
+        let byte = memory.read_byte(cur_byte)?;
         bytes.push(byte);
         cur_byte = cur_byte.wrapping_add(1);
     }
     Ok(bytes)
 }
 
-pub(crate) struct ValidatedBuffer<'a> {
-    memory: &'a mut [u8],
+pub(crate) struct ValidatedBuffer<'a, M: Memory + ?Sized> {
+    memory: &'a mut M,
     address: PhysAddr,
     max_bytes: usize,
 }
 
-pub(crate) fn validate_buffer<'a>(
-    memory: &'a mut [u8],
+pub(crate) fn validate_buffer<'a, M: Memory + ?Sized>(
+    memory: &'a mut M,
     address: PhysAddr,
     num_bytes: usize,
-) -> Result<ValidatedBuffer<'a>, MemoryError> {
-    let memory_len = memory.len();
+) -> Result<ValidatedBuffer<'a, M>, MemoryError> {
     let mut cur_byte = address;
     // Validate every destination address
     for _ in 0..num_bytes {
-        if cur_byte.as_usize() >= memory_len {
-            return Err(MemoryError::OutOfBoundsAccess(format!("{:#X}", address)));
-        };
+        memory.validate_write(cur_byte)?;
         cur_byte = cur_byte.wrapping_add(1);
     }
     Ok(ValidatedBuffer {
@@ -138,8 +135,8 @@ pub(crate) fn validate_buffer<'a>(
     })
 }
 
-pub(crate) fn write_buffer(
-    destination: ValidatedBuffer<'_>,
+pub(crate) fn write_buffer<M: Memory + ?Sized>(
+    destination: ValidatedBuffer<'_, M>,
     bytes: &[u8],
 ) -> Result<(), MemoryError> {
     let bytes_len = bytes.len();
@@ -153,9 +150,59 @@ pub(crate) fn write_buffer(
     // Actually perform the writes
     let mut cur_byte = destination.address;
     for i in 0..bytes.len() {
-        write_byte(destination.memory, cur_byte, bytes[i])?;
+        destination.memory.write_byte(cur_byte, bytes[i])?;
         cur_byte = cur_byte.wrapping_add(1);
     }
 
     Ok(())
+}
+
+pub(crate) struct MemoryView<'a> {
+    memory: &'a mut [u8],
+}
+
+pub(crate) trait Memory {
+    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError>;
+    fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError>;
+    fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError>;
+}
+
+impl<'a> MemoryView<'a> {
+    pub(crate) fn new(memory: &'a mut [u8]) -> Self {
+        Self { memory }
+    }
+}
+
+impl<'a> Memory for MemoryView<'a> {
+    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
+        self.memory.read_byte(address)
+    }
+
+    fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
+        self.memory.validate_write(address)
+    }
+
+    fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
+        self.memory.write_byte(address, value)
+    }
+}
+
+impl Memory for [u8] {
+    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
+        read_byte(self, address)
+    }
+
+    fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
+        if address.as_usize() >= self.len() {
+            return Err(MemoryError::OutOfBoundsAccess(format!(
+                "Address {:#x}",
+                address.as_usize()
+            )));
+        }
+        Ok(())
+    }
+
+    fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
+        write_byte(self, address, value)
+    }
 }

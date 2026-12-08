@@ -234,7 +234,11 @@ impl Machine {
             let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical_20bit();
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
+            let buffer = validate_buffer(
+                machine.memory.as_mut_slice(),
+                PhysAddr::from_20bit(9 * 4),
+                4,
+            )?;
             write_buffer(buffer, &[0x00, 0x01, 0x00, 0xF0])?; // Segment:Offset = F000:0100
         }
 
@@ -429,7 +433,7 @@ impl Machine {
                 match dest {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
-                        let buffer = validate_buffer(&mut self.memory, addr, 2)?;
+                        let buffer = validate_buffer(self.memory.as_mut_slice(), addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }
                 }
@@ -639,7 +643,7 @@ impl Machine {
                 }
                 // Write buffer to DMA-requested memory address
                 let validated_buffer = validate_buffer(
-                    &mut self.memory,
+                    self.memory.as_mut_slice(),
                     PhysAddr::from_20bit(dma_addr),
                     count_bytes,
                 )?;
@@ -647,7 +651,11 @@ impl Machine {
             }
             FloppyOperation::Write => {
                 // Read bytes to write
-                let bytes = read_buffer(&self.memory, PhysAddr::from_20bit(dma_addr), count_bytes)?;
+                let bytes = read_buffer(
+                    self.memory.as_slice(),
+                    PhysAddr::from_20bit(dma_addr),
+                    count_bytes,
+                )?;
                 // Now actually perform the writes by sector
                 for (offset, chunk) in offsets.into_iter().zip(bytes.chunks_exact(512)) {
                     floppy_image.bytes[offset..offset + 512].copy_from_slice(chunk);
@@ -746,7 +754,7 @@ impl Machine {
             .into());
         }
         let validated_buffer = validate_buffer(
-            &mut self.memory,
+            self.memory.as_mut_slice(),
             RealModeAddr::new(segment, prog_offset as u16).to_physical_20bit(),
             bytes.len(),
         )?;
@@ -767,8 +775,11 @@ impl Machine {
             ));
         }
         // Copy first 512 bytes of the boot sector to 0000:7C00h
-        let validated_buffer =
-            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0x7C00), 512)?;
+        let validated_buffer = validate_buffer(
+            self.memory.as_mut_slice(),
+            PhysAddr::from_20bit(0x7C00),
+            512,
+        )?;
         write_buffer(validated_buffer, &bytes[0..512])?;
         self.cpu.cs = SegmentState::from_real_mode_value(0);
         self.cpu.ip = 0x7C00;
@@ -822,7 +833,7 @@ impl Machine {
         }
         // Copy 8192 bytes of the ROM to 0000h:FE000h
         let validated_buffer = validate_buffer(
-            &mut self.memory,
+            self.memory.as_mut_slice(),
             RealModeAddr::new(0xFE00, 0).to_physical_20bit(),
             8192,
         )?;
@@ -856,8 +867,11 @@ impl Machine {
         }
 
         // Copy the ROM to C8000h
-        let validated_buffer =
-            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0xC8000), length)?;
+        let validated_buffer = validate_buffer(
+            self.memory.as_mut_slice(),
+            PhysAddr::from_20bit(0xC8000),
+            length,
+        )?;
         write_buffer(validated_buffer, &bytes)?;
 
         Ok(())

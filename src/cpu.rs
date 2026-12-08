@@ -1,4 +1,4 @@
-use crate::memory::{MemoryError, PhysAddr, read_byte, write_byte};
+use crate::memory::{Memory, MemoryError, PhysAddr};
 use crate::registers::{GeneralReg, Reg8, Reg16, SegmentReg};
 use core::fmt::{self, Debug};
 use mod_rm::{RegisterOrMemoryOperand, parse_mod_rm};
@@ -526,7 +526,7 @@ impl Cpu {
 
     fn read_memory<T: CpuValue>(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
@@ -537,14 +537,14 @@ impl Cpu {
         for (i, byte) in bytes[..T::BYTE_LEN].iter_mut().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
             let address = self.physical_address(cache.base + u32::from(byte_offset));
-            *byte = read_byte(memory, address)?;
+            *byte = memory.read_byte(address)?;
         }
         Ok(T::from_le_bytes(&bytes[..T::BYTE_LEN]))
     }
 
     fn write_memory<T: CpuValue>(
         &self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         segment: SegmentReg,
         offset: u16,
         value: T,
@@ -557,17 +557,13 @@ impl Cpu {
         for i in 0..T::BYTE_LEN {
             let byte_offset = offset.wrapping_add(i as u16);
             let address = self.physical_address(cache.base + u32::from(byte_offset));
-            let Some(_) = memory.get(address.as_usize()) else {
-                return Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(
-                    format!("Out of bound memory write: {address:#X}"),
-                )));
-            };
+            memory.validate_write(address)?;
         }
 
         for (i, &byte) in bytes.as_ref().iter().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
             let address = self.physical_address(cache.base + u32::from(byte_offset));
-            write_byte(memory, address, byte)?;
+            memory.write_byte(address, byte)?;
         }
         Ok(())
     }
