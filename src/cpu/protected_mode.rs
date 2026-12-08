@@ -402,6 +402,40 @@ impl Cpu {
         Ok(Some(descriptor))
     }
 
+    pub(crate) fn validate_tss_return(
+        &self,
+        memory: &[u8],
+        selector: u16,
+    ) -> Result<SegmentDescriptor, CpuError> {
+        if selector & 0x4 != 0 {
+            // TI = 1
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        }
+
+        let Some(descriptor) = self
+            .lookup_segment_descriptor(memory, selector)
+            .map_err(|err| match err {
+                CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                    CpuFault::InvalidTSS(code).into()
+                }
+                _ => err,
+            })?
+        else {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        };
+
+        // Require a busy TSS
+        if descriptor.access & 0x1F != 0x03 {
+            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+        }
+
+        if !descriptor.is_present() {
+            return Err(CpuFault::SegmentNotPresent(selector & 0xFFFC))?;
+        }
+
+        Ok(descriptor)
+    }
+
     pub(crate) fn validate_tss_load(
         &self,
         memory: &[u8],
@@ -449,9 +483,19 @@ impl Cpu {
         Ok(())
     }
 
-    pub(crate) fn mark_tss_busy(&self, memory: &mut [u8], selector: u16) -> Result<(), CpuError> {
+    pub(crate) fn mark_tss(
+        &self,
+        memory: &mut [u8],
+        selector: u16,
+        busy: bool,
+    ) -> Result<(), CpuError> {
         let address = self.gdtr.base + u32::from(selector & 0xFFF8) + 5;
-        let busy = read_byte(memory, PhysAddr::from_u32(address))? | 0x02;
+        let orig_byte = read_byte(memory, PhysAddr::from_u32(address))?;
+        let busy = if busy {
+            orig_byte | 0x02
+        } else {
+            orig_byte & !0x02
+        };
         write_byte(memory, PhysAddr::from_u32(address), busy)?;
         Ok(())
     }

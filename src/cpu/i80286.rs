@@ -90,7 +90,7 @@ impl Cpu {
                         let descriptor = self.validate_tss_load(memory, selector)?;
 
                         // Set TSS busy bit
-                        self.mark_tss_busy(memory, selector)?;
+                        self.mark_tss(memory, selector, true)?;
 
                         self.tr = SegmentState::from_descriptor(selector, descriptor);
                     }
