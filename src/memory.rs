@@ -70,7 +70,7 @@ impl RealModeAddr {
         }
     }
 
-    pub(crate) fn to_physical(&self) -> PhysAddr {
+    pub(crate) fn to_physical_20bit(&self) -> PhysAddr {
         PhysAddr::from_20bit(((self.segment as u32) << 4) + self.offset as u32)
     }
 }

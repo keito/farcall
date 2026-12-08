@@ -51,8 +51,8 @@ impl Bios {
         let cylinder = cpu.reg(Reg8::Ch) as usize;
         let sector_num = cpu.reg(Reg8::Cl) as usize;
         let head = cpu.reg(Reg8::Dh) as usize;
-        let dest =
-            RealModeAddr::new(cpu.segment_reg(SegmentReg::Es), cpu.reg(Reg16::Bx)).to_physical();
+        let dest = RealModeAddr::new(cpu.segment_reg(SegmentReg::Es), cpu.reg(Reg16::Bx))
+            .to_physical_20bit();
 
         let Some(disk) = &floppy_images[drive as usize] else {
             cpu.set_reg(Reg8::Ah, 0x80);

@@ -17,7 +17,7 @@ fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
         (0xFFFF, 0x000F, 0xFFFF, 0x0FFFE), // Largest accepted increment.
         (0xFFFF, 0xFFFF, 1, 0x0FFF0),      // Constructor already wrapped the start.
     ] {
-        let address = RealModeAddr::new(segment, offset).to_physical();
+        let address = RealModeAddr::new(segment, offset).to_physical_20bit();
         let original = address.as_usize();
         assert_eq!(
             address.wrapping_add(increment).as_usize(),
@@ -31,7 +31,7 @@ fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
         );
     }
 
-    let last = RealModeAddr::new(0xFFFF, 0x000F).to_physical();
+    let last = RealModeAddr::new(0xFFFF, 0x000F).to_physical_20bit();
     assert_eq!(last.wrapping_add(1).wrapping_add(1).as_usize(), 1);
 }
 
@@ -43,7 +43,7 @@ fn read_buffer_returns_exactly_the_requested_bytes() {
         (1, 5, &[0x00, 0x80, 0xFF, b'$', b'A'][..]),
         (5, 2, &[b'A', 0xEE][..]), // Ends exactly at the slice boundary.
     ] {
-        let bytes = read_buffer(&memory, RealModeAddr::new(0, offset).to_physical(), length)
+        let bytes = read_buffer(&memory, RealModeAddr::new(0, offset).to_physical_20bit(), length)
             .expect("valid buffer should be readable");
         assert_eq!(bytes, expected);
     }
@@ -55,7 +55,7 @@ fn read_segmented_buffer_uses_the_translated_address() {
     memory[0x12345..0x12349].copy_from_slice(b"test");
 
     assert_eq!(
-        read_buffer(&memory, RealModeAddr::new(0x1234, 5).to_physical(), 4).unwrap(),
+        read_buffer(&memory, RealModeAddr::new(0x1234, 5).to_physical_20bit(), 4).unwrap(),
         b"test"
     );
 }
@@ -75,7 +75,7 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
     ] {
         let bytes = read_buffer(
             &memory,
-            RealModeAddr::new(0xFFFF, offset).to_physical(),
+            RealModeAddr::new(0xFFFF, offset).to_physical_20bit(),
             length,
         )
         .expect("physical address wrapping should succeed");
@@ -131,7 +131,7 @@ fn read_buffer_with_zero_length_does_not_access_memory() {
     for memory in [&[][..], &[0xAA][..]] {
         for address in [RealModeAddr::new(0, 0), RealModeAddr::new(0xFFFF, 0x000F)] {
             assert!(
-                read_buffer(memory, address.to_physical(), 0)
+                read_buffer(memory, address.to_physical_20bit(), 0)
                     .unwrap()
                     .is_empty()
             );
@@ -150,7 +150,7 @@ fn read_buffer_returns_a_bounds_error_instead_of_wrapping_at_the_slice_end() {
     ] {
         let result = read_buffer(
             memory,
-            RealModeAddr::new(segment, offset).to_physical(),
+            RealModeAddr::new(segment, offset).to_physical_20bit(),
             length,
         );
         assert!(

@@ -80,7 +80,8 @@ impl Dos {
 
                 // Dequeue at most max_bytes bytes from the read buffer to guest mem
                 let num_bytes = self.console_read_buffer.len().min(read.max_bytes);
-                let buffer = validate_buffer(memory, read.destination.to_physical(), num_bytes)?;
+                let buffer =
+                    validate_buffer(memory, read.destination.to_physical_20bit(), num_bytes)?;
                 write_buffer(
                     buffer,
                     &self.console_read_buffer.make_contiguous()[..num_bytes],
@@ -200,7 +201,7 @@ impl Dos {
         let mut buf = vec![];
         let mut found_dollar = false;
         for _ in 0..memory.len() {
-            let byte = read_byte(memory, segmented_addr.to_physical())?;
+            let byte = read_byte(memory, segmented_addr.to_physical_20bit())?;
             if byte == b'$' {
                 found_dollar = true;
                 break;
@@ -302,7 +303,7 @@ impl Dos {
             normalize_addr(RealModeAddr::new(cpu.segment_reg(SegmentReg::Ds), cpu.dx));
         // Limit size of write to 0x10000 - offset
         let max_bytes = (cpu.cx as usize).min(0x10000 - dest_buffer.offset as usize);
-        validate_buffer(memory, dest_buffer.to_physical(), max_bytes)?;
+        validate_buffer(memory, dest_buffer.to_physical_20bit(), max_bytes)?;
 
         if max_bytes == 0 {
             // Nothing to read
@@ -336,7 +337,7 @@ impl Dos {
             ));
         }
 
-        let buffer = read_buffer(memory, start_pos.to_physical(), num_bytes)?;
+        let buffer = read_buffer(memory, start_pos.to_physical_20bit(), num_bytes)?;
         for c in &buffer {
             video.write_char(memory, *c)?;
         }

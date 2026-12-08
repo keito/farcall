@@ -231,7 +231,7 @@ impl Machine {
             // Create a stub IRET entry in the Interrupt Vector Table for INT 09h
             // so that applications have a default handler to hook into.
             // TODO: Do this properly
-            let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical();
+            let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical_20bit();
             write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
             let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
@@ -707,24 +707,24 @@ impl Machine {
         // INT 20h at 0000h - 0001h
         write_byte(
             &mut self.memory,
-            RealModeAddr::new(segment, 0x0000).to_physical(),
+            RealModeAddr::new(segment, 0x0000).to_physical_20bit(),
             0xCD,
         )?;
         write_byte(
             &mut self.memory,
-            RealModeAddr::new(segment, 0x0001).to_physical(),
+            RealModeAddr::new(segment, 0x0001).to_physical_20bit(),
             0x20,
         )?;
 
         // Zero word at FFFEh - FFFh
         write_byte(
             &mut self.memory,
-            RealModeAddr::new(segment, 0xFFFE).to_physical(),
+            RealModeAddr::new(segment, 0xFFFE).to_physical_20bit(),
             0x00,
         )?;
         write_byte(
             &mut self.memory,
-            RealModeAddr::new(segment, 0xFFFF).to_physical(),
+            RealModeAddr::new(segment, 0xFFFF).to_physical_20bit(),
             0x00,
         )?;
         let reserved_bytes = 2;
@@ -747,7 +747,7 @@ impl Machine {
         }
         let validated_buffer = validate_buffer(
             &mut self.memory,
-            RealModeAddr::new(segment, prog_offset as u16).to_physical(),
+            RealModeAddr::new(segment, prog_offset as u16).to_physical_20bit(),
             bytes.len(),
         )?;
         write_buffer(validated_buffer, bytes)?;
@@ -823,7 +823,7 @@ impl Machine {
         // Copy 8192 bytes of the ROM to 0000h:FE000h
         let validated_buffer = validate_buffer(
             &mut self.memory,
-            RealModeAddr::new(0xFE00, 0).to_physical(),
+            RealModeAddr::new(0xFE00, 0).to_physical_20bit(),
             8192,
         )?;
         write_buffer(validated_buffer, &bytes)?;
