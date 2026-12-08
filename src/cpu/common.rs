@@ -190,8 +190,14 @@ impl Cpu {
                 let mut al = self.reg(Reg8::Al);
                 let flag;
                 if (al & 0x0F) > 9 || self.flag(Flag::AuxiliaryCarry) {
-                    al = al.wrapping_add(6);
-                    self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_add(1));
+                    if self.model == CpuModel::I8088 {
+                        al = al.wrapping_add(6);
+                        self.set_reg(Reg8::Ah, self.reg(Reg8::Ah).wrapping_add(1));
+                    } else {
+                        let ax = self.reg(Reg16::Ax).wrapping_add(0x0106);
+                        self.set_reg(Reg16::Ax, ax);
+                        al = ax as u8;
+                    }
                     flag = true;
                 } else {
                     flag = false;
