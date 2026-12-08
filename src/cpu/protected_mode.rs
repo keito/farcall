@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess, SegmentState},
-    memory::{PhysAddr, read_buffer, read_byte, write_byte},
+    memory::{read_buffer, read_byte, write_byte},
 };
 
 use super::Cpu;
@@ -153,13 +153,8 @@ impl Cpu {
             return Err(CpuFault::GeneralProtection(selector & 0xFFFC))?;
         }
 
-        let address = base + u32::from(offset);
-        // TODO: Remove this once we stop wrapping at 20 bits in PhysAddr
-        if address + 7 > 0xFFFFF {
-            panic!("20-bit oops");
-        }
-
-        let source = read_buffer(memory, PhysAddr::from_20bit(address), 8)?;
+        let address = self.physical_address(base + u32::from(offset));
+        let source = read_buffer(memory, address, 8)?;
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&source);
 
@@ -469,7 +464,7 @@ impl Cpu {
         } else {
             self.gdtr.base
         };
-        let rights_byte_addr = PhysAddr::from_20bit(base + (selector as u32 & 0xFFF8) + 5);
+        let rights_byte_addr = self.physical_address(base + (selector as u32 & 0xFFF8) + 5);
         let rights_byte = read_byte(memory, rights_byte_addr)?;
         write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
         Ok(())
@@ -482,13 +477,13 @@ impl Cpu {
         busy: bool,
     ) -> Result<(), CpuError> {
         let address = self.gdtr.base + u32::from(selector & 0xFFF8) + 5;
-        let orig_byte = read_byte(memory, PhysAddr::from_20bit(address))?;
+        let orig_byte = read_byte(memory, self.physical_address(address))?;
         let busy = if busy {
             orig_byte | 0x02
         } else {
             orig_byte & !0x02
         };
-        write_byte(memory, PhysAddr::from_20bit(address), busy)?;
+        write_byte(memory, self.physical_address(address), busy)?;
         Ok(())
     }
 
@@ -529,7 +524,7 @@ impl Cpu {
 
         let address = self.idtr.base + offset as u32;
 
-        let source = read_buffer(memory, PhysAddr::from_20bit(address), 8)?;
+        let source = read_buffer(memory, self.physical_address(address), 8)?;
         let mut bytes = [0; 8];
         bytes.copy_from_slice(&source);
 

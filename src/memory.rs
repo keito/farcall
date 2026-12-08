@@ -10,7 +10,10 @@ pub(crate) enum MemoryError {
 }
 
 #[derive(Copy, Clone)]
-pub(crate) struct PhysAddr(u32);
+pub(crate) struct PhysAddr {
+    value: u32,
+    mask: u32,
+}
 
 #[derive(Copy, Clone)]
 pub(crate) struct RealModeAddr {
@@ -19,24 +22,37 @@ pub(crate) struct RealModeAddr {
 }
 
 impl PhysAddr {
+    #[deprecated]
     pub(crate) fn new(segment: u16, offset: u16) -> Self {
-        Self((((segment as u32) << 4) + (offset as u32)) & 0xFFFFF)
+        Self {
+            value: (((segment as u32) << 4) + (offset as u32)) & 0xFFFFF,
+            mask: 0xFFFFF,
+        }
     }
 
     pub(crate) fn as_usize(&self) -> usize {
-        self.0 as usize
+        self.value as usize
     }
 
     pub(crate) fn wrapping_add(&self, rhs: u16) -> Self {
-        Self((self.0 + (rhs as u32)) & 0xFFFFF)
+        Self {
+            value: (self.value + (rhs as u32)) & self.mask,
+            mask: self.mask,
+        }
     }
 
     pub(crate) fn from_20bit(value: u32) -> Self {
-        Self(value & 0xFFFFF)
+        Self {
+            value: value & 0xFFFFF,
+            mask: 0xFFFFF,
+        }
     }
 
     pub(crate) fn from_24bit(value: u32) -> Self {
-        Self(value & 0xFFFFFF)
+        Self {
+            value: value & 0xFFFFFF,
+            mask: 0xFFFFFF,
+        }
     }
 }
 

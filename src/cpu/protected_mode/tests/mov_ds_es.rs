@@ -7,8 +7,7 @@ use crate::registers::SegmentReg;
 // table, not just in the cached copy. Intel 80286/80287 PRM (1987), PDF page
 // 137, printed 7-11:
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=137
-// Exercise MOV itself; candidate validation remains read-only. Only GDT
-// descriptors below 1 MiB are used here.
+// Exercise MOV itself; candidate validation remains read-only.
 
 fn registers(cpu: &Cpu) -> [u16; 11] {
     [
@@ -56,7 +55,7 @@ fn setup(
     cpu.msw = 0xFFF1;
     cpu.gdtr.base = gdt_base;
     cpu.gdtr.limit = 0x0077;
-    let mut memory = vec![0xCC; 0x60000];
+    let mut memory = vec![0xCC; (gdt_base as usize + 0x78).max(0x60000)];
     // Entry 13: base=50000h, limit=1234h. Neighbouring bytes remain sentinels
     // so modifying an RPL-shifted address or an entire word is detected.
     let entry = gdt_base as usize + 0x68;
@@ -174,6 +173,31 @@ fn check_successful_load(destination: SegmentReg, memory_source: bool) {
 #[test]
 fn protected_mov_ds_ax_sets_the_accessed_bit_in_the_gdt() {
     check_successful_load(SegmentReg::Ds, false);
+}
+
+#[test]
+fn protected_mov_ds_ax_updates_the_descriptor_above_one_mib_without_aliasing() {
+    let (mut cpu, mut memory, next_ip) = setup(SegmentReg::Ds, false, 0x0068, 0x92, 0x100000);
+    let saved_registers = registers(&cpu);
+    let mut expected_memory = memory.clone();
+    expected_memory[0x10006D] = 0x93;
+
+    assert!(matches!(
+        cpu.step(&mut memory).unwrap(),
+        CpuStepResult::Continue
+    ));
+    assert_eq!(
+        (memory[0x10006D], memory[0x00006D]),
+        (0x93, 0xCC),
+        "set the high descriptor's accessed bit, preserving the low alias"
+    );
+    assert!(
+        memory == expected_memory,
+        "only the descriptor access byte may change"
+    );
+    assert_eq!(cpu.segment_reg(SegmentReg::Ds), 0x0068);
+    assert_eq!(registers(&cpu), saved_registers);
+    assert_eq!(cpu.ip, next_ip);
 }
 
 #[test]

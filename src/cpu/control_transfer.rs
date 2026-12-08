@@ -1,7 +1,7 @@
 use std::iter::zip;
 
 use crate::{
-    memory::{PhysAddr, read_buffer, read_byte, validate_buffer, write_buffer},
+    memory::{read_buffer, read_byte, validate_buffer, write_buffer},
     registers::SegmentReg,
 };
 
@@ -119,7 +119,7 @@ impl Cpu {
                     return Err(CpuFault::StackSegment(0).into());
                 };
                 let param_address =
-                    PhysAddr::from_20bit(u32::from(ss_cache.base) + u32::from(self.sp));
+                    self.physical_address(u32::from(ss_cache.base) + u32::from(self.sp));
                 read_buffer(memory, param_address, param_size as usize)?
             } else {
                 Vec::new()
@@ -133,7 +133,7 @@ impl Cpu {
             frame_bytes.extend_from_slice(&self.sp.to_le_bytes());
             frame_bytes.extend_from_slice(&self.ss.value.to_le_bytes());
 
-            let address = PhysAddr::from_20bit(stack_descriptor.base + u32::from(frame_sp));
+            let address = self.physical_address(stack_descriptor.base + u32::from(frame_sp));
             let destination = validate_buffer(memory, address, frame_bytes.len())?;
             write_buffer(destination, &frame_bytes)?;
 
@@ -185,7 +185,7 @@ impl Cpu {
         let mut bytes = [0u8; 4];
         for (i, byte) in bytes.iter_mut().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
-            let address = PhysAddr::from_20bit(cache.base + u32::from(byte_offset));
+            let address = self.physical_address(cache.base + u32::from(byte_offset));
             *byte = read_byte(memory, address)?;
         }
 
@@ -347,7 +347,7 @@ impl Cpu {
                     unimplemented!()
                 }
 
-                let address = PhysAddr::from_20bit(tr_cache.base);
+                let address = self.physical_address(tr_cache.base);
                 let buffer = read_buffer(memory, address, 2)?;
                 let return_task_selector = u16::from_le_bytes([buffer[0], buffer[1]]);
 
@@ -565,7 +565,7 @@ impl Cpu {
         } else {
             0
         };
-        let address = PhysAddr::from_20bit(base + u32::from(interrupt) * 4);
+        let address = self.physical_address(base + u32::from(interrupt) * 4);
         let bytes = read_buffer(memory, address, 4)?;
         self.ip = u16::from_le_bytes([bytes[0], bytes[1]]);
         self.set_real_mode_segment(SegmentReg::Cs, u16::from_le_bytes([bytes[2], bytes[3]]));
@@ -609,7 +609,7 @@ impl Cpu {
             self.ss.value,
             self.ds.value,
         ];
-        let address = PhysAddr::from_20bit(tr_cache.base + 0x0E);
+        let address = self.physical_address(tr_cache.base + 0x0E);
         let destination = validate_buffer(memory, address, words.len() * 2)?;
         let frame_bytes = words
             .iter()
@@ -625,7 +625,7 @@ impl Cpu {
         tss_base: u32,
     ) -> Result<(), CpuError> {
         // Read new machine state from the incoming task
-        let address = PhysAddr::from_20bit(tss_base + 0x0E);
+        let address = self.physical_address(tss_base + 0x0E);
         let buffer = read_buffer(memory, address, 30)?;
         self.ip = u16::from_le_bytes([buffer[0], buffer[1]]);
         self.flags = self.normalize_flags(u16::from_le_bytes([buffer[2], buffer[3]]));
@@ -714,7 +714,7 @@ impl Cpu {
             self.save_current_task_state(memory, return_ip, self.flags)?;
 
             // Write back link to the current TSS
-            let address = PhysAddr::from_20bit(tss.base);
+            let address = self.physical_address(tss.base);
             let destination = validate_buffer(memory, address, 2)?;
             write_buffer(destination, &self.tr.value.to_le_bytes())?;
 
@@ -784,7 +784,7 @@ impl Cpu {
             let Some(cached_ss) = self.ss.cache.as_ref() else {
                 return Err(CpuFault::StackSegment(0).into());
             };
-            let address = PhysAddr::from_20bit(cached_ss.base + u32::from(candidate_sp));
+            let address = self.physical_address(cached_ss.base + u32::from(candidate_sp));
             let destination = validate_buffer(memory, address, frame_bytes_slice.len())?;
             write_buffer(destination, frame_bytes_slice)?;
 
@@ -830,7 +830,7 @@ impl Cpu {
                 None => &frame_bytes[2..],
             };
 
-            let address = PhysAddr::from_20bit(stack_descriptor.base + u32::from(candidate_sp));
+            let address = self.physical_address(stack_descriptor.base + u32::from(candidate_sp));
             let destination = validate_buffer(memory, address, frame_bytes_slice.len())?;
             write_buffer(destination, frame_bytes_slice)?;
 

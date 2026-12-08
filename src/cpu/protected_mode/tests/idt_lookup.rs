@@ -4,7 +4,7 @@ use crate::cpu::{Cpu, CpuError, CpuFault, CpuModel};
 // Intel 80286/80287 PRM (1987), PDF pp. 163-164 (printed 9-1/9-2)
 // and p. 168, Table 9-1 (printed 9-6). The table limit is inclusive.
 // These calls concern instruction-related events: EXT=0. Successful reads
-// stay below 1 MiB; 24-bit physical addressing is outside this test scope.
+// include entries above and straddling the 1 MiB boundary.
 const DESCRIPTOR: [u8; 8] = [0x34, 0x12, 0x18, 0x00, 0x00, 0x86, 0x00, 0x00];
 
 fn fixture(base: u32, limit: u16) -> Cpu {
@@ -39,10 +39,12 @@ fn idt_lookup_reads_relocated_entries_at_exact_inclusive_limits_without_changing
         (0x10003, 13, 0x0068),  // Relocated, unaligned table.
         (0x1FFFD, 0, 0),        // Entry crosses a physical 64-KiB boundary.
         (0x10003, 255, 0x07F8), // Highest interrupt vector.
+        (0xFFFFD, 0, 0),        // Entry crosses the 1 MiB boundary.
+        (0x100003, 13, 0x0068), // Entire entry is above 1 MiB.
     ] {
-        let mut memory = vec![0xCC; 0x21000];
         let cpu = fixture(base, offset + 7);
         let address = base as usize + usize::from(offset);
+        let mut memory = vec![0xCC; (address + 8).max(0x21000)];
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
         let before = CpuSnapshot::new(&cpu);
         assert_eq!(

@@ -1,4 +1,4 @@
-use crate::memory::read_buffer;
+use crate::memory::{read_buffer, validate_buffer, write_buffer};
 
 use super::{MemoryError, PhysAddr, RealModeAddr};
 
@@ -77,6 +77,49 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
             .expect("physical address wrapping should succeed");
         assert_eq!(bytes, expected);
     }
+}
+
+#[test]
+fn buffers_preserve_the_selected_physical_address_width() {
+    for (address, positions) in [
+        (PhysAddr::from_20bit(0xFFFFE), [0xFFFFE, 0xFFFFF, 0, 1]),
+        (
+            PhysAddr::from_24bit(0xFFFFE),
+            [0xFFFFE, 0xFFFFF, 0x100000, 0x100001],
+        ),
+        (
+            PhysAddr::from_24bit(0x100000),
+            [0x100000, 0x100001, 0x100002, 0x100003],
+        ),
+        (PhysAddr::from_24bit(0xFFFFFE), [0xFFFFFE, 0xFFFFFF, 0, 1]),
+    ] {
+        let mut memory = vec![0xCC; 0x1000000];
+        for (position, value) in positions.into_iter().zip([0x11, 0x22, 0x33, 0x44]) {
+            memory[position] = value;
+        }
+        assert_eq!(
+            read_buffer(&memory, address, 4).unwrap(),
+            [0x11, 0x22, 0x33, 0x44]
+        );
+
+        let mut expected = memory.clone();
+        for (position, value) in positions.into_iter().zip([0x55, 0x66, 0x77, 0x88]) {
+            expected[position] = value;
+        }
+        let destination = validate_buffer(&mut memory, address, 4).unwrap();
+        write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
+        assert!(
+            memory == expected,
+            "buffer writes must retain the selected wrap boundary"
+        );
+    }
+
+    // A host slice ending above 1 MiB is not a physical wrap boundary.
+    let mut memory = vec![0xCC; 0x100001];
+    assert!(matches!(
+        validate_buffer(&mut memory, PhysAddr::from_24bit(0x100000), 2),
+        Err(MemoryError::OutOfBoundsAccess(_))
+    ));
 }
 
 #[test]

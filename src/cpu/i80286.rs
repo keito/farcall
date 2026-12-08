@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuFault, MemoryAccess, SegmentState, protected_mode::SegmentDescriptor},
-    memory::{PhysAddr, read_buffer, validate_buffer, write_buffer},
+    memory::{read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -167,7 +167,7 @@ impl Cpu {
                                 // bytes or just the first word.
                                 let cache =
                                     self.resolve_segment_descriptor(access, segment, offset, 2)?;
-                                PhysAddr::from_20bit(cache.base + offset as u32)
+                                self.physical_address(cache.base + offset as u32)
                             }
                         };
 
@@ -489,7 +489,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead8 {
                     port: self.dx,
-                    dest: PortReadDest8::Memory(PhysAddr::from_20bit(dest_addr)),
+                    dest: PortReadDest8::Memory(self.physical_address(dest_addr)),
                 });
             }
             0x6D => {
@@ -525,7 +525,7 @@ impl Cpu {
 
                 return Ok(CpuStepResult::PortRead16 {
                     port: self.dx,
-                    dest: PortReadDest16::Memory(PhysAddr::from_20bit(dest_addr)),
+                    dest: PortReadDest16::Memory(self.physical_address(dest_addr)),
                 });
             }
             0x6E => {

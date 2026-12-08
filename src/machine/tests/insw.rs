@@ -66,6 +66,19 @@ fn i286_insw_without_rep_stores_words_and_moves_di_by_two_in_both_directions() {
 }
 
 #[test]
+fn i286_insw_preserves_the_24_bit_destination_through_machine_port_input() {
+    let mut machine = machine_for(&[0x6D], 0x20);
+    machine.memory.resize(0x100001, 0xCC);
+    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
+    machine.cpu.di = 0x000F;
+    machine.cpu.flags = 0x0002;
+    pic_word(&mut machine, 0x34, 0xA5);
+    // ES:000F = FFFFFh: the high byte must reach 100000h, preserving address 0.
+    // The CPU fixture has no motherboard A20 gate.
+    check_input(&mut machine, &[0x34, 0xA5], 0x0011, 0x2345, 0x0101);
+}
+
+#[test]
 fn i286_insw_ignores_segment_overrides_and_writes_only_es_di() {
     for prefixes in [
         &[][..],

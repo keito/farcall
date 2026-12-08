@@ -5,8 +5,7 @@ use crate::registers::SegmentReg;
 // identifies its last valid byte. PDF page 269 (printed B-61): selectors
 // 0000h..0003h are null. Lookup reports these separately from segment loading.
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf
-// Successful descriptor fetches stay below 1 MiB. The temporary panic for
-// unsupported physical addresses and LDT selectors is outside this test scope.
+// Descriptor reads include entries above and straddling the 1 MiB boundary.
 
 const DESCRIPTOR: [u8; 8] = [0x34, 0x12, 0xEF, 0xCD, 0xAB, 0x92, 0, 0];
 
@@ -49,7 +48,7 @@ fn check_lookup(cpu: &Cpu, memory: &[u8], selector: u16, expected: (u32, u16, u8
 fn gdt_lookup_all_null_selectors_return_none_without_table_or_memory_access() {
     for selector in 0..=3 {
         for limit in [0, 0xFFFF] {
-            // Reading this base would hit the temporary addressing guard.
+            // A null selector must not attempt this out-of-bounds memory read.
             let cpu = setup(0xFFFFFF, limit);
             assert!(matches!(
                 cpu.lookup_segment_descriptor(&[], selector),
@@ -61,11 +60,13 @@ fn gdt_lookup_all_null_selectors_return_none_without_table_or_memory_access() {
 
 #[test]
 fn gdt_lookup_uses_relocated_physical_base_including_unaligned_and_high_addresses() {
-    // Each selected entry occupies base+8..base+15. The last case ends at
-    // FFFFFh exactly; an entry may also cross a physical 64 KiB boundary.
-    for base in [0x00000, 0x00001, 0x0FFF5, 0x23457, 0x80001, 0xFFFF0] {
+    // Each selected entry occupies base+8..base+15. Include entries ending
+    // at, straddling, and entirely above the 1 MiB boundary.
+    for base in [
+        0x00000, 0x00001, 0x0FFF5, 0x23457, 0x80001, 0xFFFF0, 0xFFFF5, 0x100000,
+    ] {
         let cpu = setup(base, 0x000F);
-        let mut memory = vec![0xCC; 0x100000];
+        let mut memory = vec![0xCC; (base as usize + 16).max(0x100000)];
         memory[8..16].copy_from_slice(&[0x11, 0x11, 0x22, 0x22, 0x22, 0x9A, 0, 0]);
         let address = base as usize + 8;
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
