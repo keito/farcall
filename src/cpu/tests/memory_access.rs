@@ -57,6 +57,65 @@ fn a0_reads_one_byte_from_ds_preserving_ah_flags_and_other_registers() {
     }
 }
 
+fn extended_word_access(opcode: u8, memory_len: usize) -> (Cpu, Vec<u8>) {
+    // Test the CPU address bus directly, without an AT motherboard A20 gate.
+    let mut cpu = Cpu::new(CpuModel::I80286, 0);
+    cpu.set_real_mode_segment(SegmentReg::Cs, 0x3000);
+    cpu.set_real_mode_segment(SegmentReg::Ds, 0xFFFF);
+    cpu.ip = 0x0100;
+    cpu.ax = 0xA55A;
+    cpu.flags = 0x0FD7;
+    let mut memory = vec![0xCC; memory_len];
+    memory[0x30100..0x30103].copy_from_slice(&[opcode, 0x10, 0x00]);
+    memory[..2].copy_from_slice(&[0x11, 0x22]);
+    (cpu, memory)
+}
+
+#[test]
+fn i286_accumulator_word_accesses_above_one_mib_do_not_alias_low_memory() {
+    for opcode in [0xA1, 0xA3] {
+        let (mut cpu, mut memory) = extended_word_access(opcode, 0x100002);
+        memory[0x100000..0x100002].copy_from_slice(&[0x78, 0x56]);
+        let mut expected_registers = registers(&cpu);
+        let mut expected_memory = memory.clone();
+        if opcode == 0xA1 {
+            expected_registers.ax = 0x5678;
+        } else {
+            expected_memory[0x100000..0x100002].copy_from_slice(&[0x5A, 0xA5]);
+        }
+
+        assert!(matches!(
+            cpu.step(&mut memory).unwrap(),
+            CpuStepResult::Continue
+        ));
+        assert_eq!(registers(&cpu), expected_registers);
+        assert_eq!(cpu.flags, 0x0FD7);
+        assert_eq!(cpu.ip, 0x0103);
+        assert!(
+            memory == expected_memory,
+            "extended access changed unexpected bytes"
+        );
+    }
+}
+
+#[test]
+fn i286_word_store_checks_all_extended_destination_bytes_before_writing() {
+    let (mut cpu, mut memory) = extended_word_access(0xA3, 0x100001);
+    let original_registers = registers(&cpu);
+    let original_memory = memory.clone();
+
+    assert!(matches!(
+        cpu.step(&mut memory),
+        Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
+    ));
+    assert_eq!(registers(&cpu), original_registers);
+    assert_eq!(cpu.flags, 0x0FD7);
+    assert!(
+        memory == original_memory,
+        "missing high byte must prevent both writes"
+    );
+}
+
 #[test]
 fn a0_fetches_both_offset_bytes_across_ip_wrap() {
     for (ip, low_address, high_address, next_ip) in [

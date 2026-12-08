@@ -34,6 +34,10 @@ impl PhysAddr {
     pub(crate) fn from_u32(value: u32) -> Self {
         Self(value & 0xFFFFF)
     }
+
+    pub(crate) fn from_24bit(value: u32) -> Self {
+        Self(value & 0xFFFFFF)
+    }
 }
 
 impl std::fmt::UpperHex for PhysAddr {

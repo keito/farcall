@@ -536,7 +536,7 @@ impl Cpu {
         let mut bytes = [0u8; 2];
         for (i, byte) in bytes[..T::BYTE_LEN].iter_mut().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
-            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            let address = self.physical_address(cache.base + u32::from(byte_offset));
             *byte = read_byte(memory, address)?;
         }
         Ok(T::from_le_bytes(&bytes[..T::BYTE_LEN]))
@@ -556,7 +556,7 @@ impl Cpu {
 
         for i in 0..T::BYTE_LEN {
             let byte_offset = offset.wrapping_add(i as u16);
-            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            let address = self.physical_address(cache.base + u32::from(byte_offset));
             let Some(_) = memory.get(address.as_usize()) else {
                 return Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(
                     format!("Out of bound memory write: {address:#X}"),
@@ -566,7 +566,7 @@ impl Cpu {
 
         for (i, &byte) in bytes.as_ref().iter().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
-            let address = PhysAddr::from_u32(cache.base + u32::from(byte_offset));
+            let address = self.physical_address(cache.base + u32::from(byte_offset));
             write_byte(memory, address, byte)?;
         }
         Ok(())
@@ -987,6 +987,14 @@ impl Cpu {
             0x0FD5
         };
         (flags & reserved_bit_mask) | high_bit_mask
+    }
+
+    fn physical_address(&self, address: u32) -> PhysAddr {
+        if self.model == CpuModel::I8088 {
+            PhysAddr::from_u32(address)
+        } else {
+            PhysAddr::from_24bit(address)
+        }
     }
 }
 

@@ -136,7 +136,11 @@ impl Machine {
             MachineModel::IbmAt => CpuModel::I80286,
         };
 
-        let memory_size = 0x100_000; // Physical memory: 1 MiB
+        // Physical memory size
+        let memory_size = match config.model {
+            MachineModel::IbmPc => 0x100_000,   // 1 MiB
+            MachineModel::IbmAt => 0x1_000_000, // 16 MiB
+        };
 
         let load_mode = if boot_mode.is_rom() {
             LoadMode::Rom
