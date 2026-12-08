@@ -629,12 +629,7 @@ impl Cpu {
         // Validate and load incoming CS
         let cs_descriptor = self
             .validate_iret_cs_load(memory, self.cs.value, self.cpl)
-            .map_err(|e| match e {
-                CpuError::Fault(CpuFault::GeneralProtection(code)) => {
-                    CpuFault::InvalidTSS(code).into()
-                }
-                _ => e,
-            })?;
+            .map_err(CpuError::gp_to_invalid_tss)?;
         self.mark_descriptor_accessed(memory, self.cs.value)?;
         let cs_limit = cs_descriptor.limit;
         self.cs = SegmentState::from_descriptor(self.cs.value, cs_descriptor);
@@ -642,14 +637,9 @@ impl Cpu {
         // Validate and load DS and ES
         for reg in [SegmentReg::Ds, SegmentReg::Es] {
             let reg_value = self.segment_reg(reg);
-            if let Some(seg_descriptor) =
-                self.validate_ds_es_load(memory, reg_value)
-                    .map_err(|e| match e {
-                        CpuError::Fault(CpuFault::GeneralProtection(code)) => {
-                            CpuFault::InvalidTSS(code).into()
-                        }
-                        _ => e,
-                    })?
+            if let Some(seg_descriptor) = self
+                .validate_ds_es_load(memory, reg_value)
+                .map_err(CpuError::gp_to_invalid_tss)?
             {
                 self.mark_descriptor_accessed(memory, reg_value)?;
                 self.set_segment_state(

@@ -342,12 +342,7 @@ impl Cpu {
 
         let Some(descriptor) = self
             .lookup_segment_descriptor(memory, selector)
-            .map_err(|err| match err {
-                CpuError::Fault(CpuFault::GeneralProtection(_)) => {
-                    CpuFault::InvalidTSS(selector & 0xFFFC).into()
-                }
-                err => err,
-            })?
+            .map_err(CpuError::gp_to_invalid_tss)?
         else {
             return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
         };
@@ -414,12 +409,7 @@ impl Cpu {
 
         let Some(descriptor) = self
             .lookup_segment_descriptor(memory, selector)
-            .map_err(|err| match err {
-                CpuError::Fault(CpuFault::GeneralProtection(code)) => {
-                    CpuFault::InvalidTSS(code).into()
-                }
-                _ => err,
-            })?
+            .map_err(CpuError::gp_to_invalid_tss)?
         else {
             return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
         };

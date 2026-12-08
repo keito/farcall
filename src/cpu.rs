@@ -71,6 +71,15 @@ pub(crate) enum CpuError {
     Fault(#[from] CpuFault),
 }
 
+impl CpuError {
+    pub(crate) fn gp_to_invalid_tss(self) -> Self {
+        match self {
+            Self::Fault(CpuFault::GeneralProtection(code)) => CpuFault::InvalidTSS(code).into(),
+            _ => self,
+        }
+    }
+}
+
 #[derive(Error, Debug)]
 pub(crate) enum CpuFault {
     #[error("BOUND Range Exceeded")]
