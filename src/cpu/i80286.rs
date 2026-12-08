@@ -291,10 +291,23 @@ impl Cpu {
                 }
             }
             0x63 => {
-                // ARPL: Adjust RPL Field of Selector
-
-                // Not recognized in Real Mode
-                return Err(CpuFault::UndefinedOpcode.into());
+                // ARPL r/m16, r16: Adjust RPL Field of Selector
+                let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, segment_override)?;
+                self.print_instruction(&format_args!("arpl {}, {}", rm, reg));
+                if self.is_protected_mode() {
+                    let dest = self.read_operand(memory, &rm)?;
+                    let source = self.reg(reg);
+                    let zero_flag = if (dest & 0x3) < (source & 0x3) {
+                        let new_value = dest & 0xFFFC | (source & 0x3);
+                        self.write_operand(memory, &rm, new_value)?;
+                        true
+                    } else {
+                        false
+                    };
+                    self.set_flag(Flag::Zero, zero_flag);
+                } else {
+                    return Err(CpuFault::UndefinedOpcode.into());
+                }
             }
             0x68 => {
                 // 286: PUSH imm16
