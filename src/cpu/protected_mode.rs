@@ -335,32 +335,34 @@ impl Cpu {
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
+        let invalid_tss = || CpuError::Fault(CpuFault::InvalidTSS(selector & 0xFFFC));
+
         // Reject null selectors
         if selector <= 0x3 {
-            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+            return Err(invalid_tss());
         }
 
         let Some(descriptor) = self
             .lookup_segment_descriptor(memory, selector)
             .map_err(CpuError::gp_to_invalid_tss)?
         else {
-            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+            return Err(invalid_tss());
         };
 
         // Selector's RPL must equal the target level
         let rpl = (selector & 0x3) as u8;
         if rpl != target_level {
-            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+            return Err(invalid_tss());
         }
 
         // Descriptor's DPL must equal the target level
         if descriptor.dpl() != target_level {
-            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+            return Err(invalid_tss());
         }
 
         // Descriptor must be writable data
         if !descriptor.is_writable_data() {
-            return Err(CpuFault::InvalidTSS(selector & 0xFFFC).into());
+            return Err(invalid_tss());
         }
 
         // Descriptor must be present; otherwise, stack-segment fault
