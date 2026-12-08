@@ -94,6 +94,54 @@ impl Cpu {
 
                         self.tr = SegmentState::from_descriptor(selector, descriptor);
                     }
+                    4 | 5 => {
+                        // VERR ew: Verify a Segment for Reading
+                        // VERW ew: Verify a Segment for Writing
+                        let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, seg_override)?;
+                        let (mnemonic, is_writing) = match parsed.reg_field {
+                            4 => ("verr", false),
+                            5 => ("verw", true),
+                            _ => unreachable!(),
+                        };
+                        self.print_instruction(&format_args!("{mnemonic} {rm}"));
+
+                        if !self.is_protected_mode() {
+                            return Err(CpuFault::UndefinedOpcode.into());
+                        }
+
+                        let selector = self.read_operand(memory, &rm)?;
+                        let descriptor = match self.lookup_segment_descriptor(memory, selector) {
+                            Ok(None) | Err(CpuError::Fault(CpuFault::GeneralProtection(_))) => {
+                                self.set_flag(Flag::Zero, false);
+                                return Ok(CpuStepResult::Continue);
+                            }
+                            Err(err) => Err(err),
+                            Ok(Some(descriptor)) => Ok(descriptor),
+                        }?;
+
+                        // VERR: segment must be readable (i.e., data or readable code)
+                        // VERW: segment must be writable data
+                        let valid = (!is_writing
+                            && (descriptor.is_data() || descriptor.is_readable_code()))
+                            || (is_writing && descriptor.is_writable_data());
+                        if !valid {
+                            self.set_flag(Flag::Zero, false);
+                            return Ok(CpuStepResult::Continue);
+                        }
+
+                        if !descriptor.is_code() || !descriptor.is_conforming_code() {
+                            // If the code segment is readable and non-conforming, DPL must
+                            // be >= CPL and selector RPL
+                            let dpl = descriptor.dpl();
+                            let rpl = (selector & 0x03) as u8;
+                            if self.cpl > dpl || rpl > dpl {
+                                self.set_flag(Flag::Zero, false);
+                                return Ok(CpuStepResult::Continue);
+                            }
+                        }
+
+                        self.set_flag(Flag::Zero, true);
+                    }
                     _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
                 }
             }
@@ -294,20 +342,21 @@ impl Cpu {
                 // ARPL r/m16, r16: Adjust RPL Field of Selector
                 let (reg, rm) = self.fetch_reg_rm::<Reg16>(memory, segment_override)?;
                 self.print_instruction(&format_args!("arpl {}, {}", rm, reg));
-                if self.is_protected_mode() {
-                    let dest = self.read_operand(memory, &rm)?;
-                    let source = self.reg(reg);
-                    let zero_flag = if (dest & 0x3) < (source & 0x3) {
-                        let new_value = dest & 0xFFFC | (source & 0x3);
-                        self.write_operand(memory, &rm, new_value)?;
-                        true
-                    } else {
-                        false
-                    };
-                    self.set_flag(Flag::Zero, zero_flag);
-                } else {
+
+                if !self.is_protected_mode() {
                     return Err(CpuFault::UndefinedOpcode.into());
                 }
+
+                let dest = self.read_operand(memory, &rm)?;
+                let source = self.reg(reg);
+                let zero_flag = if (dest & 0x3) < (source & 0x3) {
+                    let new_value = dest & 0xFFFC | (source & 0x3);
+                    self.write_operand(memory, &rm, new_value)?;
+                    true
+                } else {
+                    false
+                };
+                self.set_flag(Flag::Zero, zero_flag);
             }
             0x68 => {
                 // 286: PUSH imm16
