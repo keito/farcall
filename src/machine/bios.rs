@@ -4,22 +4,26 @@ mod disk;
 
 use crate::{
     cpu::{Cpu, Flag},
-    machine::{BiosKeyboard, CgaVideo, FloppyDisk, InterruptResult, MachineStepResult},
+    machine::{
+        BiosKeyboard, CgaVideo, FloppyDisk, InterruptResult, MachineModel, MachineStepResult,
+    },
     memory::MemoryError,
-    registers::Reg8,
+    registers::{Reg8, Reg16},
 };
 
 pub(super) struct Bios {
     boot_time: Instant,
     graphics_mode: u8,
+    model: MachineModel,
     pending_keyboard_read: bool,
 }
 
 impl Bios {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(model: MachineModel) -> Self {
         Self {
             boot_time: Instant::now(),
             graphics_mode: 0x3,
+            model,
             pending_keyboard_read: false,
         }
     }
@@ -185,7 +189,11 @@ impl Bios {
     }
 
     /// INT 15h: BIOS system services
-    pub(super) fn bios_system_services(&self, cpu: &mut Cpu) -> Result<InterruptResult, BiosError> {
+    pub(super) fn bios_system_services(
+        &self,
+        cpu: &mut Cpu,
+        memory: &[u8],
+    ) -> Result<InterruptResult, BiosError> {
         let op = cpu.reg(Reg8::Ah);
         match op {
             0x41 => {
@@ -196,9 +204,14 @@ impl Bios {
             }
             0x88 => {
                 // Extended Memory Size Determine (RAM above 1 MiB)
-                // TODO: We don't support it. IBM PC/PCjr return 80h; PC/XT returns 86h
-                cpu.set_reg(Reg8::Ah, 0x80);
-                cpu.set_flag(Flag::Carry, true);
+                if self.model == MachineModel::IbmAt {
+                    let extended_kib = memory.len().saturating_sub(0x100_000) / 1024;
+                    cpu.set_reg(Reg16::Ax, extended_kib as u16);
+                    cpu.set_flag(Flag::Carry, false);
+                } else {
+                    cpu.set_reg(Reg8::Ah, 0x80);
+                    cpu.set_flag(Flag::Carry, true);
+                }
             }
             0xC0 => {
                 // Return System Configuration Parameters (not supported on PC/PCjr)
@@ -323,7 +336,7 @@ impl Bios {
             0x12 => self.amount_conventional_ram_service(cpu),
             0x13 => self.disk_service(cpu, memory, floppy_images),
             0x14 => self.serial_port_service(cpu),
-            0x15 => self.bios_system_services(cpu),
+            0x15 => self.bios_system_services(cpu, memory),
             0x16 => self.keyboard_service(cpu, bios_keyboard, verbosity),
             0x17 => self.printer_service(cpu),
             0x1A => self.time_of_day_service(cpu),

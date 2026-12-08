@@ -151,7 +151,7 @@ impl Machine {
         };
 
         let mut machine = Machine {
-            bios: (!boot_mode.is_rom()).then(|| Bios::new()),
+            bios: (!boot_mode.is_rom()).then(|| Bios::new(config.model)),
             bios_keyboard: BiosKeyboard::new(),
             cga_video: CgaVideo::new(),
             cpu: Cpu::new(cpu_model, verbosity),

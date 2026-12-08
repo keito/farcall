@@ -1,37 +1,10 @@
-use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-use crate::machine::{BootMode, Machine, MachineConfig, MachineStepResult};
+use crate::machine::{Machine, MachineModel, MachineStepResult};
 
 const VIDEO_BASE: usize = 0xB8000;
 const VIDEO_END: usize = VIDEO_BASE + 0x4000;
 
 fn machine_for_program(program: &[u8]) -> Machine {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "farcall-bios-video-{}-{}.com",
-        std::process::id(),
-        NEXT_ID.fetch_add(1, Ordering::Relaxed)
-    ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    file.write_all(program).unwrap();
-    drop(file);
-    let machine = Machine::new(
-        MachineConfig::default(),
-        BootMode::Com {
-            program: path.clone(),
-        },
-        0,
-    );
-    fs::remove_file(path).unwrap();
-    machine.unwrap()
+    super::machine_for_program(MachineModel::IbmPc, program)
 }
 
 fn run_until_exit(machine: &mut Machine) {

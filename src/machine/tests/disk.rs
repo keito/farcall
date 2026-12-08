@@ -80,7 +80,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
     cpu.bp = 0x9ABC;
     cpu.flags = 0xFFD7;
     Machine {
-        bios: Some(Bios::new()),
+        bios: Some(Bios::new(crate::machine::MachineModel::IbmPc)),
         bios_keyboard: BiosKeyboard::new(),
         cpu,
         dma: Dma::new(),

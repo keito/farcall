@@ -1,4 +1,4 @@
-#[derive(Clone, Copy, Default, clap::ValueEnum)]
+#[derive(Clone, Copy, Default, clap::ValueEnum, PartialEq, Eq)]
 pub(crate) enum MachineModel {
     #[default]
     #[value(name = "pc")]
