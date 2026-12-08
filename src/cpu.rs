@@ -387,7 +387,10 @@ impl Cpu {
     }
 
     /// Fetch, decode, and execute one instruction
-    pub(crate) fn step(&mut self, memory: &mut [u8]) -> Result<CpuStepResult, CpuError> {
+    pub(crate) fn step(
+        &mut self,
+        memory: &mut (impl Memory + ?Sized),
+    ) -> Result<CpuStepResult, CpuError> {
         if self.halted {
             return Ok(CpuStepResult::Continue);
         }

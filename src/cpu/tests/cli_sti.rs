@@ -11,7 +11,7 @@ fn check_allowed(mut cpu: Cpu, mut memory: Vec<u8>, opcode: u8, next_ip: u16) {
     };
     let original_memory = memory.clone();
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(
@@ -73,7 +73,7 @@ fn cli_sti_denied_by_iopl_preserve_state_and_restart_before_prefixes() {
                     let before = CpuSnapshot::new(&cpu);
                     let original_memory = memory.clone();
                     assert!(
-                        matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Fault {
+                        matches!(cpu.step(memory.as_mut_slice()).unwrap(), CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0), restart_ip
                     } if restart_ip == ip)
                     );

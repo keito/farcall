@@ -36,7 +36,7 @@ fn rep_stosw_stores_separate_words_and_moves_di_by_two_in_both_directions() {
                 expected.di = next_di;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -70,7 +70,7 @@ fn stosw_without_rep_stores_once_and_preserves_cx() {
             expected_memory[0x12000..0x12002].copy_from_slice(&[0x34, 0x12]);
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -95,7 +95,7 @@ fn rep_stosw_with_zero_cx_skips_the_write_and_preserves_state() {
         let mut memory = [0xF3, 0xAB];
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 

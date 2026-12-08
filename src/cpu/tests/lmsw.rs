@@ -247,7 +247,10 @@ fn i286_lmsw_mode_entry_uses_cpl_zero_regardless_of_real_mode_cs_low_bits() {
             assert_eq!(segments(&cpu), expected_segments);
             assert_eq!(cpu.ip, start_ip + 5);
             assert!(
-                matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Continue),
+                matches!(
+                    cpu.step(memory.as_mut_slice()).unwrap(),
+                    CpuStepResult::Continue
+                ),
                 "real-mode CS={real_cs:04X}: the first protected far jump must use CPL 0"
             );
 
@@ -301,7 +304,7 @@ fn i286_lmsw_at_nonzero_cpl_raises_gp_without_changing_state() {
                 let original_memory = memory.clone();
 
                 let result = cpu
-                    .step(&mut memory)
+                    .step(memory.as_mut_slice())
                     .expect("LMSW privilege fault must reach the guest");
                 assert!(
                     matches!(
@@ -502,7 +505,7 @@ fn i286_lmsw_ffff_source_faults_before_reading_and_restarts_before_prefixes() {
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         restart_ip: 0x0100
@@ -527,7 +530,7 @@ fn i286_lmsw_boundary_fault_and_iret_preserve_msw_and_restart_ip() {
     memory[0x34..0x38].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]); // Vector 13.
     memory[0x50400] = 0xCF; // IRET.
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             restart_ip: 0x0100
@@ -536,8 +539,12 @@ fn i286_lmsw_boundary_fault_and_iret_preserve_msw_and_restart_ip() {
     let mut expected_memory = memory.clone();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
 
-    cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), 0x0100)
-        .unwrap();
+    cpu.enter_fault(
+        memory.as_mut_slice(),
+        CpuFault::GeneralProtection(0),
+        0x0100,
+    )
+    .unwrap();
 
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
@@ -572,7 +579,7 @@ fn i286_lmsw_truncated_valid_source_reports_host_memory_error_without_loading_ms
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

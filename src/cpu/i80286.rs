@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuFault, MemoryAccess, SegmentState, protected_mode::SegmentDescriptor},
-    memory::{read_buffer, validate_buffer, write_buffer},
+    memory::{Memory, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -13,7 +13,7 @@ impl Cpu {
     /// Opcode Escape
     fn execute_0fh(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let second_opcode = self.fetch_next_byte_and_advance_ip(memory)?;
@@ -332,7 +332,7 @@ impl Cpu {
     pub(crate) fn execute_80286(
         &mut self,
         opcode: u8,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let InstructionContext {
@@ -657,7 +657,7 @@ impl Cpu {
 
     fn lookup_descriptor_for_query(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         let descriptor = match self.lookup_segment_descriptor(memory, selector) {

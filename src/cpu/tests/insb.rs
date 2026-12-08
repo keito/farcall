@@ -149,7 +149,7 @@ fn rep_insb_resolves_cached_es_for_each_iteration_in_both_directions_and_across_
 
             let saved = registers(&cpu);
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(registers(&cpu), saved);
@@ -177,7 +177,7 @@ fn insb_rejects_invalid_es_before_returning_a_port_event_or_changing_di_and_cx()
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         restart_ip: 0x0100
@@ -207,7 +207,7 @@ fn rep_insb_zero_count_skips_invalid_es_without_returning_a_port_event() {
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -231,7 +231,7 @@ fn rep_insb_later_destination_fault_preserves_completed_progress_and_retries_rem
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             restart_ip: 0x0100

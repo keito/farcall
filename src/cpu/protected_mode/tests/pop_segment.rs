@@ -117,7 +117,7 @@ fn protected_pop_loads_from_old_stack_sets_accessed_and_advances_sp() {
             expected_memory[0x5000D] = access | 1;
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -166,7 +166,7 @@ fn protected_pop_null_selectors_are_accepted_only_for_ds_and_es() {
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -215,7 +215,7 @@ fn protected_pop_at_fffe_wraps_sp_to_zero_after_a_successful_load() {
         expected_memory[0x5000D] = 0x93;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -238,7 +238,7 @@ fn protected_pop_truncated_stack_word_preserves_sp_and_segment_caches() {
 
             assert!(
                 matches!(
-                    cpu.step(&mut memory),
+                    cpu.step(memory.as_mut_slice()),
                     Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
                 ),
                 "POP {destination}, available={available}: expected a host memory error"

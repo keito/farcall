@@ -162,7 +162,7 @@ fn indirect_far_call_rejects_register_operands_without_pushing_a_return_address(
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::UnsupportedRmField(_))
         ));
 
@@ -187,7 +187,7 @@ fn indirect_far_call_requires_the_complete_pointer_before_changing_the_stack() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

@@ -244,7 +244,7 @@ fn assert_guest_fault(fixture: &mut Fixture, vector: u8) {
     let before = Snapshot::new(&fixture.cpu);
     let memory = fixture.memory.clone();
     assert!(
-        matches!(fixture.cpu.step(&mut fixture.memory).unwrap(),
+        matches!(fixture.cpu.step(fixture.memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault { fault, restart_ip } if fault.vector() == vector && restart_ip == before.ip),
         "expected exception {vector}, restarting at the first prefix"
     );
@@ -260,7 +260,7 @@ fn assert_host_memory_error(fixture: &mut Fixture) {
     expected.ip = START_IP + 2; // Host errors do not rewind instruction decoding.
     let memory = fixture.memory.clone();
     assert!(matches!(
-        fixture.cpu.step(&mut fixture.memory),
+        fixture.cpu.step(fixture.memory.as_mut_slice()),
         Err(CpuError::MemoryError(_))
     ));
     assert_eq!(Snapshot::new(&fixture.cpu), expected);

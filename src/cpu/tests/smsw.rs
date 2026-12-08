@@ -209,7 +209,7 @@ fn i286_smsw_ffff_destination_faults_before_writing_and_restarts_before_prefixes
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         ..
@@ -239,7 +239,7 @@ fn i286_smsw_boundary_fault_entry_and_iret_preserve_the_restart_address() {
     let saved = registers(&cpu);
     let original_memory = memory.clone();
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             ..
@@ -255,8 +255,12 @@ fn i286_smsw_boundary_fault_entry_and_iret_preserve_the_restart_address() {
         0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F, // IP, CS, FLAGS, no real-mode error code.
     ]);
 
-    cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), cpu.ip)
-        .unwrap();
+    cpu.enter_fault(
+        memory.as_mut_slice(),
+        CpuFault::GeneralProtection(0),
+        cpu.ip,
+    )
+    .unwrap();
 
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
@@ -313,7 +317,7 @@ fn i286_smsw_truncated_destination_returns_memory_error_without_partial_write() 
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

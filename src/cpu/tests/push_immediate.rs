@@ -181,7 +181,7 @@ fn i286_immediate_pushes_report_short_ram_without_partial_word_writes() {
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ));
 

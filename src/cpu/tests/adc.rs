@@ -266,7 +266,7 @@ fn adc_reads_exact_operand_width_and_preserves_state_on_missing_memory() {
             let mut expected_registers = registers(&cpu);
             let succeeds = offset < 0x0200 && (opcode & 1 == 0 || offset < 0x01FF);
 
-            let outcome = cpu.step(&mut memory);
+            let outcome = cpu.step(memory.as_mut_slice());
 
             if succeeds {
                 assert!(matches!(outcome.unwrap(), CpuStepResult::Continue));

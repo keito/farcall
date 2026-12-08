@@ -125,7 +125,7 @@ impl Fixture {
 
         assert!(
             matches!(
-                self.cpu.step(&mut self.memory).unwrap(),
+                self.cpu.step(self.memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ),
             "{:?}: expected a successful same-level return",
@@ -141,7 +141,7 @@ impl Fixture {
         // Fetch from the installed descriptor base. A one-byte NOP also
         // permits checking an offset exactly at the inclusive code limit.
         assert!(matches!(
-            self.cpu.step(&mut self.memory).unwrap(),
+            self.cpu.step(self.memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         expected.ip = self.offset + 1;
@@ -170,7 +170,7 @@ impl Fixture {
         let original_memory = self.memory.clone();
         let result = self
             .cpu
-            .step(&mut self.memory)
+            .step(self.memory.as_mut_slice())
             .expect("a rejected return must report a guest fault, not a host error");
         assert!(
             matches!(result, CpuStepResult::Fault { fault, restart_ip, .. }
@@ -303,7 +303,7 @@ fn same_level_retf_truncated_frame_preserves_sp_and_segment_caches() {
 
             assert!(
                 matches!(
-                    f.cpu.step(&mut f.memory),
+                    f.cpu.step(f.memory.as_mut_slice()),
                     Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
                 ),
                 "{:?}, available={available}: expected a host bounds error",

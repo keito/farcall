@@ -47,7 +47,9 @@ fn iret_cs_validation_covers_all_access_bytes_and_return_privilege_levels() {
                 } else {
                     dpl == target
                 };
-                let result = f.cpu.validate_iret_cs_load(&f.memory, f.return_cs, target);
+                let result = f
+                    .cpu
+                    .validate_iret_cs_load(f.memory.as_slice(), f.return_cs, target);
                 let error_code = f.return_cs & 0xFFFC;
                 if !code || !privilege {
                     assert_gp(result, error_code);
@@ -79,7 +81,9 @@ fn iret_ss_validation_covers_all_access_bytes_rpls_and_return_privilege_levels()
                     let selector = (f.return_ss & 0xFFFC) | rpl;
                     let writable_data = matches!(access & 0x1F, 0x12 | 0x13 | 0x16 | 0x17);
                     let privilege = (access >> 5) & 3 == target && rpl == u16::from(target);
-                    let result = f.cpu.validate_ss_load(&f.memory, selector, target);
+                    let result = f
+                        .cpu
+                        .validate_ss_load(f.memory.as_slice(), selector, target);
                     let error_code = selector & 0xFFFC;
                     if !writable_data || !privilege {
                         assert_gp(result, error_code);
@@ -105,10 +109,11 @@ fn iret_cs_and_ss_null_selectors_report_gp_zero_without_descriptor_memory_access
     f.cpu.gdtr.base = 0xFFFFFF;
     for selector in 0..=3 {
         assert_gp(
-            f.cpu.validate_iret_cs_load(&[], selector, selector as u8),
+            f.cpu
+                .validate_iret_cs_load(&[][..], selector, selector as u8),
             0,
         );
-        assert_gp(f.cpu.validate_ss_load(&[], selector, selector as u8), 0);
+        assert_gp(f.cpu.validate_ss_load(&[][..], selector, selector as u8), 0);
     }
 }
 
@@ -120,7 +125,7 @@ fn iret_validation_errors_preserve_selector_index_and_ti_but_clear_rpl() {
         for rpl in 0..=3 {
             let selector = (f.return_cs & 0xFFFC) | rpl;
             assert_gp(
-                f.cpu.validate_iret_cs_load(&[], selector, 3),
+                f.cpu.validate_iret_cs_load(&[][..], selector, 3),
                 selector & 0xFFFC,
             );
         }
@@ -129,7 +134,10 @@ fn iret_validation_errors_preserve_selector_index_and_ti_but_clear_rpl() {
         f.set_table_limit((f.return_ss & 0xFFF8) + 6);
         for rpl in 0..=3 {
             let selector = (f.return_ss & 0xFFFC) | rpl;
-            assert_gp(f.cpu.validate_ss_load(&[], selector, 3), selector & 0xFFFC);
+            assert_gp(
+                f.cpu.validate_ss_load(&[][..], selector, 3),
+                selector & 0xFFFC,
+            );
         }
     }
 }

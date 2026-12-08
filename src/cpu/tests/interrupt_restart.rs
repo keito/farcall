@@ -164,7 +164,8 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
             memory[0..4].copy_from_slice(&[0x00, 0x04, 0x00, 0x20]);
             memory[0x20400] = 0xCF; // IRET.
             let (fault, restart_ip) = divide_error_event(&mut cpu, &mut memory);
-            cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
+            cpu.enter_fault(memory.as_mut_slice(), fault, restart_ip)
+                .unwrap();
             let expected_ip = if is_286 { start_ip } else { after_ip };
             let [lo, hi] = expected_ip.to_le_bytes();
             let [fl, fh] = flags.to_le_bytes();
@@ -179,7 +180,7 @@ fn check_divide_error_delivery(instruction: &[u8], ax: u16, dx: u16, bx: u16) {
             );
             assert_eq!(cpu.flags, flags & !0x0300);
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(
@@ -227,7 +228,7 @@ fn into_without_overflow_does_not_report_an_interrupt() {
         cpu.flags &= !0x0800;
         let flags = cpu.flags;
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!((cpu.ip, cpu.sp, cpu.flags), (after_ip, 0x0800, flags));
@@ -243,7 +244,7 @@ fn aam_nonzero_base_completes_without_an_interrupt() {
                 setup(is_286, start_ip, &[0xD4, base], &[0x26, 0x3E]);
             cpu.ax = 42;
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!((cpu.ax, cpu.ip, cpu.sp), (expected_ax, after_ip, 0x0800));

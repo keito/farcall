@@ -294,7 +294,7 @@ fn i286_bound_reports_truncated_bounds_as_host_memory_errors() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -333,7 +333,8 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
             0xD7, 0x0F, // Original FLAGS; no real-mode error-code word.
         ]);
 
-        cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
+        cpu.enter_fault(memory.as_mut_slice(), fault, restart_ip)
+            .unwrap();
 
         assert_eq!(
             (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
@@ -342,7 +343,7 @@ fn i286_bound_fault_entry_and_iret_save_the_instruction_start_for_br_ud_and_gp()
         assert_eq!(cpu.flags, 0x0CD7, "entry clears IF/TF after saving FLAGS");
         assert!(memory == expected_memory);
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(cpu.ip, 0x0100, "IRET retries BOUND including its prefixes");
@@ -368,11 +369,12 @@ fn i286_bound_guest_handler_can_fix_the_index_and_iret_to_retry() {
     else {
         panic!("expected a BOUND fault")
     };
-    cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
+    cpu.enter_fault(memory.as_mut_slice(), fault, restart_ip)
+        .unwrap();
     // Execute exactly MOV, IRET, BOUND; a broken retry cannot loop indefinitely.
     for _ in 0..3 {
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
     }

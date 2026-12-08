@@ -122,7 +122,7 @@ fn tss_stack_pointer_reports_host_error_when_valid_pair_is_not_fully_backed() {
             memory.truncate(TSS_BASE as usize + start + available);
             let before = CpuSnapshot::new(&cpu);
             assert!(matches!(
-                cpu.tss_candidate_stack_pointer(&memory, level),
+                cpu.tss_candidate_stack_pointer(memory.as_slice(), level),
                 Err(CpuError::MemoryError(_))
             ));
             assert_eq!(CpuSnapshot::new(&cpu), before);
@@ -257,7 +257,7 @@ fn call_gate_validates_all_frame_backing_memory_before_writing() {
         // A host memory error is not a guest fault: decoding has advanced IP.
         expected_cpu.ip = 0x0105;
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(_))
         ));
         assert_eq!(CpuSnapshot::new(&cpu), expected_cpu);
@@ -377,7 +377,7 @@ fn check_successful_gate(
     expected_memory[0x30025] |= 1;
     expected_memory[0x3002D] |= 1;
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     let mut actual_cpu = CpuSnapshot::new(&cpu);
@@ -436,14 +436,14 @@ fn call_gate_return_frame_allows_retf_back_to_the_caller() {
             } = check_successful_gate(level, indirect, (0x0100, 0x00F8, 0xFFFF, 0x92), 0x3202);
             let written_memory = memory.clone();
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             caller.ip = return_ip;
             assert_eq!(CpuSnapshot::new(&cpu), caller);
             assert_eq!(memory, written_memory, "RETF must not rewrite the frame");
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(cpu.ip, return_ip + 1, "resume fetching from caller CS");

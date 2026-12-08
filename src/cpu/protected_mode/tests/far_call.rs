@@ -121,7 +121,7 @@ impl Fixture {
 
         assert!(
             matches!(
-                self.cpu.step(&mut self.memory).unwrap(),
+                self.cpu.step(self.memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ),
             "{:?}: expected successful protected-mode CALL",
@@ -137,7 +137,7 @@ impl Fixture {
         // Verify instruction fetch uses the installed descriptor base. A NOP
         // also permits testing a target exactly at the inclusive CS limit.
         assert!(matches!(
-            self.cpu.step(&mut self.memory).unwrap(),
+            self.cpu.step(self.memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         expected.ip = self.offset.wrapping_add(1);
@@ -166,7 +166,7 @@ impl Fixture {
         let original_memory = self.memory.clone();
         let result = self
             .cpu
-            .step(&mut self.memory)
+            .step(self.memory.as_mut_slice())
             .expect("a rejected protected-mode CALL must report a guest fault");
         assert!(
             matches!(result, CpuStepResult::Fault { fault, restart_ip, .. }
@@ -340,7 +340,7 @@ fn protected_far_call_indirect_truncated_pointer_is_a_host_error_without_stack_c
         let original_memory = f.memory.clone();
         assert!(
             matches!(
-                f.cpu.step(&mut f.memory),
+                f.cpu.step(f.memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ),
             "available={available}: incomplete pointer must report a host memory error"

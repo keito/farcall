@@ -204,7 +204,7 @@ impl Fixture {
     fn run(&mut self) {
         assert!(
             matches!(
-                self.cpu.step(&mut self.memory).unwrap(),
+                self.cpu.step(self.memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ),
             "{:?}, {:?}: expected successful RETF or destination instruction",
@@ -262,7 +262,7 @@ impl Fixture {
         let memory = self.memory.clone();
         let result = self
             .cpu
-            .step(&mut self.memory)
+            .step(self.memory.as_mut_slice())
             .expect("guest faults must not become host errors");
         assert!(
             matches!(result, CpuStepResult::Fault { fault, restart_ip, .. }
@@ -413,7 +413,7 @@ fn outer_retf_truncated_frames_are_host_errors_without_partial_state_changes() {
             let memory = f.memory.clone();
             assert!(
                 matches!(
-                    f.cpu.step(&mut f.memory),
+                    f.cpu.step(f.memory.as_mut_slice()),
                     Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
                 ),
                 "{:?}, available={available}: expected host bounds error",

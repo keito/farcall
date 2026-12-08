@@ -59,7 +59,7 @@ fn ds_es_type_privilege_and_presence_checks_cover_all_access_bytes() {
                     0x1E | 0x1F => true, // Readable conforming code.
                     _ => false,          // System descriptors and execute-only code.
                 };
-                let result = cpu.validate_ds_es_load(&memory, selector);
+                let result = cpu.validate_ds_es_load(memory.as_slice(), selector);
                 if !allowed {
                     assert!(
                         matches!(
@@ -92,7 +92,10 @@ fn ds_es_null_selectors_are_accepted_at_every_cpl_without_memory_access() {
     for cpl in 0..=3 {
         cpu.cpl = cpl;
         for selector in 0..=3 {
-            assert!(matches!(cpu.validate_ds_es_load(&[], selector), Ok(None)));
+            assert!(matches!(
+                cpu.validate_ds_es_load(&[][..], selector),
+                Ok(None)
+            ));
         }
     }
 }
@@ -104,7 +107,7 @@ fn ds_es_table_limit_fault_preserves_the_selector_index_and_clears_rpl() {
     cpu.gdtr.limit = 0;
     for selector in [0x0008u16, 0x000B, 0x0010, 0xFFFB] {
         assert!(
-            matches!(cpu.validate_ds_es_load(&[], selector),
+            matches!(cpu.validate_ds_es_load(&[][..], selector),
                 Err(CpuError::Fault(CpuFault::GeneralProtection(code))) if code == selector & 0xFFFC),
             "selector={selector:04X}: table bounds win before physical-address or host-memory checks"
         );
@@ -120,7 +123,7 @@ fn ds_es_truncated_descriptor_remains_a_host_memory_error() {
         for selector in 0x0008..=0x000B {
             assert!(
                 matches!(
-                    cpu.validate_ds_es_load(&memory, selector),
+                    cpu.validate_ds_es_load(memory.as_slice(), selector),
                     Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
                 ),
                 "available={available}, selector={selector:04X}: host errors must not become guest faults"

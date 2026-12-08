@@ -166,8 +166,13 @@ fn same_level_interrupt_validates_all_frame_backing_memory_before_writing() {
         memory.resize(0x18000 + available, 0xCC);
         let before = CpuSnapshot::new(&cpu);
         let original_memory = memory.clone();
-        let result =
-            cpu.enter_protected_mode_interrupt(&mut memory, VECTOR, 0x4567, false, error_code);
+        let result = cpu.enter_protected_mode_interrupt(
+            memory.as_mut_slice(),
+            VECTOR,
+            0x4567,
+            false,
+            error_code,
+        );
         assert!(
             matches!(result, Err(CpuError::MemoryError(_))),
             "frame_size={frame_size}: expected a host memory error, got {result:?}"
@@ -273,7 +278,11 @@ fn protected_fault_entry_bypasses_gate_dpl_and_preserves_state_on_validation_fai
     cpu.gdtr.limit = 0xFFFF;
     let before = CpuSnapshot::new(&cpu);
     let original_memory = memory.clone();
-    let result = cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), 0x4567);
+    let result = cpu.enter_fault(
+        memory.as_mut_slice(),
+        CpuFault::GeneralProtection(0),
+        0x4567,
+    );
     assert!(matches!(
         result,
         Err(CpuError::Fault(CpuFault::SegmentNotPresent(0x006A)))

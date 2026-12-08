@@ -365,7 +365,7 @@ fn mov_al_moffs_uses_cached_bases_with_default_ds_and_every_segment_override() {
         cpu.flags = 0x0FD7;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 

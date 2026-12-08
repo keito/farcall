@@ -317,7 +317,7 @@ fn failed_cs_access_does_not_leave_an_override_on_the_next_instruction() {
     memory[0x0200] = 0x19;
     let original = memory.clone();
     assert!(matches!(
-        cpu.step(&mut memory),
+        cpu.step(memory.as_mut_slice()),
         Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
     ));
     assert_eq!(cpu.ax, 0xA55A);

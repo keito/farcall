@@ -129,7 +129,7 @@ fn check_successful_load(destination: SegmentReg, memory_source: bool) {
                 expected_memory[access_address] = access | 1;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -154,7 +154,7 @@ fn check_successful_load(destination: SegmentReg, memory_source: bool) {
                     memory[access_address] = access;
                     cpu.ip = 0x0100;
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         CpuStepResult::Continue
                     ));
                     assert!(
@@ -183,7 +183,7 @@ fn protected_mov_ds_ax_updates_the_descriptor_above_one_mib_without_aliasing() {
     expected_memory[0x10006D] = 0x93;
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(
@@ -228,7 +228,7 @@ fn protected_mov_ds_es_with_accessed_already_set_preserves_descriptor_memory() {
                 (0x006B, Some((0x50000, 0x1234, 0xF3)));
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -253,7 +253,7 @@ fn protected_mov_ds_es_null_selectors_do_not_write_descriptor_memory() {
                 expected_segments[destination_index(destination)] = (selector, None);
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -287,7 +287,7 @@ fn protected_mov_ds_es_rejected_loads_do_not_set_accessed_or_replace_the_cache()
                 let saved_registers = registers(&cpu);
                 let saved_segments = segments(&cpu);
 
-                assert!(matches!(cpu.step(&mut memory).unwrap(),
+                assert!(matches!(cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault { fault, restart_ip: 0x0100 } if fault.vector() == vector));
 
                 assert_eq!(cpu.ip, 0x0100, "restart at the prefix for memory sources");

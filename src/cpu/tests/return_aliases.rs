@@ -104,7 +104,9 @@ fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
             memory[0x30000 + usize::from(sp.wrapping_add(1))] = 0x24;
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("near return should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("near return should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(
@@ -143,7 +145,7 @@ fn i8088_c1_does_not_fetch_a_modrm_or_immediate_byte() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 

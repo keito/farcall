@@ -233,7 +233,7 @@ fn cmp_38_and_39_read_exact_operand_width_and_leave_state_intact_on_missing_byte
         let original_memory = memory.clone();
         let original_registers = registers(&cpu);
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         if succeeds {
             assert!(matches!(result.unwrap(), CpuStepResult::Continue));

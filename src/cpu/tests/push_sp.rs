@@ -73,7 +73,9 @@ fn check_push_sp(
             let address = 0x30000 + usize::from(expected_sp);
             expected_memory[address..address + 2].copy_from_slice(&stack_bytes);
 
-            let result = cpu.step(&mut memory).expect("PUSH SP should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("PUSH SP should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.sp, expected_sp);

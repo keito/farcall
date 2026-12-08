@@ -109,7 +109,7 @@ fn check_81_register_cases(extension: u8, cases: &[WordCase]) {
                 let mut memory = instruction;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -216,7 +216,7 @@ fn group_81_memory_forms_decode_displacements_before_immediates_and_honor_segmen
                 }
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -249,7 +249,7 @@ fn group_81_fetches_both_immediate_bytes_across_ip_wrap() {
         expected.ax = 0x1336;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -295,7 +295,7 @@ fn add_83_sign_extends_the_byte_and_updates_the_full_word_register_and_flags() {
                 let mut memory = instruction;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -356,7 +356,7 @@ fn add_83_updates_both_memory_bytes_and_fetches_the_immediate_after_displacement
             expected_memory[address..address + 2].copy_from_slice(&result.to_le_bytes());
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 

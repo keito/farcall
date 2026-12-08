@@ -168,7 +168,7 @@ fn i286_rep_outsw_counts_words_and_restarts_until_the_last_transfer() {
                     let saved = registers(&cpu);
                     let flags = cpu.flags;
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         CpuStepResult::Continue
                     ));
                     assert_eq!(
@@ -204,7 +204,7 @@ fn i286_outsw_rejects_ffff_source_before_reading_unless_rep_count_is_zero() {
             let original_memory = memory.clone();
             let saved = registers(&cpu);
 
-            let result = cpu.step(&mut memory).unwrap();
+            let result = cpu.step(memory.as_mut_slice()).unwrap();
 
             if repeated && count == 0 {
                 assert!(matches!(result, CpuStepResult::Continue));
@@ -242,7 +242,7 @@ fn i286_rep_outsw_fault_after_one_word_preserves_completed_progress() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             ..
@@ -269,7 +269,7 @@ fn i286_outsw_truncated_source_returns_memory_error_without_consuming_a_word() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -343,7 +343,7 @@ fn i8088_6f_alias_and_canonical_7f_on_both_models_are_jg() {
                     let original_memory = memory.clone();
 
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         CpuStepResult::Continue
                     ));
 
@@ -370,7 +370,7 @@ fn i8088_6f_alias_reads_one_displacement_without_accessing_ds_si() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 

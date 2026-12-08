@@ -155,7 +155,7 @@ fn check_register_case(
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -265,7 +265,7 @@ fn check_memory_cases(opcode: u8) {
                         let original_memory = memory.clone();
 
                         assert!(matches!(
-                            cpu.step(&mut memory).unwrap(),
+                            cpu.step(memory.as_mut_slice()).unwrap(),
                             CpuStepResult::Continue
                         ));
 
@@ -310,7 +310,7 @@ fn i286_immediate_imul_consumes_only_its_encoded_bytes() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -343,7 +343,7 @@ fn i286_immediate_imul_reports_bad_source_memory_without_changing_destination() 
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ));
 
@@ -422,7 +422,7 @@ fn check_jump(is_286: bool, opcode: u8) {
             };
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -457,7 +457,7 @@ fn i8088_imul_aliases_consume_only_a_jump_displacement() {
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 

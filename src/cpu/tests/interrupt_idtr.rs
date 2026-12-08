@@ -82,7 +82,7 @@ fn check_entry(
     expected_memory[0x307FA..0x30800]
         .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, flags_low, flags_high]);
 
-    cpu.enter_interrupt(&mut memory, vector, cpu.ip, software)
+    cpu.enter_interrupt(memory.as_mut_slice(), vector, cpu.ip, software)
         .unwrap();
 
     assert_eq!(
@@ -223,7 +223,7 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             // CPU decoding reports an interrupt event; Machine normally calls
             // enter_interrupt to deliver it. Do both explicitly in this test.
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Interrupt { vector: 0x60, .. }
             ));
             assert_eq!(
@@ -233,7 +233,7 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
             assert_eq!(cpu.flags, flags);
             assert!(memory == expected_memory, "decoding does not push a frame");
 
-            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, true)
+            cpu.enter_interrupt(memory.as_mut_slice(), 0x60, cpu.ip, true)
                 .unwrap();
             let [flags_low, flags_high] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800]
@@ -304,12 +304,12 @@ fn i286_int_int3_and_into_deliver_through_the_relocated_table() {
         let mut expected_memory = memory.clone();
 
         assert!(
-            matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Interrupt { vector: v, .. } if v == vector)
+            matches!(cpu.step(memory.as_mut_slice()).unwrap(), CpuStepResult::Interrupt { vector: v, .. } if v == vector)
         );
         assert_eq!(cpu.ip, return_ip);
         assert_eq!(cpu.sp, 0x0800);
         assert!(memory == expected_memory);
-        cpu.enter_interrupt(&mut memory, vector, cpu.ip, true)
+        cpu.enter_interrupt(memory.as_mut_slice(), vector, cpu.ip, true)
             .unwrap();
         let [ip_low, ip_high] = return_ip.to_le_bytes();
         expected_memory[0x307FA..0x30800]
@@ -341,7 +341,8 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
     let saved_system = system_registers(&cpu);
     let mut expected_memory = memory.clone();
 
-    let CpuStepResult::Fault { fault, restart_ip } = cpu.step(&mut memory).unwrap() else {
+    let CpuStepResult::Fault { fault, restart_ip } = cpu.step(memory.as_mut_slice()).unwrap()
+    else {
         panic!("expected an undefined-opcode fault")
     };
     assert!(matches!(fault, CpuFault::UndefinedOpcode));
@@ -352,7 +353,8 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
     );
     assert_eq!(cpu.flags, 0x0ED7);
     assert!(memory == expected_memory);
-    cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
+    cpu.enter_fault(memory.as_mut_slice(), fault, restart_ip)
+        .unwrap();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0E]);
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
@@ -384,7 +386,7 @@ fn i286_truncated_relocated_vectors_report_host_memory_errors() {
         memory.truncate(0x20180 + available);
 
         assert!(matches!(
-            cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, false),
+            cpu.enter_interrupt(memory.as_mut_slice(), 0x60, cpu.ip, false),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
         // Host RAM failures impose no atomic rollback or partial-frame contract.
@@ -424,7 +426,7 @@ fn check_limit_entry(
     let [lo, hi] = saved_ip.to_le_bytes();
     expected_memory[0x307FA..0x30800].copy_from_slice(&[lo, hi, 0x00, 0x10, 0xD7, 0x0F]);
 
-    cpu.enter_interrupt(&mut memory, vector, restart_ip, software)
+    cpu.enter_interrupt(memory.as_mut_slice(), vector, restart_ip, software)
         .unwrap();
 
     let handler = if fault || vector == 8 {
@@ -496,7 +498,7 @@ fn idtr_limit_fault_does_not_read_the_rejected_vector_from_host_memory() {
     memory[0x40020..0x40024].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
     memory.truncate(0x40024); // Stack and #8 fit; requested vector FFh does not.
 
-    cpu.enter_interrupt(&mut memory, 0xFF, 0x1234, true)
+    cpu.enter_interrupt(memory.as_mut_slice(), 0xFF, 0x1234, true)
         .unwrap();
 
     assert_eq!(
@@ -521,7 +523,7 @@ fn idtr_limit_8088_ignores_limit_and_saves_normal_return_ip() {
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[0xCD, 0xAB, 0x00, 0x10, 0xD7, 0xFF]);
 
-            cpu.enter_interrupt(&mut memory, vector, 0x1234, true)
+            cpu.enter_interrupt(memory.as_mut_slice(), vector, 0x1234, true)
                 .unwrap();
 
             assert_eq!(
@@ -566,13 +568,13 @@ fn idtr_limit_software_int_fault_restarts_at_first_prefix_at_segment_end() {
                 let CpuStepResult::Interrupt {
                     vector: actual,
                     restart_ip,
-                } = cpu.step(&mut memory).unwrap()
+                } = cpu.step(memory.as_mut_slice()).unwrap()
                 else {
                     panic!("expected INT event")
                 };
                 assert_eq!((actual, restart_ip), (vector, start_ip));
                 assert_eq!((cpu.ip, cpu.sp), (after_int, 0x0800));
-                cpu.enter_interrupt(&mut memory, actual, restart_ip, true)
+                cpu.enter_interrupt(memory.as_mut_slice(), actual, restart_ip, true)
                     .unwrap();
                 assert_eq!(
                     (cpu.segment_reg(SegmentReg::Cs), cpu.ip),
@@ -621,11 +623,13 @@ fn idtr_limit_lidt_int_exception_8_iret_retries_after_handler_repairs_limit() {
     ] {
         assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x1000, 0x0106));
         assert_eq!(cpu.idtr.limit, expected_limit);
-        let CpuStepResult::Interrupt { vector, restart_ip } = cpu.step(&mut memory).unwrap() else {
+        let CpuStepResult::Interrupt { vector, restart_ip } =
+            cpu.step(memory.as_mut_slice()).unwrap()
+        else {
             panic!("expected INT 60h")
         };
         assert_eq!((vector, restart_ip, cpu.ip), (0x60, 0x0106, 0x010A));
-        cpu.enter_interrupt(&mut memory, vector, restart_ip, true)
+        cpu.enter_interrupt(memory.as_mut_slice(), vector, restart_ip, true)
             .unwrap();
         assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), handler);
         assert_eq!(cpu.sp, 0x07FA);

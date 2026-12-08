@@ -1,10 +1,12 @@
+use crate::memory::Memory;
+
 use super::{Cpu, CpuError, CpuStepResult, InstructionContext};
 
 impl Cpu {
     pub(crate) fn execute_8088(
         &mut self,
         opcode: u8,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         // Canonicalize opcode aliases

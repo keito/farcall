@@ -38,7 +38,7 @@ fn neg_word_updates_every_register_and_all_arithmetic_flags() {
                 let mut memory = instruction;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -92,7 +92,7 @@ fn neg_word_memory_uses_default_and_overridden_segments_and_writes_only_two_byte
             expected_memory[base + offset..base + offset + 2].copy_from_slice(&[0xFF, 0xFF]);
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -120,7 +120,7 @@ fn neg_word_reads_and_writes_across_the_twenty_bit_bus_boundary() {
     expected_memory[0] = 0xFF;
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 
@@ -148,7 +148,7 @@ fn neg_word_fetches_prefix_opcode_mod_rm_and_displacement_across_ip_wrap() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -172,7 +172,7 @@ fn neg_word_memory_errors_preserve_registers_flags_and_memory() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

@@ -125,7 +125,7 @@ fn i286_mov_cs_ud_frame_and_iret_preserve_the_prefixed_instruction_start() {
             let [fl, fh] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800].copy_from_slice(&[lo, hi, 0x00, 0x10, fl, fh]);
 
-            cpu.enter_fault(&mut memory, CpuFault::UndefinedOpcode, restart_ip)
+            cpu.enter_fault(memory.as_mut_slice(), CpuFault::UndefinedOpcode, restart_ip)
                 .unwrap();
 
             assert_eq!(
@@ -139,7 +139,7 @@ fn i286_mov_cs_ud_frame_and_iret_preserve_the_prefixed_instruction_start() {
             );
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(
@@ -165,7 +165,7 @@ fn i286_mov_from_cs_to_a_register_remains_valid() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 

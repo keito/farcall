@@ -480,10 +480,10 @@ fn int_cd_entry_wraps_each_saved_stack_word() {
             expected[address] = byte;
         }
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Interrupt { vector: 0x60, .. }
         ));
-        cpu.enter_interrupt(&mut memory, 0x60, cpu.ip, true)
+        cpu.enter_interrupt(memory.as_mut_slice(), 0x60, cpu.ip, true)
             .unwrap();
         assert_eq!(
             (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),

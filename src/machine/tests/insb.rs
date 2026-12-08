@@ -309,7 +309,7 @@ fn insb_opcode_retains_8088_jl_alias_and_canonical_jl_on_both_models() {
                     memory[usize::from(ip.wrapping_add(1))] = displacement;
                     let original_memory = memory.clone();
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         crate::cpu::CpuStepResult::Continue
                     ));
                     assert_eq!(cpu.ip, if taken { target } else { next_ip });

@@ -50,7 +50,7 @@ fn check_allowed(
     expected.ip = next_ip;
     let original_memory = memory.clone();
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .expect("permitted I/O must report its event");
     let correct_event = match expected_event {
         Event::Read8 => {
@@ -96,7 +96,7 @@ fn scalar_io_denied_by_iopl_raises_gp_zero_without_emitting_an_event() {
                     let before = CpuSnapshot::new(&cpu);
                     let original_memory = memory.clone();
                     assert!(
-                        matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Fault {
+                        matches!(cpu.step(memory.as_mut_slice()).unwrap(), CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0), restart_ip
                     } if restart_ip == ip),
                         "CPL={cpl}, IOPL={iopl}, instruction={instruction:02X?}: expected #GP(0)"

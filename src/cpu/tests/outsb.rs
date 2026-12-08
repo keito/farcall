@@ -202,7 +202,7 @@ fn i286_outsb_inaccessible_source_reports_memory_error_without_advancing_si() {
         let flags = cpu.flags;
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -228,7 +228,7 @@ fn i286_two_unprefixed_outsb_instructions_emit_two_successive_bytes() {
         check_output(&mut cpu, &mut memory, 0xB2, final_si, 0x0102);
         let saved_registers = registers(&cpu);
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(
@@ -283,7 +283,7 @@ fn i286_rep_outsb_emits_one_byte_per_step_and_finishes_after_the_last_transfer()
 
                     if count == 0 {
                         assert!(matches!(
-                            cpu.step(&mut memory).unwrap(),
+                            cpu.step(memory.as_mut_slice()).unwrap(),
                             CpuStepResult::Continue
                         ));
                         assert_eq!(cpu.ip, next_ip);
@@ -294,7 +294,7 @@ fn i286_rep_outsb_emits_one_byte_per_step_and_finishes_after_the_last_transfer()
                         // Bounded execution: exactly CX output events, never a
                         // loop that could hide an incorrect restart/countdown.
                         for index in 0..usize::from(count) {
-                            let result = cpu.step(&mut memory).unwrap();
+                            let result = cpu.step(memory.as_mut_slice()).unwrap();
                             assert!(
                                 matches!(result, CpuStepResult::PortWrite8 { port: 0x1234, value }
                                 if value == bytes[index]),
@@ -317,7 +317,7 @@ fn i286_rep_outsb_emits_one_byte_per_step_and_finishes_after_the_last_transfer()
                     // Last transfer must finish the instruction immediately:
                     // the next call executes NOP, not an extra zero-count step.
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         CpuStepResult::Continue
                     ));
                     assert_eq!(cpu.ip, next_ip + 1);
@@ -388,7 +388,7 @@ fn check_jle(is_286: bool, opcode: u8) {
                 let flags = cpu.flags;
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -423,7 +423,7 @@ fn i8088_6e_alias_reads_one_displacement_and_never_reads_ds_si() {
     // The displacement is the last byte; neither a source read at DS:SI nor
     // decoding 80h as ModR/M can succeed with this RAM slice.
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 

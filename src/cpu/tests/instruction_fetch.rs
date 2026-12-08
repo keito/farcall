@@ -30,7 +30,8 @@ fn i286_byte_fetch_accepts_ffff_then_rejects_another_fetch_before_reading_memory
     let before = (cpu.ax, cpu.cx, cpu.sp, cpu.flags);
 
     assert_eq!(
-        cpu.fetch_next_byte_and_advance_ip(memory.as_slice()).unwrap(),
+        cpu.fetch_next_byte_and_advance_ip(memory.as_slice())
+            .unwrap(),
         0xB0
     );
     assert_eq!(cpu.ip, 0);
@@ -81,7 +82,7 @@ fn i8088_fetch_wraps_for_prefixes_modrm_displacements_and_immediates() {
         let before = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -107,7 +108,7 @@ fn i286_instructions_can_consume_the_last_byte_of_the_segment() {
         let before = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -129,7 +130,7 @@ fn fetch_wrap_state_is_reset_after_a_jump_ending_at_ffff() {
         // reject the next instruction's first byte on the second step.
         for _ in 0..2 {
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(cpu.ip, 0xFFFE);
@@ -152,14 +153,14 @@ fn fetch_wrap_state_is_reset_after_ret_at_ffff() {
         let before = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!((cpu.ip, cpu.sp), (0x0100, 0x0802));
         assert_eq!(cpu.instruction_bytes, [0xC3]);
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!((cpu.ip, cpu.sp), (0x0101, 0x0802));
@@ -189,7 +190,7 @@ fn i286_fetch_fault_events_restart_at_the_first_prefix_without_pushing_a_frame()
         let original_memory = memory.clone();
 
         let result = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .expect("fetch faults must reach the guest");
 
         assert!(
@@ -219,7 +220,7 @@ fn instruction_fetch_backing_memory_errors_are_not_converted_to_exception_13() {
         let mut memory = input.to_vec();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

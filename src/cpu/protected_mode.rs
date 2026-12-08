@@ -1,6 +1,6 @@
 use crate::{
     cpu::{CpuError, CpuFault, MemoryAccess, SegmentState},
-    memory::{Memory, read_buffer, read_byte, write_byte},
+    memory::{Memory, read_buffer},
 };
 
 use super::Cpu;
@@ -227,7 +227,7 @@ impl Cpu {
 
     pub(crate) fn validate_iret_cs_load(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -261,7 +261,7 @@ impl Cpu {
 
     pub(crate) fn validate_ds_es_load(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
@@ -292,7 +292,7 @@ impl Cpu {
 
     pub(crate) fn validate_ss_load(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -326,7 +326,7 @@ impl Cpu {
 
     pub(crate) fn validate_ss_load_for_tss(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -370,7 +370,7 @@ impl Cpu {
 
     pub(crate) fn validate_ldt_load(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         if (selector & 0x4) != 0 {
@@ -396,7 +396,7 @@ impl Cpu {
 
     pub(crate) fn validate_tss_return(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         if selector & 0x4 != 0 {
@@ -425,7 +425,7 @@ impl Cpu {
 
     pub(crate) fn validate_tss_load(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         if (selector & 0x4) != 0 {
@@ -451,7 +451,7 @@ impl Cpu {
 
     pub(crate) fn mark_descriptor_accessed(
         &self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<(), CpuError> {
         // Set accessed bit in the in-memory copy of the descriptor
@@ -465,25 +465,25 @@ impl Cpu {
             self.gdtr.base
         };
         let rights_byte_addr = self.physical_address(base + (selector as u32 & 0xFFF8) + 5);
-        let rights_byte = read_byte(memory, rights_byte_addr)?;
-        write_byte(memory, rights_byte_addr, rights_byte | 0x01)?;
+        let rights_byte = memory.read_byte(rights_byte_addr)?;
+        memory.write_byte(rights_byte_addr, rights_byte | 0x01)?;
         Ok(())
     }
 
     pub(crate) fn mark_tss(
         &self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
         busy: bool,
     ) -> Result<(), CpuError> {
         let address = self.gdtr.base + u32::from(selector & 0xFFF8) + 5;
-        let orig_byte = read_byte(memory, self.physical_address(address))?;
+        let orig_byte = memory.read_byte(self.physical_address(address))?;
         let busy = if busy {
             orig_byte | 0x02
         } else {
             orig_byte & !0x02
         };
-        write_byte(memory, self.physical_address(address), busy)?;
+        memory.write_byte(self.physical_address(address), busy)?;
         Ok(())
     }
 
@@ -514,7 +514,7 @@ impl Cpu {
 
     pub(crate) fn read_idt_descriptor_bytes(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         vector: u8,
     ) -> Result<[u8; 8], CpuError> {
         let offset = vector as u16 * 8;
@@ -533,7 +533,7 @@ impl Cpu {
 
     pub(crate) fn validate_interrupt_gate(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         vector: u8,
         is_software_interrupt: bool,
     ) -> Result<InterruptGateDescriptor, CpuError> {
@@ -563,7 +563,7 @@ impl Cpu {
 
     pub(super) fn validate_gate_code_segment(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(dest_descriptor) = self.lookup_segment_descriptor(memory, selector)? else {

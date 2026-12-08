@@ -83,7 +83,7 @@ impl Fixture {
         let memory = self.memory.clone();
         let CpuStepResult::Fault { fault, restart_ip } = self
             .cpu
-            .step(&mut self.memory)
+            .step(self.memory.as_mut_slice())
             .expect("expected a guest fault")
         else {
             panic!(
@@ -113,7 +113,7 @@ impl Fixture {
 
     fn assert_success(&mut self, expected: CpuSnapshot, memory: Vec<u8>) {
         assert!(matches!(
-            self.cpu.step(&mut self.memory).unwrap(),
+            self.cpu.step(self.memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(CpuSnapshot::new(&self.cpu), expected);

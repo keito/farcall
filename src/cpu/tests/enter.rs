@@ -158,7 +158,7 @@ fn i286_enter_zero_reports_a_truncated_stack_word_without_partial_writes() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -583,7 +583,7 @@ fn i286_enter_reports_truncated_display_source_words_as_memory_errors() {
         expected_memory[0x0100..0x0102].copy_from_slice(&[0x02, 0x02]);
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

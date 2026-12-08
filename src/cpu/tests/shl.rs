@@ -258,7 +258,7 @@ fn missing_memory_operand_reports_an_error_without_changing_flags_or_registers()
     let mut memory = instruction;
 
     assert!(matches!(
-        cpu.step(&mut memory),
+        cpu.step(memory.as_mut_slice()),
         Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
     ));
 

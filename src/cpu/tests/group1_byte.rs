@@ -35,7 +35,7 @@ fn check_cases_with_initial_flags(extension: u8, cases: &[Case], initial_flags: 
             let original_memory = memory;
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(
@@ -161,7 +161,7 @@ fn every_implemented_operation_handles_all_eight_byte_registers() {
             let original_memory = memory;
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(
@@ -204,7 +204,7 @@ fn immediate_follows_displacement_and_memory_uses_segments_and_wrapping() {
             expected_memory[address] = expected;
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
             assert_eq!(registers(&cpu), original_registers);
@@ -235,7 +235,7 @@ fn group1_byte_fetches_immediate_across_ip_wrap_using_cs() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(cpu.ip, 1);
@@ -256,7 +256,7 @@ fn invalid_memory_operand_returns_error_without_changing_data_or_flags() {
         let original_memory = memory;
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
         assert_eq!(registers(&cpu), original_registers);
@@ -384,7 +384,7 @@ fn check_carry_destinations(extension: u8) {
             }
 
             let context = format!("/{extension}, incoming CF={incoming}, operand={operand:02X?}");
-            let outcome = cpu.step(&mut memory).expect(&context);
+            let outcome = cpu.step(memory.as_mut_slice()).expect(&context);
             assert!(matches!(outcome, CpuStepResult::Continue), "{context}");
             assert_eq!(registers(&cpu), expected_registers, "{context}");
             assert_eq!(cpu.ip, 0x0102 + operand.len() as u16, "{context}");
@@ -418,7 +418,7 @@ fn adc_propagates_carry_from_low_byte_into_high_byte() {
 
     for (expected_ax, flags, next_ip) in [(0x0000, 0x0055, 3), (0x0100, 0x0000, 6)] {
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         expected_registers.ax = expected_ax;
@@ -440,7 +440,7 @@ fn sbb_propagates_borrow_from_low_byte_into_high_byte() {
 
     for (expected_ax, flags, next_ip) in [(0x01FF, 0x0095, 3), (0x00FF, 0x0044, 6)] {
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         expected_registers.ax = expected_ax;

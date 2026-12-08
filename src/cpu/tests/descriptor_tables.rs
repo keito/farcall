@@ -309,7 +309,7 @@ fn check_instructions_reject_all_register_operands_with_restartable_ud(table: Ta
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::UndefinedOpcode,
                         restart_ip: 0x0100
@@ -345,7 +345,7 @@ fn check_instructions_truncated_operands_report_host_memory_errors(table: Table)
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ));
 
@@ -466,7 +466,8 @@ fn check_instructions_register_operand_ud_entry_and_iret_preserve_the_restart_ad
         memory[0x50400] = 0xCF; // IRET.
         let mut expected_memory = memory.clone();
 
-        let CpuStepResult::Fault { fault, restart_ip } = cpu.step(&mut memory).unwrap() else {
+        let CpuStepResult::Fault { fault, restart_ip } = cpu.step(memory.as_mut_slice()).unwrap()
+        else {
             panic!("expected an undefined-opcode fault")
         };
         assert!(matches!(fault, CpuFault::UndefinedOpcode));
@@ -476,7 +477,8 @@ fn check_instructions_register_operand_ud_entry_and_iret_preserve_the_restart_ad
         assert_eq!([Table::Gdt.get(&cpu), Table::Idt.get(&cpu)], tables);
         assert!(memory == expected_memory);
 
-        cpu.enter_fault(&mut memory, fault, restart_ip).unwrap();
+        cpu.enter_fault(memory.as_mut_slice(), fault, restart_ip)
+            .unwrap();
         // Real-mode exception frame is IP, CS, FLAGS, with no error word.
         expected_memory[0x307FA..0x30800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0F]);
         assert_eq!(

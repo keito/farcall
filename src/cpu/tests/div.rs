@@ -30,7 +30,7 @@ fn div_word_uses_the_full_unsigned_dividend_and_returns_quotient_and_remainder()
             let mut memory = [0xF7, 0xF3]; // DIV BX; no immediate follows.
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -70,7 +70,7 @@ fn div_word_register_sources_include_ax_and_preserve_unrelated_registers() {
         let original_memory = memory;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -102,7 +102,7 @@ fn div_word_zero_divisor_and_oversized_quotient_report_interrupt_zero() {
             let mut memory = [0xF7, 0xF3];
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Fault {
                     fault: CpuFault::DivideError,
                     ..
@@ -136,7 +136,7 @@ fn div_dx_reports_zero_divisor_or_overflow_instead_of_using_a_modified_dx() {
 
         // With nonzero DX, (DX * 65536 + AX) / DX is at least 65536.
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Fault {
                 fault: CpuFault::DivideError,
                 ..
@@ -176,7 +176,7 @@ fn div_word_reads_segmented_memory_with_displacements_and_bus_wrapping() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -209,7 +209,7 @@ fn div_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -234,7 +234,7 @@ fn div_word_missing_memory_is_a_memory_error_not_a_divide_error() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -273,7 +273,7 @@ fn idiv_byte_signed_quotients_remainders_and_8086_boundaries() {
             let mut memory = [0xF6, 0xFB]; // IDIV BL.
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -316,7 +316,7 @@ fn idiv_word_signed_quotients_remainders_and_8086_boundaries() {
             let mut memory = [0xF7, 0xFB]; // IDIV BX.
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -365,7 +365,7 @@ fn idiv_zero_divisors_and_signed_overflow_report_interrupt_zero_without_panickin
 
             assert!(
                 matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::DivideError,
                         ..
@@ -406,7 +406,7 @@ fn idiv_reads_overlapping_source_registers_before_writing_results() {
         let mut memory = [opcode, mod_rm];
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -449,7 +449,7 @@ fn idiv_memory_operands_use_the_right_width_segment_and_wrapping() {
             let original = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -516,7 +516,7 @@ fn check_idiv_quotient_limit(
                 memory[0x10000 + usize::from(start_ip.wrapping_add(i as u16))] = *byte;
             }
             let original_memory = memory.clone();
-            let result = cpu.step(&mut memory).unwrap();
+            let result = cpu.step(memory.as_mut_slice()).unwrap();
             let context = format!(
                 "286={is_286}, opcode={opcode:02X}, {dividend} / {divisor}, IP={start_ip:04X}"
             );

@@ -44,7 +44,7 @@ fn a0_reads_one_byte_from_ds_preserving_ah_flags_and_other_registers() {
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -85,7 +85,7 @@ fn i286_accumulator_word_accesses_above_one_mib_do_not_alias_low_memory() {
         }
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(registers(&cpu), expected_registers);
@@ -105,7 +105,7 @@ fn i286_word_store_checks_all_extended_destination_bytes_before_writing() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory),
+        cpu.step(memory.as_mut_slice()),
         Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
     ));
     assert_eq!(registers(&cpu), original_registers);
@@ -135,7 +135,7 @@ fn a0_fetches_both_offset_bytes_across_ip_wrap() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -157,7 +157,7 @@ fn a0_accepts_the_last_available_byte_and_reports_missing_operands() {
         memory[0x0100..0x0103].copy_from_slice(&[0xA0, low, high]);
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         if offset == 0x01FF {
             assert!(matches!(result.unwrap(), CpuStepResult::Continue));
@@ -199,7 +199,7 @@ fn accumulator_stores_use_ds_and_preserve_registers_and_flags() {
                 }
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -238,7 +238,7 @@ fn accumulator_stores_fetch_word_offsets_across_ip_wrap() {
             }
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -274,7 +274,7 @@ fn accumulator_stores_wrap_at_the_twenty_bit_bus_boundary() {
             }
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -300,7 +300,7 @@ fn a2_can_write_the_last_available_byte_without_accessing_a_second_byte() {
     expected_memory[0x01FF] = 0x5A;
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 
@@ -322,7 +322,7 @@ fn accumulator_store_bounds_errors_preserve_memory_registers_and_flags() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -354,7 +354,7 @@ fn c7_writes_every_word_register_and_preserves_flags_and_memory() {
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -395,7 +395,7 @@ fn c7_memory_consumes_displacement_before_immediate_and_uses_ds_or_ss() {
             expected_memory[physical + 1] = 0xAB;
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -435,7 +435,7 @@ fn c7_fetches_mod_rm_displacement_and_immediate_across_ip_wrap_using_cs() {
         expected_memory[0x11236] = 0xAB;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -463,7 +463,7 @@ fn c7_memory_destination_wraps_at_the_twenty_bit_bus_boundary() {
         expected_memory[high_address] = 0x12;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -487,7 +487,7 @@ fn c7_rejects_nonzero_opcode_extensions_without_writing() {
             let original_memory = memory.clone();
 
             assert!(
-                matches!(cpu.step(&mut memory), Err(CpuError::UnsupportedRegisterField(_, actual)) if actual == extension)
+                matches!(cpu.step(memory.as_mut_slice()), Err(CpuError::UnsupportedRegisterField(_, actual)) if actual == extension)
             );
 
             assert_eq!(registers(&cpu), original_registers);
@@ -515,7 +515,7 @@ fn c7_wraps_word_offset_with_only_64_kib_of_backing_memory_on_8088() {
     expected_memory[0x0000] = 0x12;
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 
@@ -541,7 +541,7 @@ fn c7_bounds_errors_preserve_registers_flags_and_both_destination_bytes() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -570,7 +570,9 @@ fn c6_writes_each_byte_register_preserving_its_other_half_and_flags() {
             memory[0x0100..0x0103].copy_from_slice(&[0xC6, 0xC0 | destination as u8, 0xE7]);
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("MOV r8, imm8 should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("MOV r8, imm8 should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(
@@ -602,7 +604,9 @@ fn c6_memory_consumes_displacement_before_immediate_and_uses_default_segment() {
             let mut expected_memory = memory.clone();
             expected_memory[physical] = *instruction.last().unwrap();
 
-            let result = cpu.step(&mut memory).expect("MOV m8, imm8 should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("MOV m8, imm8 should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(registers(&cpu), original_registers);
@@ -625,7 +629,7 @@ fn c6_rejects_nonzero_opcode_extensions_without_writing() {
         memory[0x0100..0x0103].copy_from_slice(&[0xC6, 0xC0 | (extension << 3), 0xE7]);
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(
             matches!(
@@ -660,7 +664,7 @@ fn assert_access(mut cpu: Cpu, opcode: u8, operand: &[u8], low: usize, high: usi
     }
 
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .unwrap_or_else(|error| panic!("opcode={opcode:02X}, operand={operand:02X?}: {error}"));
 
     assert!(matches!(result, CpuStepResult::Continue));
@@ -728,7 +732,7 @@ fn assert_bounds_error(opcode: u8) {
         memory[0x0100..0x0102].copy_from_slice(&[opcode, 0x04]);
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(
             matches!(

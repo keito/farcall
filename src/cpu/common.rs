@@ -14,7 +14,7 @@ impl Cpu {
     pub(crate) fn execute_common(
         &mut self,
         opcode: u8,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         context: &InstructionContext,
     ) -> Result<CpuStepResult, CpuError> {
         let InstructionContext {
@@ -1584,7 +1584,7 @@ impl Cpu {
 
     pub(crate) fn load_segment_reg(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         dest_segment: SegmentReg,
         value: u16,
     ) -> Result<(), CpuError> {
@@ -1637,7 +1637,11 @@ impl Cpu {
         Ok(())
     }
 
-    fn pop_segment_reg(&mut self, memory: &mut [u8], dest: SegmentReg) -> Result<(), CpuError> {
+    fn pop_segment_reg(
+        &mut self,
+        memory: &mut (impl Memory + ?Sized),
+        dest: SegmentReg,
+    ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
             self.validate_stack_span(self.sp, 2)?;
         }

@@ -202,7 +202,10 @@ fn check_register_case(
     load_code(&cpu, &mut memory, &code);
     let original = memory.clone();
     assert!(
-        matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Continue),
+        matches!(
+            cpu.step(memory.as_mut_slice()).unwrap(),
+            CpuStepResult::Continue
+        ),
         "{enc:?}"
     );
     assert_eq!(registers(&cpu), expected, "{enc:?}, reg={reg}, rm={rm}");
@@ -334,7 +337,10 @@ fn check_memory_case(
     }
     let next_ip = cpu.ip.wrapping_add(prefixed.len() as u16);
     assert!(
-        matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Continue),
+        matches!(
+            cpu.step(memory.as_mut_slice()).unwrap(),
+            CpuStepResult::Continue
+        ),
         "{enc:?}"
     );
     assert_eq!(
@@ -448,7 +454,7 @@ fn missing_operands_do_not_partially_write_registers_memory_or_flags() {
             let original = memory.clone();
             assert!(
                 matches!(
-                    cpu.step(&mut memory),
+                    cpu.step(memory.as_mut_slice()),
                     Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
                 ),
                 "{enc:?}"

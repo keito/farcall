@@ -48,7 +48,8 @@ fn idt_lookup_reads_relocated_entries_at_exact_inclusive_limits_without_changing
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
         let before = CpuSnapshot::new(&cpu);
         assert_eq!(
-            cpu.read_idt_descriptor_bytes(&memory, vector).unwrap(),
+            cpu.read_idt_descriptor_bytes(memory.as_slice(), vector)
+                .unwrap(),
             DESCRIPTOR
         );
         assert_eq!(CpuSnapshot::new(&cpu), before);
@@ -74,7 +75,7 @@ fn idt_lookup_reports_host_memory_error_when_the_last_valid_entry_byte_is_unback
     let before = CpuSnapshot::new(&cpu);
     let memory = vec![0xCC; 0x10072]; // Entry ends at physical 10072h inclusive.
     assert!(matches!(
-        cpu.read_idt_descriptor_bytes(&memory, 13),
+        cpu.read_idt_descriptor_bytes(memory.as_slice(), 13),
         Err(CpuError::MemoryError(_))
     ));
     assert_eq!(CpuSnapshot::new(&cpu), before);

@@ -47,7 +47,7 @@ fn assert_memory_form(mod_rm: u8, displacement: &[u8], address: u16, word: bool)
         }
 
         let result = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .unwrap_or_else(|error| panic!("opcode={opcode:02X}, ModR/M={mod_rm:02X}: {error}"));
 
         assert!(matches!(result, CpuStepResult::Continue));
@@ -130,7 +130,9 @@ fn register_mode_uses_byte_or_word_register_encoding() {
             let mut memory = [opcode, 0xC0 | rm as u8];
             let original_memory = memory;
 
-            let result = cpu.step(&mut memory).expect("register MOV should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("register MOV should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(registers(&cpu), expected, "opcode={opcode:02X}, r/m={rm}");

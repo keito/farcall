@@ -10,7 +10,7 @@ fn check_halt(mut cpu: Cpu, mut memory: Vec<u8>, next_ip: u16) {
     expected.halted = true;
     let original_memory = memory.clone();
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(
@@ -20,7 +20,7 @@ fn check_halt(mut cpu: Cpu, mut memory: Vec<u8>, next_ip: u16) {
     );
     assert_eq!(memory, original_memory);
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(
@@ -46,7 +46,7 @@ fn hlt_outside_ring_zero_raises_gp_zero_for_every_iopl_and_restarts_before_prefi
                     let before = CpuSnapshot::new(&cpu);
                     let original_memory = memory.clone();
                     assert!(
-                        matches!(cpu.step(&mut memory).unwrap(), CpuStepResult::Fault {
+                        matches!(cpu.step(memory.as_mut_slice()).unwrap(), CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0), restart_ip
                     } if restart_ip == ip),
                         "CPL={cpl}, IOPL={iopl}: HLT must fault without halting"

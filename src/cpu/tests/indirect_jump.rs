@@ -183,7 +183,7 @@ fn far_indirect_jump_rejects_register_operands_without_changing_state() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::UnsupportedRmField(_))
         ));
 
@@ -208,7 +208,7 @@ fn indirect_jumps_reject_truncated_operands_without_loading_a_partial_target() {
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ));
 

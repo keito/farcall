@@ -223,7 +223,7 @@ fn protected_far_jump_installs_the_destination_cs_descriptor_and_fetches_from_it
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -234,7 +234,7 @@ fn protected_far_jump_installs_the_destination_cs_descriptor_and_fetches_from_it
             (0x30003, 0x1234, 0x9B)
         );
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(cpu.ax, 0xBEEF);
@@ -253,7 +253,7 @@ fn protected_far_jump_beyond_the_destination_limit_faults_before_loading_cs() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Fault {
                 fault: CpuFault::GeneralProtection(0),
                 restart_ip: 0x0100
@@ -300,7 +300,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
                 let original_memory = memory.clone();
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -315,7 +315,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
                 assert_eq!(segments(&cpu), expected_segments);
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
                 let mut expected_registers = saved_registers;
@@ -363,7 +363,7 @@ fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state
                 let saved_segments = segments(&cpu);
                 let original_memory = memory.clone();
 
-                let result = cpu.step(&mut memory).expect(
+                let result = cpu.step(memory.as_mut_slice()).expect(
                     "a not-present destination must report a guest exception, not a host error",
                 );
                 assert!(

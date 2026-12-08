@@ -71,7 +71,7 @@ fn check_initial_pushf(mut cpu: Cpu, expected_flags: u16) {
         expected_memory[address..address + 2].copy_from_slice(&expected_flags.to_le_bytes());
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -122,7 +122,7 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
             let mut expected_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -138,7 +138,7 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
             assert!(memory == expected_memory, "POPF leaves memory intact");
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -193,7 +193,7 @@ fn check_iret(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_flags:
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -240,7 +240,7 @@ fn check_guest_probe(mut cpu: Cpu, expected_ax: u16) {
 
     for _ in 0..6 {
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
     }

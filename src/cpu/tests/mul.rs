@@ -28,7 +28,7 @@ fn mul_byte_computes_every_unsigned_product_and_sets_or_clears_cf_of() {
                 let mut memory = [0xF6, 0xE3]; // MUL BL; no immediate bytes exist.
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -64,7 +64,7 @@ fn mul_byte_reads_every_register_before_overwriting_ax() {
         let original_memory = memory;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -104,7 +104,7 @@ fn mul_byte_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -136,7 +136,7 @@ fn mul_byte_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -159,7 +159,7 @@ fn mul_byte_memory_errors_preserve_registers_flags_and_memory() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory),
+        cpu.step(memory.as_mut_slice()),
         Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
     ));
 
@@ -190,7 +190,7 @@ fn mul_word_computes_full_unsigned_product_and_sets_or_clears_cf_of() {
             let mut memory = [0xF7, 0xE3]; // MUL BX; no immediate bytes exist.
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -232,7 +232,7 @@ fn mul_word_reads_every_register_before_overwriting_ax_and_dx() {
         let original_memory = memory;
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -271,7 +271,7 @@ fn mul_word_reads_segmented_memory_and_handles_bus_wrapping_without_writing() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -303,7 +303,7 @@ fn mul_word_fetches_mod_rm_and_displacement_across_ip_wrap_using_cs() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -328,7 +328,7 @@ fn mul_word_memory_errors_preserve_registers_flags_and_memory() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 
@@ -354,7 +354,7 @@ fn imul_byte_computes_every_signed_product_and_sets_or_clears_cf_of() {
                 let mut memory = [0xF6, 0xEB]; // IMUL BL.
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -397,7 +397,7 @@ fn imul_word_signed_products_and_overflow_boundaries() {
             let mut memory = [0xF7, 0xEB]; // IMUL BX.
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 
@@ -428,7 +428,7 @@ fn imul_reads_overlapping_source_registers_before_writing_the_product() {
         let mut memory = [opcode, mod_rm];
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
 
@@ -471,7 +471,7 @@ fn imul_memory_operands_use_the_right_width_segment_and_wrapping() {
             let original = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
 

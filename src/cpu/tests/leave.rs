@@ -101,7 +101,7 @@ fn i286_leave_reports_a_truncated_saved_bp_as_a_memory_error() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

@@ -87,7 +87,7 @@ fn cbw_sign_extends_every_al_value_preserving_flags_and_other_registers() {
                 let mut memory = [0x98];
 
                 assert!(matches!(
-                    cpu.step(&mut memory).unwrap(),
+                    cpu.step(memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Continue
                 ));
 
@@ -129,7 +129,7 @@ fn cbw_fetches_from_cs_and_wraps_ip() {
     let original_memory = memory.clone();
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
 
@@ -171,7 +171,7 @@ fn lea_direct_address_covers_all_destinations_without_reading_memory() {
                 expected_registers[destination] = offset;
 
                 let result = cpu
-                    .step(&mut memory)
+                    .step(memory.as_mut_slice())
                     .expect("LEA r16, [disp16] should succeed");
 
                 assert!(matches!(result, CpuStepResult::Continue));
@@ -221,7 +221,7 @@ fn lea_direct_address_wraps_ip_during_instruction_fetch() {
         let original_memory = memory.clone();
 
         let result = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .expect("LEA instruction fetch should wrap IP");
 
         assert!(matches!(result, CpuStepResult::Continue));
@@ -248,7 +248,7 @@ fn lea_rejects_register_sources_without_changing_registers_flags_or_memory() {
             let mut memory = [0x8D, mod_rm];
             let original_memory = memory;
 
-            let result = cpu.step(&mut memory);
+            let result = cpu.step(memory.as_mut_slice());
 
             assert!(
                 matches!(result, Err(CpuError::UnsupportedModField(0b11))),
@@ -303,7 +303,9 @@ fn mov_to_segment_register_covers_es_ss_ds_and_all_source_registers() {
                 let mut expected_segments = initial_segments;
                 expected_segments[destination] = value;
 
-                let result = cpu.step(&mut memory).expect("MOV Sreg, r16 should succeed");
+                let result = cpu
+                    .step(memory.as_mut_slice())
+                    .expect("MOV Sreg, r16 should succeed");
 
                 assert!(matches!(result, CpuStepResult::Continue));
                 assert_eq!(
@@ -345,7 +347,9 @@ fn mov_ds_ax_copies_the_full_word_without_dereferencing_it() {
         // to copy, not a memory address; only these two instruction bytes exist.
         let mut memory = [0x8E, 0xD8];
 
-        let result = cpu.step(&mut memory).expect("MOV DS, AX should succeed");
+        let result = cpu
+            .step(memory.as_mut_slice())
+            .expect("MOV DS, AX should succeed");
 
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(
@@ -374,7 +378,7 @@ fn mov_to_segment_register_wraps_ip_at_instruction_boundaries() {
         let original_memory = memory.clone();
 
         let result = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .expect("MOV instruction fetch should wrap IP");
 
         assert!(matches!(result, CpuStepResult::Continue));
@@ -416,7 +420,9 @@ fn mov_from_segment_register_covers_all_register_encodings() {
                 let mut expected_registers = initial_registers;
                 expected_registers[destination] = value;
 
-                let result = cpu.step(&mut memory).expect("MOV r16, Sreg should succeed");
+                let result = cpu
+                    .step(memory.as_mut_slice())
+                    .expect("MOV r16, Sreg should succeed");
 
                 assert!(matches!(result, CpuStepResult::Continue));
                 assert_eq!(
@@ -466,7 +472,9 @@ fn mov_ax_cs_copies_the_full_word_without_dereferencing_it() {
         memory[instruction_address..instruction_address + 2].copy_from_slice(&[0x8C, 0xC8]);
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory).expect("MOV AX, CS should succeed");
+        let result = cpu
+            .step(memory.as_mut_slice())
+            .expect("MOV AX, CS should succeed");
 
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(
@@ -495,7 +503,9 @@ fn mov_from_segment_register_wraps_ip_when_fetching_mod_rm() {
     memory[0] = 0xDF; // MOV DI, DS: mod=11, segment=011, destination=111.
     let original_memory = memory.clone();
 
-    let result = cpu.step(&mut memory).expect("ModR/M fetch should wrap IP");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("ModR/M fetch should wrap IP");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.di, 0xBEEF);
@@ -532,7 +542,9 @@ fn cmp_al_updates_arithmetic_flags_without_changing_registers_or_memory() {
             memory[0x0100..0x0102].copy_from_slice(&[0x3C, immediate]);
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("CMP AL should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("CMP AL should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.ip, 0x0102);
@@ -601,7 +613,9 @@ fn cmp_ax_immediate16_updates_flags_without_storing_the_result() {
             memory[0x0100..0x0103].copy_from_slice(&[0x3D, low, high]);
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("CMP AX, imm16 should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("CMP AX, imm16 should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(
@@ -715,9 +729,15 @@ fn cmp_then_je_jl_or_jg_handles_guesses_and_signed_overflow() {
             let mut memory = [0x3C, immediate, opcode, 0x05];
             let original_memory = memory;
 
-            assert!(matches!(cpu.step(&mut memory), Ok(CpuStepResult::Continue)));
+            assert!(matches!(
+                cpu.step(memory.as_mut_slice()),
+                Ok(CpuStepResult::Continue)
+            ));
             let comparison_flags = cpu.flags;
-            assert!(matches!(cpu.step(&mut memory), Ok(CpuStepResult::Continue)));
+            assert!(matches!(
+                cpu.step(memory.as_mut_slice()),
+                Ok(CpuStepResult::Continue)
+            ));
 
             assert_eq!(
                 cpu.ip,
@@ -826,7 +846,7 @@ fn assert_conditional_jump(opcode: u8, flags: u16, start: u16, displacement: u8,
 
     // Execute one instruction even when the target would loop or contain data.
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .expect("conditional jump should succeed");
 
     assert!(matches!(result, CpuStepResult::Continue));
@@ -861,11 +881,11 @@ fn cmp_then_jb_or_ja_handles_ascii_boundaries_and_unsigned_bytes() {
         let mut memory = vec![0xCC; 0x0200];
         memory[0x0100..0x0104].copy_from_slice(&[0x3C, immediate, opcode, 0x03]);
 
-        let cmp = cpu.step(&mut memory).expect("CMP should succeed");
+        let cmp = cpu.step(memory.as_mut_slice()).expect("CMP should succeed");
         assert!(matches!(cmp, CpuStepResult::Continue));
         let comparison_flags = cpu.flags;
         let jump = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .expect("jump after CMP should succeed");
 
         assert!(matches!(jump, CpuStepResult::Continue));
@@ -902,7 +922,9 @@ fn call_uses_displacement_from_next_ip_and_saves_return_address() {
             let mut expected_memory = memory.clone();
             expected_memory[0x8FFE..0x9000].copy_from_slice(&(start_ip + 3).to_le_bytes());
 
-            let result = cpu.step(&mut memory).expect("near CALL should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("near CALL should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(
@@ -933,7 +955,7 @@ fn call_at_end_of_address_space_saves_wrapped_return_address() {
     memory[0xFFFD..0x10000].copy_from_slice(&[0xE8, 0x20, 0x00]);
 
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .expect("instruction fetching must wrap IP");
 
     assert!(matches!(result, CpuStepResult::Continue));
@@ -952,13 +974,17 @@ fn call_and_ret_wrap_the_stack_pointer() {
     memory[0x0100..0x0103].copy_from_slice(&[0xE8, 0x0D, 0x00]);
     memory[0x0110] = 0xC3;
 
-    let call = cpu.step(&mut memory).expect("CALL should wrap SP downward");
+    let call = cpu
+        .step(memory.as_mut_slice())
+        .expect("CALL should wrap SP downward");
     assert!(matches!(call, CpuStepResult::Continue));
     assert_eq!(cpu.ip, 0x0110);
     assert_eq!(cpu.sp, 0xFFFE);
     assert_eq!(&memory[0xFFFE..0x10000], &[0x03, 0x01]);
 
-    let ret = cpu.step(&mut memory).expect("RET should wrap SP upward");
+    let ret = cpu
+        .step(memory.as_mut_slice())
+        .expect("RET should wrap SP upward");
     assert!(matches!(ret, CpuStepResult::Continue));
     assert_eq!(cpu.ip, 0x0103);
     assert_eq!(cpu.sp, 0);
@@ -980,7 +1006,7 @@ fn ret_loads_an_absolute_address_and_preserves_registers_flags_and_memory() {
             memory[0x01FE..0x0200].copy_from_slice(&target.to_le_bytes());
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("RET should succeed");
+            let result = cpu.step(memory.as_mut_slice()).expect("RET should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.ip, target, "do not add to or advance the popped IP");
@@ -1013,7 +1039,7 @@ fn nested_calls_return_in_reverse_order() {
         (0x0103, 0x0200),
     ] {
         let result = cpu
-            .step(&mut memory)
+            .step(memory.as_mut_slice())
             .expect("nested CALL/RET should succeed");
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(cpu.ip, expected_ip);
@@ -1033,7 +1059,7 @@ fn call_returns_a_stack_bounds_error_without_partially_writing_memory() {
         memory[0x0100..0x0103].copy_from_slice(&[0xE8, 0x0D, 0x00]);
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(matches!(
             result,
@@ -1056,7 +1082,7 @@ fn ret_returns_a_stack_bounds_error_without_consuming_a_word() {
         memory[0x0100] = 0xC3;
         let original_memory = memory.clone();
 
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(matches!(
             result,
@@ -1084,7 +1110,9 @@ fn pop_ax_reads_little_endian_and_preserves_other_registers_flags_and_memory() {
             memory[address..address + 2].copy_from_slice(&[0x34, 0xAB]);
             let original_memory = memory.clone();
 
-            let result = cpu.step(&mut memory).expect("POP AX should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("POP AX should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.ax, 0xAB34, "combine both bytes, replacing the old AX");
@@ -1115,7 +1143,9 @@ fn pop_ax_wraps_sp_from_fffe_to_zero() {
     memory[0xFFFE..0x10000].copy_from_slice(&[0x78, 0x56]);
     let original_memory = memory.clone();
 
-    let result = cpu.step(&mut memory).expect("SP addition should wrap");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("SP addition should wrap");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.ax, 0x5678);
@@ -1139,7 +1169,7 @@ fn pop_ax_returns_a_bounds_error_without_changing_ax_or_sp() {
         let original_memory = memory.clone();
 
         // A host panic is a test failure, not an acceptable bounds error.
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(
             matches!(
@@ -1164,17 +1194,19 @@ fn pop_ax_restores_pushed_values_in_reverse_order() {
     memory[0x0100..0x0104].copy_from_slice(&[0x50, 0x50, 0x58, 0x58]);
 
     cpu.ax = 0x1234;
-    cpu.step(&mut memory).expect("push first value");
+    cpu.step(memory.as_mut_slice()).expect("push first value");
     cpu.ax = 0xABCD;
-    cpu.step(&mut memory).expect("push second value");
+    cpu.step(memory.as_mut_slice()).expect("push second value");
     cpu.ax = 0;
 
-    let first = cpu.step(&mut memory).expect("pop most recent value");
+    let first = cpu
+        .step(memory.as_mut_slice())
+        .expect("pop most recent value");
     assert!(matches!(first, CpuStepResult::Continue));
     assert_eq!(cpu.ax, 0xABCD);
     assert_eq!(cpu.sp, 0x01FE);
 
-    let second = cpu.step(&mut memory).expect("pop original value");
+    let second = cpu.step(memory.as_mut_slice()).expect("pop original value");
     assert!(matches!(second, CpuStepResult::Continue));
     assert_eq!(cpu.ax, 0x1234);
     assert_eq!(cpu.sp, 0x0200);
@@ -1198,7 +1230,9 @@ fn push_ax_stores_a_little_endian_word_and_preserves_registers_and_flags() {
             expected_memory[address..address + 2].copy_from_slice(&[0x34, 0xAB]);
             let other_registers = (cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp);
 
-            let result = cpu.step(&mut memory).expect("PUSH AX should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("PUSH AX should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.sp, initial_sp - 2);
@@ -1223,13 +1257,17 @@ fn consecutive_pushes_grow_downward_without_overwriting_previous_words() {
     memory[0x0100..0x0102].copy_from_slice(&[0x50, 0x50]);
 
     cpu.ax = 0x1234;
-    let first = cpu.step(&mut memory).expect("first PUSH should succeed");
+    let first = cpu
+        .step(memory.as_mut_slice())
+        .expect("first PUSH should succeed");
     assert!(matches!(first, CpuStepResult::Continue));
     assert_eq!(cpu.sp, 0x01FE);
     assert_eq!(&memory[0x01FE..0x0200], &[0x34, 0x12]);
 
     cpu.ax = 0xABCD;
-    let second = cpu.step(&mut memory).expect("second PUSH should succeed");
+    let second = cpu
+        .step(memory.as_mut_slice())
+        .expect("second PUSH should succeed");
     assert!(matches!(second, CpuStepResult::Continue));
     assert_eq!(cpu.sp, 0x01FC);
     assert_eq!(cpu.ip, 0x0102);
@@ -1247,7 +1285,9 @@ fn push_ax_wraps_sp_from_zero_to_fffe() {
     let mut memory = vec![0xCC; 0x10000];
     memory[0x0100] = 0x50;
 
-    let result = cpu.step(&mut memory).expect("SP subtraction should wrap");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("SP subtraction should wrap");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.sp, 0xFFFE);
@@ -1311,7 +1351,7 @@ fn push_ax_returns_a_bounds_error_without_partially_writing_memory() {
         let original_memory = memory.clone();
 
         // A host panic fails the test; the emulator must return a typed error.
-        let result = cpu.step(&mut memory);
+        let result = cpu.step(memory.as_mut_slice());
 
         assert!(
             matches!(
@@ -1372,7 +1412,7 @@ fn assert_si_disp8_load(base: u16, displacement: u8, expected_address: u16) {
     memory[expected_address as usize] = 0x5A;
 
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .expect("displaced load should succeed");
 
     assert!(matches!(result, CpuStepResult::Continue));
@@ -1397,7 +1437,7 @@ fn mov_to_si_disp8_writes_at_a_negative_offset() {
     memory[0x0100..0x0103].copy_from_slice(&[0x88, 0x64, 0xFE]);
 
     let result = cpu
-        .step(&mut memory)
+        .step(memory.as_mut_slice())
         .expect("displaced store should succeed");
 
     assert!(matches!(result, CpuStepResult::Continue));
@@ -1421,7 +1461,9 @@ fn dec_cx_updates_auxiliary_carry_on_low_nibble_borrow() {
             cpu.flags = initial_flags;
             let mut memory = [0x49];
 
-            let result = cpu.step(&mut memory).expect("DEC CX should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("DEC CX should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.cx, expected_cx);
@@ -1448,7 +1490,9 @@ fn dec_cx_computes_parity_from_only_the_low_byte() {
             cpu.flags = initial_flags;
             let mut memory = [0x49];
 
-            let result = cpu.step(&mut memory).expect("DEC CX should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("DEC CX should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.cx, expected_cx);
@@ -1479,7 +1523,9 @@ fn dec_cx_updates_sign_and_overflow() {
             cpu.flags = initial_flags;
             let mut memory = [0x49];
 
-            let result = cpu.step(&mut memory).expect("DEC CX should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("DEC CX should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.cx, expected_cx);
@@ -1506,7 +1552,9 @@ fn dec_cx_clears_overflow_on_the_next_decrement() {
     cpu.cx = 0x8000;
     let mut memory = [0x49, 0x49];
 
-    let first = cpu.step(&mut memory).expect("first DEC should succeed");
+    let first = cpu
+        .step(memory.as_mut_slice())
+        .expect("first DEC should succeed");
 
     assert!(matches!(first, CpuStepResult::Continue));
     assert_eq!(cpu.cx, 0x7FFF);
@@ -1514,7 +1562,9 @@ fn dec_cx_clears_overflow_on_the_next_decrement() {
     assert_eq!(cpu.flags & 0x0800, 0x0800, "first DEC must set OF");
     assert_eq!(cpu.flags & 0x00C0, 0, "SF and ZF must be clear");
 
-    let second = cpu.step(&mut memory).expect("second DEC should succeed");
+    let second = cpu
+        .step(memory.as_mut_slice())
+        .expect("second DEC should succeed");
 
     assert!(matches!(second, CpuStepResult::Continue));
     assert_eq!(cpu.cx, 0x7FFE);
@@ -1531,7 +1581,9 @@ fn dec_cx_wraps_zero_to_ffff() {
     cpu.flags = 0x0041; // Start with zero and carry set.
     let mut memory = [0x49];
 
-    let result = cpu.step(&mut memory).expect("DEC CX should wrap at zero");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("DEC CX should wrap at zero");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.cx, 0xFFFF);
@@ -1584,7 +1636,9 @@ fn loop_uses_signed_displacement_and_preserves_flags() {
             let original_memory = memory.clone();
 
             // Execute exactly one instruction, even when LOOP targets itself.
-            let result = cpu.step(&mut memory).expect("LOOP should succeed");
+            let result = cpu
+                .step(memory.as_mut_slice())
+                .expect("LOOP should succeed");
 
             assert!(matches!(result, CpuStepResult::Continue));
             assert_eq!(cpu.cx, expected_cx, "initial CX={initial_cx:04X}");
@@ -1627,7 +1681,9 @@ fn jnz_forward_crosses_signed_16_bit_boundary() {
 
     // After fetching, IP is 0x7FFF. Adding one must produce 0x8000,
     // even though that calculation would overflow an i16.
-    let result = cpu.step(&mut memory).expect("forward JNZ should succeed");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("forward JNZ should succeed");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.ip, 0x8000);
@@ -1643,7 +1699,9 @@ fn jnz_backward_crosses_signed_16_bit_boundary() {
     memory[0x7FFE..0x8000].copy_from_slice(&[0x75, 0xFF]);
 
     // After fetching, IP is 0x8000. A displacement of -1 gives 0x7FFF.
-    let result = cpu.step(&mut memory).expect("backward JNZ should succeed");
+    let result = cpu
+        .step(memory.as_mut_slice())
+        .expect("backward JNZ should succeed");
 
     assert!(matches!(result, CpuStepResult::Continue));
     assert_eq!(cpu.ip, 0x7FFF);
@@ -1661,7 +1719,9 @@ fn jnz_target_wraps_at_16_bit_address_limits() {
         let start = start_ip as usize;
         memory[start..start + 2].copy_from_slice(&[0x75, displacement]);
 
-        let result = cpu.step(&mut memory).expect("JNZ target should wrap");
+        let result = cpu
+            .step(memory.as_mut_slice())
+            .expect("JNZ target should wrap");
 
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(cpu.ip, expected_ip, "starting IP = {start_ip:#06X}");
@@ -1677,7 +1737,9 @@ fn mov_al_preserves_ah() {
         cpu.ip = 2;
         let mut memory = [0, 0, 0xB0, immediate];
 
-        let result = cpu.step(&mut memory).expect("MOV AL should succeed");
+        let result = cpu
+            .step(memory.as_mut_slice())
+            .expect("MOV AL should succeed");
 
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(cpu.ax, expected_ax, "immediate = {immediate:#04X}");
@@ -1693,7 +1755,9 @@ fn mov_ah_preserves_al() {
         cpu.ip = 2;
         let mut memory = [0, 0, 0xB4, immediate];
 
-        let result = cpu.step(&mut memory).expect("MOV AH should succeed");
+        let result = cpu
+            .step(memory.as_mut_slice())
+            .expect("MOV AH should succeed");
 
         assert!(matches!(result, CpuStepResult::Continue));
         assert_eq!(cpu.ax, expected_ax, "immediate = {immediate:#04X}");

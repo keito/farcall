@@ -165,7 +165,7 @@ fn lds_rejects_register_sources_without_changing_registers_or_flags() {
             let mut memory = instruction;
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::UnsupportedRmField(_))
             ));
 
@@ -191,7 +191,7 @@ fn lds_does_not_partially_load_registers_when_the_pointer_is_truncated() {
         let original_memory = memory.clone();
 
         assert!(matches!(
-            cpu.step(&mut memory),
+            cpu.step(memory.as_mut_slice()),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
 

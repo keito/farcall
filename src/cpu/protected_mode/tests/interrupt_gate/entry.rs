@@ -94,7 +94,7 @@ fn check_entry(
     expected_memory[0x201D] |= 1; // Destination code descriptor's accessed bit.
 
     cpu.enter_protected_mode_interrupt(
-        &mut memory,
+        memory.as_mut_slice(),
         VECTOR,
         RETURN_IP,
         error_code.is_none(),
@@ -135,7 +135,7 @@ fn same_level_entry_installs_the_complete_frame_state_and_gate_specific_flags() 
             (0x0100, frame_sp, 0xFFFF),
         );
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(
@@ -192,7 +192,7 @@ fn same_level_interrupt_frames_allow_iret_after_discarding_any_error_word() {
         let original_memory = memory.clone();
         for _ in 0..steps {
             assert!(matches!(
-                cpu.step(&mut memory).unwrap(),
+                cpu.step(memory.as_mut_slice()).unwrap(),
                 CpuStepResult::Continue
             ));
         }
@@ -233,7 +233,7 @@ fn interrupt_delivery_faults_enter_exception_handlers_with_the_correct_restart_i
         let frame = expected_frame(restart_ip, 0x7FD7, Some(error_code));
         expected_memory[STACK_BASE + 0x00F8..STACK_BASE + 0x0100].copy_from_slice(&frame);
         expected_memory[0x201D] |= 1;
-        cpu.enter_interrupt(&mut memory, VECTOR, restart_ip, software)
+        cpu.enter_interrupt(memory.as_mut_slice(), VECTOR, restart_ip, software)
             .expect("the delivery fault must enter its guest exception handler");
         assert_routed_frame(&cpu, &memory, restart_ip, Some(error_code));
         assert_eq!(
@@ -250,7 +250,7 @@ fn interrupt_delivery_host_errors_propagate_without_entering_an_exception_handle
         memory.truncate(IDT_BASE + 0x011F); // The requested gate's last byte is unbacked.
         let before = CpuSnapshot::new(&cpu);
         let original_memory = memory.clone();
-        let result = cpu.enter_interrupt(&mut memory, VECTOR, RETURN_IP, software);
+        let result = cpu.enter_interrupt(memory.as_mut_slice(), VECTOR, RETURN_IP, software);
         assert!(
             matches!(&result, Err(CpuError::MemoryError(_))),
             "expected the original host memory error, got {result:?}"
@@ -267,7 +267,7 @@ fn interrupt_callers_save_current_ip_without_an_error_word_for_software_and_hard
         // Current IP differs from the restart argument, which normal INT/IRQ
         // delivery must not save. Even vector 13 must not invent an error word.
         memory.copy_within(IDT_BASE + 0x0118..IDT_BASE + 0x0120, IDT_BASE + 0x0068);
-        cpu.enter_interrupt(&mut memory, 13, RETURN_IP, software)
+        cpu.enter_interrupt(memory.as_mut_slice(), 13, RETURN_IP, software)
             .unwrap();
         assert_routed_frame(&cpu, &memory, 0x1234, None);
     }
@@ -296,7 +296,8 @@ fn fault_callers_save_restart_ip_and_each_faults_actual_error_word() {
             IDT_BASE + 0x0118..IDT_BASE + 0x0120,
             IDT_BASE + usize::from(vector) * 8,
         );
-        cpu.enter_fault(&mut memory, fault, RETURN_IP).unwrap();
+        cpu.enter_fault(memory.as_mut_slice(), fault, RETURN_IP)
+            .unwrap();
         assert_routed_frame(&cpu, &memory, RETURN_IP, error_code);
     }
 }
@@ -340,10 +341,10 @@ fn check_inner_privilege_round_trip(fault: bool) {
     expected_memory[0x201D] |= 1;
     expected_memory[0x2045] |= 1;
 
-    match (fault, cpu.step(&mut memory).unwrap()) {
+    match (fault, cpu.step(memory.as_mut_slice()).unwrap()) {
         (false, CpuStepResult::Interrupt { vector, restart_ip }) => {
             assert_eq!((vector, restart_ip), (VECTOR, 0x0100));
-            cpu.enter_interrupt(&mut memory, vector, restart_ip, true)
+            cpu.enter_interrupt(memory.as_mut_slice(), vector, restart_ip, true)
                 .unwrap();
         }
         (
@@ -354,8 +355,12 @@ fn check_inner_privilege_round_trip(fault: bool) {
             },
         ) => {
             assert_eq!(restart_ip, 0x0100);
-            cpu.enter_fault(&mut memory, CpuFault::GeneralProtection(0), restart_ip)
-                .unwrap();
+            cpu.enter_fault(
+                memory.as_mut_slice(),
+                CpuFault::GeneralProtection(0),
+                restart_ip,
+            )
+            .unwrap();
         }
         _ => panic!("expected the guest INT or CLI fault"),
     }
@@ -384,7 +389,7 @@ fn check_inner_privilege_round_trip(fault: bool) {
 
     for _ in 0..handler_steps {
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
     }

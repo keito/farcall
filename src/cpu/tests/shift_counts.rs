@@ -449,7 +449,7 @@ fn check_case(
         operation.name
     );
 
-    let result = cpu.step(&mut memory).expect(&context);
+    let result = cpu.step(memory.as_mut_slice()).expect(&context);
 
     assert!(matches!(result, CpuStepResult::Continue), "{context}");
     assert_eq!(registers(&cpu), expected_registers, "{context}");

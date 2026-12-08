@@ -195,7 +195,7 @@ fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
     let old_flags = cpu.flags;
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(

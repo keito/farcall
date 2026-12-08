@@ -228,7 +228,7 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
 
             assert!(
                 matches!(
-                    machine.cpu.step(&mut machine.memory).unwrap(),
+                    machine.cpu.step(machine.memory.as_mut_slice()).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         ..
@@ -264,7 +264,7 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
     let original_memory = machine.memory.clone();
 
     assert!(matches!(
-        machine.cpu.step(&mut machine.memory).unwrap(),
+        machine.cpu.step(machine.memory.as_mut_slice()).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             ..
@@ -395,7 +395,7 @@ fn insw_opcode_retains_8088_jge_alias_and_canonical_jge_on_both_models() {
                     memory[usize::from(ip.wrapping_add(1))] = displacement;
                     let original_memory = memory.clone();
                     assert!(matches!(
-                        cpu.step(&mut memory).unwrap(),
+                        cpu.step(memory.as_mut_slice()).unwrap(),
                         CpuStepResult::Continue
                     ));
                     assert_eq!(cpu.ip, if taken { target } else { next_ip });
@@ -420,7 +420,7 @@ fn i8088_6d_alias_consumes_one_displacement_without_accessing_destination() {
     memory[0x3FFE..].copy_from_slice(&[0x6D, 0x80]);
     let original_memory = memory.clone();
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(cpu.ip, 0x3F80);

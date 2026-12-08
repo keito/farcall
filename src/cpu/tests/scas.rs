@@ -388,7 +388,7 @@ fn scas_reports_missing_operands_without_changing_flags_or_registers() {
             let original_memory = memory.clone();
 
             assert!(matches!(
-                cpu.step(&mut memory),
+                cpu.step(memory.as_mut_slice()),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ));
 

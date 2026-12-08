@@ -1,7 +1,7 @@
 use std::iter::zip;
 
 use crate::{
-    memory::{read_buffer, read_byte, validate_buffer, write_buffer},
+    memory::{Memory, read_buffer, validate_buffer, write_buffer},
     registers::SegmentReg,
 };
 
@@ -16,7 +16,7 @@ mod tests;
 impl Cpu {
     pub(super) fn jump_far(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         target: FarPointer,
     ) -> Result<(), CpuError> {
         let FarPointer { offset, segment } = target;
@@ -72,7 +72,7 @@ impl Cpu {
 
     pub(super) fn call_via_gate(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         target: FarPointer,
         gate: CallGateDescriptor,
     ) -> Result<(), CpuError> {
@@ -167,7 +167,7 @@ impl Cpu {
 
     pub(super) fn tss_candidate_stack_pointer(
         &self,
-        memory: &[u8],
+        memory: &(impl Memory + ?Sized),
         dpl: u8,
     ) -> Result<FarPointer, CpuError> {
         let Some(cache) = self.tr.cache.as_ref() else {
@@ -186,7 +186,7 @@ impl Cpu {
         for (i, byte) in bytes.iter_mut().enumerate() {
             let byte_offset = offset.wrapping_add(i as u16);
             let address = self.physical_address(cache.base + u32::from(byte_offset));
-            *byte = read_byte(memory, address)?;
+            *byte = memory.read_byte(address)?;
         }
 
         let offset = u16::from_le_bytes([bytes[0], bytes[1]]);
@@ -197,7 +197,7 @@ impl Cpu {
 
     pub(super) fn call_far(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         target: FarPointer,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
@@ -253,7 +253,7 @@ impl Cpu {
 
     pub(super) fn return_far(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         cleanup_bytes: u16,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
@@ -336,7 +336,7 @@ impl Cpu {
         Ok(())
     }
 
-    pub(super) fn iret(&mut self, memory: &mut [u8]) -> Result<(), CpuError> {
+    pub(super) fn iret(&mut self, memory: &mut (impl Memory + ?Sized)) -> Result<(), CpuError> {
         if self.is_protected_mode() {
             if self.flag(Flag::NestedTask) {
                 let Some(tr_cache) = self.tr.cache.as_ref() else {
@@ -464,7 +464,7 @@ impl Cpu {
 
     pub(crate) fn enter_fault(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         fault: CpuFault,
         restart_ip: u16,
     ) -> Result<(), CpuError> {
@@ -487,7 +487,7 @@ impl Cpu {
     /// the current IP.
     pub(crate) fn enter_interrupt(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         vector: u8,
         restart_ip: u16,
         is_software_interrupt: bool,
@@ -531,7 +531,7 @@ impl Cpu {
 
     pub(crate) fn enter_real_mode_interrupt(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         interrupt: u8,
         restart_ip: u16,
     ) -> Result<(), CpuError> {
@@ -581,7 +581,7 @@ impl Cpu {
 
     fn save_current_task_state(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         saved_ip: u16,
         saved_flags: u16,
     ) -> Result<(), CpuError> {
@@ -621,7 +621,7 @@ impl Cpu {
 
     fn load_current_task_state(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         tss_base: u32,
     ) -> Result<(), CpuError> {
         // Read new machine state from the incoming task
@@ -646,7 +646,10 @@ impl Cpu {
         Ok(())
     }
 
-    fn load_current_task_segments(&mut self, memory: &mut [u8]) -> Result<u16, CpuError> {
+    fn load_current_task_segments(
+        &mut self,
+        memory: &mut (impl Memory + ?Sized),
+    ) -> Result<u16, CpuError> {
         // Validate and load incoming LDT descriptor
         if let Some(ldt_descriptor) =
             self.validate_ldt_load(memory, self.ldtr.value)
@@ -695,7 +698,7 @@ impl Cpu {
 
     pub(crate) fn enter_protected_mode_interrupt(
         &mut self,
-        memory: &mut [u8],
+        memory: &mut (impl Memory + ?Sized),
         vector: u8,
         return_ip: u16,
         is_software_interrupt: bool,

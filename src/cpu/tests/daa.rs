@@ -13,16 +13,12 @@ fn daa_high_digit_adjustment_at_9f_depends_on_cpu_model() {
         let mut memory = [0x27]; // DAA.
 
         assert!(matches!(
-            cpu.step(&mut memory).unwrap(),
+            cpu.step(memory.as_mut_slice()).unwrap(),
             CpuStepResult::Continue
         ));
         assert_eq!(cpu.ax, expected_ax, "DAA must preserve AH");
         assert_eq!(cpu.ip, 1);
-        assert_eq!(
-            cpu.flags & 0x00D5,
-            expected_flags,
-            "DAA arithmetic flags"
-        );
+        assert_eq!(cpu.flags & 0x00D5, expected_flags, "DAA arithmetic flags");
     }
 }
 
@@ -52,7 +48,7 @@ fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
     let mut memory = [0x04, 0x01, 0x27]; // ADD AL, 1; DAA.
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(cpu.ax, 0xA59A);
@@ -61,7 +57,7 @@ fn daa_sets_decimal_carry_when_addition_did_not_set_binary_carry() {
     assert_eq!(cpu.flags & 0x0010, 0, "9h + 1h has no nibble carry");
 
     assert!(matches!(
-        cpu.step(&mut memory).unwrap(),
+        cpu.step(memory.as_mut_slice()).unwrap(),
         CpuStepResult::Continue
     ));
     assert_eq!(cpu.ax, 0xA500, "DAA must write AL and preserve AH");

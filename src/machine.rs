@@ -271,7 +271,7 @@ impl Machine {
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
         self.cpu
-            .enter_interrupt(&mut self.memory, interrupt, restart_ip, true)?;
+            .enter_interrupt(self.memory.as_mut_slice(), interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
     }
 
@@ -389,7 +389,7 @@ impl Machine {
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
             self.cpu
-                .enter_interrupt(&mut self.memory, vector, self.cpu.ip, false)?;
+                .enter_interrupt(self.memory.as_mut_slice(), vector, self.cpu.ip, false)?;
         }
 
         // Deliver keyboard IRQ if emulating BIOS keystrokes
@@ -399,14 +399,15 @@ impl Machine {
         {
             self.synthetic_int09_pending = false;
             self.cpu
-                .enter_interrupt(&mut self.memory, 0x09, self.cpu.ip, false)?;
+                .enter_interrupt(self.memory.as_mut_slice(), 0x09, self.cpu.ip, false)?;
         }
 
-        let result = self.cpu.step(&mut self.memory)?;
+        let result = self.cpu.step(self.memory.as_mut_slice())?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
-                self.cpu.enter_fault(&mut self.memory, fault, restart_ip)?;
+                self.cpu
+                    .enter_fault(self.memory.as_mut_slice(), fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
             CpuStepResult::Interrupt { vector, restart_ip } => {
