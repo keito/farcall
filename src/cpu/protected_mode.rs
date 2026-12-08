@@ -449,6 +449,13 @@ impl Cpu {
         Ok(())
     }
 
+    pub(crate) fn mark_tss_busy(&self, memory: &mut [u8], selector: u16) -> Result<(), CpuError> {
+        let address = self.gdtr.base + u32::from(selector & 0xFFF8) + 5;
+        let busy = read_byte(memory, PhysAddr::from_u32(address))? | 0x02;
+        write_byte(memory, PhysAddr::from_u32(address), busy)?;
+        Ok(())
+    }
+
     /// Takes flags already normalized with normalize_flags and applies Protected Mode
     /// permission filtering on them based on the current CPL/IOPL.
     pub(crate) fn apply_flags_permissions(&self, flags: u16) -> u16 {
@@ -503,11 +510,10 @@ impl Cpu {
         let bytes = self.read_idt_descriptor_bytes(memory, vector)?;
         let descriptor = InterruptGateDescriptor::decode(bytes);
 
-        if descriptor.is_task_gate() {
-            unimplemented!();
-        }
-
-        if !descriptor.is_interrupt_gate() && !descriptor.is_trap_gate() {
+        if !descriptor.is_interrupt_gate()
+            && !descriptor.is_trap_gate()
+            && !descriptor.is_task_gate()
+        {
             return Err(CpuFault::GeneralProtection(err_code).into());
         }
 

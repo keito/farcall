@@ -512,6 +512,150 @@ impl Cpu {
         error_code: Option<u16>,
     ) -> Result<(), CpuError> {
         let gate = self.validate_interrupt_gate(memory, vector, is_software_interrupt)?;
+
+        if gate.is_task_gate() {
+            // Examine selector to TSS, given in Task Gate descriptor:
+            let tss = self.validate_tss_load(memory, gate.destination_selector)?;
+
+            // SWITCH_TASKS with nesting to TSS
+            self.mark_tss_busy(memory, gate.destination_selector)?;
+
+            let Some(tr_cache) = self.tr.cache.as_ref() else {
+                unimplemented!();
+            };
+            if tr_cache.limit < 0x29 {
+                unimplemented!();
+            }
+
+            // Write task's machine state
+            let words = [
+                return_ip,
+                self.flags,
+                self.ax,
+                self.cx,
+                self.dx,
+                self.bx,
+                self.sp,
+                self.bp,
+                self.si,
+                self.di,
+                self.es.value,
+                self.cs.value,
+                self.ss.value,
+                self.ds.value,
+            ];
+            let address = PhysAddr::from_u32(tr_cache.base + 0x0E);
+            let destination = validate_buffer(memory, address, words.len() * 2)?;
+            let frame_bytes = words
+                .iter()
+                .flat_map(|&w| w.to_le_bytes())
+                .collect::<Vec<_>>();
+            write_buffer(destination, &frame_bytes)?;
+
+            // Write back link to the current TSS
+            let address = PhysAddr::from_u32(tss.base);
+            let destination = validate_buffer(memory, address, 2)?;
+            write_buffer(destination, &self.tr.value.to_le_bytes())?;
+
+            // Make sure new TSS is long enough
+            let tss_limit = tss.limit;
+            let tss_base = tss.base;
+            self.tr = SegmentState::from_descriptor(gate.destination_selector, tss);
+            if tss_limit < 0x2B {
+                unimplemented!();
+            }
+
+            // Read new machine state from the incoming task
+            let address = PhysAddr::from_u32(tss_base + 0x0E);
+            let buffer = read_buffer(memory, address, 30)?;
+            self.ip = u16::from_le_bytes([buffer[0], buffer[1]]);
+            self.flags = self.normalize_flags(u16::from_le_bytes([buffer[2], buffer[3]]));
+            self.ax = u16::from_le_bytes([buffer[4], buffer[5]]);
+            self.cx = u16::from_le_bytes([buffer[6], buffer[7]]);
+            self.dx = u16::from_le_bytes([buffer[8], buffer[9]]);
+            self.bx = u16::from_le_bytes([buffer[10], buffer[11]]);
+            self.sp = u16::from_le_bytes([buffer[12], buffer[13]]);
+            self.bp = u16::from_le_bytes([buffer[14], buffer[15]]);
+            self.si = u16::from_le_bytes([buffer[16], buffer[17]]);
+            self.di = u16::from_le_bytes([buffer[18], buffer[19]]);
+            self.es = SegmentState::from_null_segment(u16::from_le_bytes([buffer[20], buffer[21]]));
+            self.cs = SegmentState::from_null_segment(u16::from_le_bytes([buffer[22], buffer[23]]));
+            self.ss = SegmentState::from_null_segment(u16::from_le_bytes([buffer[24], buffer[25]]));
+            self.ds = SegmentState::from_null_segment(u16::from_le_bytes([buffer[26], buffer[27]]));
+            self.ldtr =
+                SegmentState::from_null_segment(u16::from_le_bytes([buffer[28], buffer[29]]));
+            self.cpl = (self.cs.value & 0x03) as u8;
+
+            self.set_flag(Flag::NestedTask, true);
+            self.msw |= 0x0008; // Set TS
+
+            // Validate and load incoming LDT descriptor
+            if let Some(ldt_descriptor) =
+                self.validate_ldt_load(memory, self.ldtr.value)
+                    .map_err(|e| match e {
+                        CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                            CpuFault::InvalidTSS(code).into()
+                        }
+                        CpuError::Fault(CpuFault::SegmentNotPresent(code)) => {
+                            CpuFault::InvalidTSS(code).into()
+                        }
+                        _ => e,
+                    })?
+            {
+                self.ldtr = SegmentState::from_descriptor(self.ldtr.value, ldt_descriptor);
+            }
+
+            // Validate and load incoming SS
+            let ss_descriptor = self.validate_ss_load_for_tss(memory, self.ss.value, self.cpl)?;
+            self.mark_descriptor_accessed(memory, self.ss.value)?;
+            self.ss = SegmentState::from_descriptor(self.ss.value, ss_descriptor);
+
+            // Validate and load incoming CS
+            let cs_descriptor = self
+                .validate_iret_cs_load(memory, self.cs.value, self.cpl)
+                .map_err(|e| match e {
+                    CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                        CpuFault::InvalidTSS(code).into()
+                    }
+                    _ => e,
+                })?;
+            self.mark_descriptor_accessed(memory, self.cs.value)?;
+            let cs_limit = cs_descriptor.limit;
+            self.cs = SegmentState::from_descriptor(self.cs.value, cs_descriptor);
+
+            // Validate and load DS and ES
+            for reg in [SegmentReg::Ds, SegmentReg::Es] {
+                let reg_value = self.segment_reg(reg);
+                if let Some(seg_descriptor) =
+                    self.validate_ds_es_load(memory, reg_value)
+                        .map_err(|e| match e {
+                            CpuError::Fault(CpuFault::GeneralProtection(code)) => {
+                                CpuFault::InvalidTSS(code).into()
+                            }
+                            _ => e,
+                        })?
+                {
+                    self.mark_descriptor_accessed(memory, reg_value)?;
+                    self.set_segment_state(
+                        reg,
+                        SegmentState::from_descriptor(reg_value, seg_descriptor),
+                    );
+                }
+            }
+
+            if let Some(code) = error_code {
+                self.push_onto_stack(memory, code)?;
+            }
+
+            if self.ip > cs_limit {
+                return Err(CpuFault::GeneralProtection(0).into());
+            }
+
+            self.halted = false;
+
+            return Ok(());
+        }
+
         let segment = self.validate_gate_code_segment(memory, gate.destination_selector)?;
 
         let dpl = segment.dpl();

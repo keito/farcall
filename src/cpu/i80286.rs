@@ -21,6 +21,22 @@ impl Cpu {
             0x00 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 match parsed.reg_field {
+                    1 => {
+                        // /1: STR r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+                        self.print_instruction(&format_args!("str {}", rm));
+
+                        // Require PE
+                        if !self.is_protected_mode() {
+                            return Err(CpuFault::UndefinedOpcode.into());
+                        }
+
+                        self.write_operand(memory, &rm, self.tr.value)?;
+                    }
                     2 => {
                         // /2: LLDT r/m16
                         let rm = self.decode_rm_operand::<Reg16>(
@@ -73,10 +89,7 @@ impl Cpu {
                         let descriptor = self.validate_tss_load(memory, selector)?;
 
                         // Set TSS busy bit
-                        let rights_byte_addr =
-                            PhysAddr::from_u32(self.gdtr.base + (u32::from(selector) & 0xFFF8) + 5);
-                        let rights_byte = read_byte(memory, rights_byte_addr)?;
-                        write_byte(memory, rights_byte_addr, rights_byte | 0x02)?;
+                        self.mark_tss_busy(memory, selector)?;
 
                         self.tr = SegmentState::from_descriptor(selector, descriptor);
                     }
