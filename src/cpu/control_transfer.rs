@@ -14,9 +14,51 @@ use super::{
 mod tests;
 
 impl Cpu {
-    pub(super) fn jump_far(&mut self, memory: &[u8], target: FarPointer) -> Result<(), CpuError> {
+    pub(super) fn jump_far(
+        &mut self,
+        memory: &mut [u8],
+        target: FarPointer,
+    ) -> Result<(), CpuError> {
         let FarPointer { offset, segment } = target;
         if self.is_protected_mode() {
+            let Some(bytes) = self.lookup_descriptor_bytes(memory, segment)? else {
+                return Err(CpuFault::GeneralProtection(0).into());
+            };
+            let descriptor_type = bytes[5] & 0x1F;
+            // Available and Busy TSS descriptors
+            if descriptor_type == 0x01 || descriptor_type == 0x03 {
+                let dpl = (bytes[5] & 0x60) >> 5;
+                let rpl = (segment & 0x03) as u8;
+                if dpl < self.cpl || dpl < rpl {
+                    return Err(CpuFault::GeneralProtection(segment & 0xFFFC).into());
+                }
+
+                let tss_descriptor = self.validate_tss_load(memory, segment)?;
+                self.mark_tss(memory, segment, true)?;
+                self.save_current_task_state(memory, self.ip, self.flags)?;
+                self.mark_tss(memory, self.tr.value, false)?;
+
+                let tss_desc_base = tss_descriptor.base;
+                let tss_desc_limit = tss_descriptor.limit;
+                self.tr = SegmentState::from_descriptor(segment, tss_descriptor);
+
+                if tss_desc_limit < 0x2B {
+                    unimplemented!();
+                }
+
+                self.load_current_task_state(memory, tss_desc_base)?;
+
+                self.set_flag(Flag::NestedTask, false);
+                self.msw |= 0x0008; // Set TS
+                let cs_limit = self.load_current_task_segments(memory)?;
+
+                if self.ip > cs_limit {
+                    return Err(CpuFault::GeneralProtection(0).into());
+                }
+
+                return Ok(());
+            }
+
             let descriptor = self.validate_far_jump_target(memory, segment, offset)?;
             // Preserve the CPL in the RPL bits (2 least significant bits)
             self.cs =
