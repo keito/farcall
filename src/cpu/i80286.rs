@@ -21,6 +21,22 @@ impl Cpu {
             0x00 => {
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 match parsed.reg_field {
+                    0 => {
+                        // /0: SLDT r/m16
+                        let rm = self.decode_rm_operand::<Reg16>(
+                            memory,
+                            &parsed,
+                            context.segment_override,
+                        )?;
+                        self.print_instruction(&format_args!("sldt {}", rm));
+
+                        // Require PE
+                        if !self.is_protected_mode() {
+                            return Err(CpuFault::UndefinedOpcode.into());
+                        }
+
+                        self.write_operand(memory, &rm, self.ldtr.value)?;
+                    }
                     1 => {
                         // /1: STR r/m16
                         let rm = self.decode_rm_operand::<Reg16>(
