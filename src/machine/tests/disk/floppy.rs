@@ -1,7 +1,7 @@
 //! Shared FDC command and DMA setup for floppy read/write tests.
 
 use super::Machine;
-use crate::machine::fdc::FdcDataRequest;
+use crate::machine::fdc::{FdcDataRequest, FdcRequest};
 
 pub(super) fn setup_dma(machine: &mut Machine, address: usize, byte_count: usize, mode: u8) {
     let count = u16::try_from(byte_count - 1).unwrap();
@@ -39,7 +39,10 @@ pub(super) fn data_request(
     ] {
         machine.fdc.write(0x3F5, byte);
     }
-    machine.fdc.take_data_request().unwrap()
+    match machine.fdc.take_request().unwrap() {
+        FdcRequest::Data(request) => request,
+        FdcRequest::ReadId { .. } => panic!("expected a data request, got Read ID"),
+    }
 }
 
 pub(super) fn completion_results(machine: &mut Machine) -> [u8; 7] {

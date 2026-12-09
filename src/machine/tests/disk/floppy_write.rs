@@ -9,7 +9,7 @@
 use super::floppy::{completion_results, data_request, expect_dma_finished, setup_dma};
 use super::{Machine, disk_image, disk_snapshot, floppy_360kib, machine_with_image};
 use crate::machine::disk::DiskGeometry;
-use crate::machine::fdc::FdcDataRequest;
+use crate::machine::fdc::{FdcDataRequest, FdcRequest};
 
 const SECTOR_BYTES: usize = 512;
 const SOURCE: usize = 0x12000;
@@ -300,16 +300,19 @@ fn write_request_is_available_only_after_all_parameters_and_only_once() {
         machine.fdc.write(0x3F5, command);
         let parameters = [1, 0, 0, 1, 2, 9, 0x2A, 0xFF];
         for byte in parameters {
-            assert!(machine.fdc.take_data_request().is_none());
+            assert!(machine.fdc.take_request().is_none());
             assert_eq!(machine.fdc.read(0x3F4), 0x90);
             assert!(!machine.fdc.irq_output());
             machine.fdc.write(0x3F5, byte);
         }
         assert_eq!(machine.fdc.read(0x3F4), 0x10);
-        let request = machine.fdc.take_data_request().unwrap();
+        let request = match machine.fdc.take_request().unwrap() {
+            FdcRequest::Data(request) => request,
+            FdcRequest::ReadId { .. } => panic!("expected a data request, got Read ID"),
+        };
         assert_eq!(request.command, command, "preserve the command flags");
         assert_eq!(request.parameters, parameters);
-        assert!(machine.fdc.take_data_request().is_none());
+        assert!(machine.fdc.take_request().is_none());
         assert_eq!(
             machine.fdc.read(0x3F4),
             0x10,

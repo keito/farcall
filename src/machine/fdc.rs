@@ -8,13 +8,15 @@ pub(super) struct Fdc {
     /// Digital Output Register
     dor: u8,
     interrupt_request: Option<PendingInterrupt>,
-    transfer_irq_pending: bool,
+    irq_pending: bool,
     result_bytes: VecDeque<u8>,
     command_state: CommandState,
     step_rate: u8,
     head_unload_time: u8,
     head_load_time: u8,
     non_dma: bool,
+    /// For each drive, the current cylinder
+    present_cylinders: [u8; 4],
 }
 
 enum PendingInterrupt {
@@ -29,10 +31,18 @@ enum CommandState {
     SpecifySecond,
     RecalibrateDrive,
     DataParameters(FdcDataRequest),
-    PendingDataRequest(FdcDataRequest),
-    ExecutingDataRequest,
+    PendingRequest(FdcRequest),
+    ReadIdDrive { command: u8 },
+    ExecutingRequest,
     SeekDrive,
     SeekCylinder { drive_head: u8 },
+}
+
+#[derive(Clone)]
+#[allow(dead_code)]
+pub(super) enum FdcRequest {
+    Data(FdcDataRequest),
+    ReadId { command: u8, drive_head: u8 },
 }
 
 #[derive(Clone)]
@@ -47,24 +57,25 @@ impl Fdc {
         Self {
             dor: 0,
             interrupt_request: None,
-            transfer_irq_pending: false,
+            irq_pending: false,
             result_bytes: VecDeque::new(),
             command_state: CommandState::Idle,
             step_rate: 0,
             head_unload_time: 0,
             head_load_time: 0,
             non_dma: false,
+            present_cylinders: [0; 4],
         }
     }
 
     pub(super) fn read(&mut self, port: u16) -> u8 {
         match port {
+            0x3F2 => self.dor,
             // Idle vs result bytes available status
             0x3F4 => {
                 if !matches!(self.command_state, CommandState::Idle) {
                     match self.command_state {
-                        CommandState::PendingDataRequest(_)
-                        | CommandState::ExecutingDataRequest => 0x10, // busy
+                        CommandState::PendingRequest(_) | CommandState::ExecutingRequest => 0x10, // busy
                         // Command busy bit set
                         _ => 0x90,
                     }
@@ -76,7 +87,7 @@ impl Fdc {
             }
             // Result bytes from commands
             0x3F5 => {
-                self.transfer_irq_pending = false;
+                self.irq_pending = false;
                 self.result_bytes.pop_front().unwrap_or(0)
             }
             _ => unreachable!(),
@@ -110,17 +121,22 @@ impl Fdc {
             // Invalid command
             self.result_bytes.push_back(0x80);
         }
+        self.irq_pending = false;
     }
 
-    pub(super) fn take_data_request(&mut self) -> Option<FdcDataRequest> {
+    pub(super) fn take_request(&mut self) -> Option<FdcRequest> {
         match self.command_state {
-            CommandState::PendingDataRequest(ref request) => {
+            CommandState::PendingRequest(ref request) => {
                 let request = request.clone();
-                self.command_state = CommandState::ExecutingDataRequest;
+                self.command_state = CommandState::ExecutingRequest;
                 Some(request)
             }
             _ => None,
         }
+    }
+
+    pub(super) fn present_cylinder(&self, drive: u8) -> u8 {
+        self.present_cylinders[usize::from(drive)]
     }
 
     pub(super) fn write(&mut self, port: u16, value: u8) {
@@ -129,12 +145,13 @@ impl Fdc {
                 if (self.dor & 0x4 == 0) && (value & 0x4 != 0) {
                     // Leaving Reset
                     self.interrupt_request = Some(PendingInterrupt::Reset);
+                    self.irq_pending = true;
                 } else if (self.dor & 0x4 != 0) && (value & 0x4 == 0) {
                     // Entering Reset
                     self.result_bytes.clear();
                     self.command_state = CommandState::Idle;
                     self.interrupt_request = None;
-                    self.transfer_irq_pending = false;
+                    self.irq_pending = false;
                 }
                 self.dor = value;
             }
@@ -157,6 +174,9 @@ impl Fdc {
                                     next: 0,
                                 });
                             }
+                            0x0A | 0x4A => {
+                                self.command_state = CommandState::ReadIdDrive { command: value }
+                            }
                             0x0F => self.command_state = CommandState::SeekDrive,
                             _ => {
                                 // Unknown command
@@ -174,28 +194,37 @@ impl Fdc {
                         self.non_dma = value & 1 != 0;
                         self.command_state = CommandState::Idle;
                     }
+                    CommandState::ReadIdDrive { command } => {
+                        self.command_state = CommandState::PendingRequest(FdcRequest::ReadId {
+                            command,
+                            drive_head: value,
+                        })
+                    }
                     CommandState::RecalibrateDrive => {
                         // value is the drive to recalibrate
                         self.interrupt_request = Some(PendingInterrupt::Recalibrated {
                             drive: value & 0x03,
                         });
+                        self.present_cylinders[usize::from(value & 0x03)] = 0;
+                        self.irq_pending = true;
                         self.command_state = CommandState::Idle;
                     }
                     CommandState::DataParameters(ref request) => {
                         let mut request = request.clone();
                         request.parameters[request.next] = value;
                         if request.next == 7 {
-                            self.command_state = CommandState::PendingDataRequest(request);
+                            self.command_state =
+                                CommandState::PendingRequest(FdcRequest::Data(request));
                             return;
                         } else {
                             request.next += 1;
                         }
                         self.command_state = CommandState::DataParameters(request);
                     }
-                    CommandState::PendingDataRequest(ref _request) => {
+                    CommandState::PendingRequest(ref _request) => {
                         // TODO
                     }
-                    CommandState::ExecutingDataRequest => {
+                    CommandState::ExecutingRequest => {
                         // TODO
                     }
                     CommandState::SeekDrive => {
@@ -208,6 +237,8 @@ impl Fdc {
                             drive_head,
                             cylinder: value,
                         });
+                        self.present_cylinders[usize::from(drive_head & 0x03)] = value;
+                        self.irq_pending = true;
                         self.command_state = CommandState::Idle;
                     }
                 };
@@ -219,14 +250,13 @@ impl Fdc {
     pub(super) fn complete_transfer(&mut self, results: [u8; 7]) {
         // queue the supplied bytes
         self.result_bytes.extend(results.iter().cloned());
-        self.transfer_irq_pending = true;
+        self.irq_pending = true;
         self.command_state = CommandState::Idle;
     }
 
     /// The FDC's interrupt output pin
     pub(super) fn irq_output(&self) -> bool {
-        // If we have an interrupt request and the DOR bit 3 (interrupt/DMA interface) is set
-        // or a read IRQ is pending
-        (self.interrupt_request.is_some() || self.transfer_irq_pending) && (self.dor & 0x08 != 0)
+        // If an IRQ Is pending and the DOR bit 3 (interrupt/DMA interface) is set
+        self.irq_pending && (self.dor & 0x08 != 0)
     }
 }

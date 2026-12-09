@@ -7,6 +7,7 @@ use thiserror::Error;
 use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
+use crate::machine::fdc::FdcRequest;
 use crate::memory::{
     Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr, read_buffer,
     validate_buffer, write_buffer,
@@ -519,7 +520,7 @@ impl Machine {
             0x20 | 0x21 => Ok(self.pic.read(port)),
             0x40..=0x43 => Ok(self.pit.read(port)),
             0x3DA => Ok(self.cga_video.read_status()),
-            0x3F4 | 0x3F5 => {
+            0x3F2 | 0x3F4 | 0x3F5 => {
                 let result = self.fdc.read(port);
                 // Synchronize the PIC
                 self.pic.set_irq_line(6, self.fdc.irq_output());
@@ -580,8 +581,29 @@ impl Machine {
             }
             0x3F2 | 0x3F5 => {
                 self.fdc.write(port, value);
-                if let Some(request) = self.fdc.take_data_request() {
-                    self.handle_floppy_operation(request)?;
+                if let Some(request) = self.fdc.take_request() {
+                    match request {
+                        FdcRequest::Data(data_request) => {
+                            self.handle_floppy_operation(data_request)?
+                        }
+                        FdcRequest::ReadId {
+                            command: _,
+                            drive_head,
+                        } => {
+                            let drive = drive_head & 0x3;
+                            let head = (drive_head >> 2) & 1;
+                            let cylinder = self.fdc.present_cylinder(drive);
+                            self.fdc.complete_transfer([
+                                (head << 2) | drive,
+                                0,
+                                0,
+                                cylinder,
+                                head,
+                                1,
+                                2,
+                            ]);
+                        }
+                    }
                 }
                 // Synchronize PIC's IRQ line with the FDC's output
                 self.pic.set_irq_line(6, self.fdc.irq_output());
