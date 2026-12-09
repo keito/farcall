@@ -67,6 +67,7 @@ impl TestDisk {
                 hdd_geometry: geometry,
                 rom: Some(self.directory.join("bios.rom")),
                 rom_fixed_disk: Some(self.directory.join("option.rom")),
+                rom_vga: None,
             },
             0,
         )

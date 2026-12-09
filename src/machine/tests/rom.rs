@@ -58,6 +58,7 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
                 hdd_geometry: None,
                 rom: Some(rom),
                 rom_fixed_disk: None,
+                rom_vga: None,
             },
             0,
         )

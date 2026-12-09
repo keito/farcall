@@ -213,6 +213,7 @@ impl Machine {
                 hdd_geometry,
                 rom,
                 rom_fixed_disk,
+                rom_vga,
             } => {
                 // Initialize CMOS with floppy settings
                 if let Some(rtc_cmos) = machine.rtc_cmos.as_mut() {
@@ -244,7 +245,7 @@ impl Machine {
 
                     if let Some(rom_fixed_disk) = rom_fixed_disk {
                         machine
-                            .load_rom_fixed_disk(&rom_fixed_disk)
+                            .load_option_rom(&rom_fixed_disk, PhysAddr::from_20bit(0xC8000))
                             .context("Failed to load fixed disk option ROM")?;
 
                         // Load hard disk image
@@ -260,6 +261,12 @@ impl Machine {
                             .transpose()?;
 
                         machine.xt_cf = Some(XtCf::new(image, hdd_geometry)?);
+                    }
+
+                    if let Some(rom_vga) = rom_vga {
+                        machine
+                            .load_option_rom(&rom_vga, PhysAddr::from_20bit(0xC0000))
+                            .context("Failed to load VGA option ROM")?;
                     }
                 }
 
@@ -933,7 +940,7 @@ impl Machine {
         Ok(())
     }
 
-    fn load_rom_fixed_disk(&mut self, path: &Path) -> Result<(), MachineError> {
+    fn load_option_rom(&mut self, path: &Path, address: PhysAddr) -> Result<(), MachineError> {
         let bytes: Vec<u8> = fs::read(path)?;
         if bytes.len() < 512 {
             return Err(MachineError::RomError(
@@ -955,9 +962,8 @@ impl Machine {
             ));
         }
 
-        // Install the ROM at C8000h
-        self.memory
-            .install_rom(bytes, vec![PhysAddr::from_20bit(0xC8000)]);
+        // Install the ROM at address
+        self.memory.install_rom(bytes, vec![address]);
 
         Ok(())
     }
@@ -997,6 +1003,7 @@ pub(crate) enum BootMode {
         hdd_geometry: Option<DiskGeometry>,
         rom: Option<PathBuf>,
         rom_fixed_disk: Option<PathBuf>,
+        rom_vga: Option<PathBuf>,
     },
 }
 
@@ -1015,6 +1022,7 @@ impl BootMode {
                 hdd_geometry: _,
                 rom,
                 rom_fixed_disk: _,
+                rom_vga: _,
             } => rom.is_some(),
         }
     }
