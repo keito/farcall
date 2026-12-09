@@ -1,5 +1,5 @@
 use super::{Cpu, CpuFault, CpuModel, CpuStepResult};
-use crate::cpu::tests::support::segment_caches as segments;
+use crate::cpu::tests::support::{registers, segment_caches as segments};
 use crate::registers::{Reg16, SegmentReg};
 
 // MOV CS,r/m16 (8E /1) is invalid on the 286, including in real mode.
@@ -7,12 +7,6 @@ use crate::registers::{Reg16, SegmentReg};
 // Intel 80286/80287 PRM (1987), PDF page 220, printed B-12 (#UD):
 // https://bitsavers.trailing-edge.com/components/intel/80286/210498-005_80286_and_80287_Programmers_Reference_Manual_1987.pdf#page=220
 // These tests exercise real-mode fault reporting and delivery only.
-
-fn registers(cpu: &Cpu) -> [u16; 8] {
-    [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-    ]
-}
 
 fn setup(instruction: &[u8], start_ip: u16) -> (Cpu, Vec<u8>) {
     let mut cpu = Cpu::new(CpuModel::I80286, 0);
@@ -36,7 +30,7 @@ fn setup(instruction: &[u8], start_ip: u16) -> (Cpu, Vec<u8>) {
 
 fn expect_ud(cpu: &mut Cpu, memory: &mut [u8]) -> u16 {
     let start_ip = cpu.ip;
-    let saved_registers = registers(cpu);
+    let saved_registers = registers(cpu).general();
     let saved_segments = segments(cpu);
     let flags = cpu.flags;
     let msw = cpu.msw;
@@ -53,7 +47,7 @@ fn expect_ud(cpu: &mut Cpu, memory: &mut [u8]) -> u16 {
 
     assert_eq!(restart_ip, start_ip, "restart before any prefixes");
     assert_eq!(cpu.ip, start_ip, "rewind before interrupt delivery");
-    assert_eq!(registers(cpu), saved_registers);
+    assert_eq!(registers(cpu).general(), saved_registers);
     assert_eq!(
         segments(cpu),
         saved_segments,
@@ -114,7 +108,7 @@ fn i286_mov_cs_ud_frame_and_iret_preserve_the_prefixed_instruction_start() {
         let boundary = 0u16.wrapping_sub(instruction.len() as u16);
         for start_ip in [0x0100, boundary] {
             let (mut cpu, mut memory) = setup(instruction, start_ip);
-            let saved_registers = registers(&cpu);
+            let saved_registers = registers(&cpu).general();
             let saved_segments = segments(&cpu);
             let flags = cpu.flags;
             memory[0x18..0x1C].copy_from_slice(&[0x00, 0x04, 0x00, 0x40]); // Vector 6.
@@ -146,7 +140,7 @@ fn i286_mov_cs_ud_frame_and_iret_preserve_the_prefixed_instruction_start() {
                 cpu.ip, start_ip,
                 "IRET returns to MOV CS, including prefixes"
             );
-            assert_eq!(registers(&cpu), saved_registers);
+            assert_eq!(registers(&cpu).general(), saved_registers);
             assert_eq!(segments(&cpu), saved_segments);
             assert_eq!(cpu.flags, flags);
             assert_eq!(cpu.msw, 0xFFFE);
@@ -160,7 +154,7 @@ fn i286_mov_from_cs_to_a_register_remains_valid() {
     for destination in 0..8u8 {
         let (mut cpu, mut memory) = setup(&[0x8C, 0xC8 | destination], 0x0100);
         let saved_segments = segments(&cpu);
-        let mut expected_registers = registers(&cpu);
+        let mut expected_registers = registers(&cpu).general();
         expected_registers[usize::from(destination)] = 0x1000;
         let original_memory = memory.clone();
 
@@ -170,7 +164,7 @@ fn i286_mov_from_cs_to_a_register_remains_valid() {
         ));
 
         assert_eq!(cpu.reg16(Reg16::try_from(destination).unwrap()), 0x1000);
-        assert_eq!(registers(&cpu), expected_registers);
+        assert_eq!(registers(&cpu).general(), expected_registers);
         assert_eq!(segments(&cpu), saved_segments);
         assert_eq!(cpu.ip, 0x0102);
         assert_eq!(cpu.flags, 0x0FD7);

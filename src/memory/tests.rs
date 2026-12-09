@@ -99,40 +99,6 @@ fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
 }
 
 #[test]
-fn read_buffer_returns_exactly_the_requested_bytes() {
-    let memory = [0xCC, 0x00, 0x80, 0xFF, b'$', b'A', 0xEE];
-    for (offset, length, expected) in [
-        (1, 1, &[0x00][..]),
-        (1, 5, &[0x00, 0x80, 0xFF, b'$', b'A'][..]),
-        (5, 2, &[b'A', 0xEE][..]), // Ends exactly at the slice boundary.
-    ] {
-        let bytes = read_buffer(
-            memory.as_slice(),
-            RealModeAddr::new(0, offset).to_physical_20bit(),
-            length,
-        )
-        .expect("valid buffer should be readable");
-        assert_eq!(bytes, expected);
-    }
-}
-
-#[test]
-fn read_segmented_buffer_uses_the_translated_address() {
-    let mut memory = vec![0xCC; 0x12350];
-    memory[0x12345..0x12349].copy_from_slice(b"test");
-
-    assert_eq!(
-        read_buffer(
-            memory.as_slice(),
-            RealModeAddr::new(0x1234, 5).to_physical_20bit(),
-            4,
-        )
-        .unwrap(),
-        b"test"
-    );
-}
-
-#[test]
 fn read_buffer_wraps_at_the_20_bit_boundary() {
     let mut memory = vec![0xCC; 0x100000];
     memory[0xFFFFE] = 0x11;

@@ -6,6 +6,7 @@
 //! NEC uPD765A/B: Write Data and Table 6 (result C/H/R/N after terminal count).
 //! https://cpctech.cpcwiki.de/docs/upd765a/necfdc.htm
 
+use super::floppy::{completion_results, data_request, expect_dma_finished, setup_dma};
 use super::{Machine, disk_image, disk_snapshot, floppy_360kib, machine_with_image};
 use crate::machine::disk::DiskGeometry;
 use crate::machine::fdc::FdcDataRequest;
@@ -19,76 +20,6 @@ fn machine_with_two_disks() -> Machine {
     let mut machine = machine_with_image(Some(image));
     machine.floppy_images[1] = Some(floppy_360kib(other));
     machine
-}
-
-fn setup_dma(machine: &mut Machine, address: usize, byte_count: usize) {
-    let count = u16::try_from(byte_count - 1).unwrap();
-    machine.dma.write(0x0C, 0); // Reset the shared low/high-byte flip-flop.
-    machine.dma.write(0x81, (address >> 16) as u8);
-    for byte in (address as u16).to_le_bytes() {
-        machine.dma.write(0x04, byte);
-    }
-    for byte in count.to_le_bytes() {
-        machine.dma.write(0x05, byte);
-    }
-    machine.dma.write(0x0B, 0x4A); // Channel 2: memory to device, increment address.
-    machine.dma.write(0x0A, 0x02); // Unmask channel 2.
-}
-
-fn data_request(
-    machine: &mut Machine,
-    command: u8,
-    drive: u8,
-    [cylinder, head, sector]: [u8; 3],
-    eot: u8,
-) -> FdcDataRequest {
-    // Use the command parser instead of constructing its private parser state.
-    machine.fdc.write(0x3F2, 0x08); // Enable IRQ without generating a reset event.
-    for byte in [
-        command,
-        (head << 2) | drive,
-        cylinder,
-        head,
-        sector,
-        2, // 512-byte sectors.
-        eot,
-        0x2A,
-        0xFF,
-    ] {
-        machine.fdc.write(0x3F5, byte);
-    }
-    machine.fdc.take_data_request().unwrap()
-}
-
-fn completion_results(machine: &mut Machine) -> [u8; 7] {
-    assert!(machine.fdc.irq_output(), "completion must raise IRQ");
-    let results = std::array::from_fn(|_| {
-        assert_eq!(machine.fdc.read(0x3F4), 0xD0);
-        machine.fdc.read(0x3F5)
-    });
-    assert_eq!(machine.fdc.read(0x3F4), 0x80, "exactly seven result bytes");
-    assert!(
-        !machine.fdc.irq_output(),
-        "reading results acknowledges IRQ"
-    );
-    results
-}
-
-fn expect_dma_finished(machine: &Machine, source: usize, byte_count: usize) {
-    assert_eq!(
-        machine.dma.physical_address() as usize,
-        (source & 0xF0000) | ((source + byte_count) & 0xFFFF),
-        "DMA advances the offset without incrementing its page"
-    );
-    assert_eq!(
-        machine.dma.count_bytes(),
-        0x10000,
-        "count underflows to FFFF"
-    );
-    assert!(
-        machine.dma.is_masked(),
-        "completed transfer masks channel 2"
-    );
 }
 
 fn expect_write(
@@ -113,7 +44,7 @@ fn expect_write(
             [sector * SECTOR_BYTES..(sector + 1) * SECTOR_BYTES]
             .copy_from_slice(&bytes[index * SECTOR_BYTES..(index + 1) * SECTOR_BYTES]);
     }
-    setup_dma(&mut machine, source, bytes.len());
+    setup_dma(&mut machine, source, bytes.len(), 0x4A);
     let command = if multi_track { 0xC5 } else { 0x45 }; // MFM Write Data.
     let request = data_request(&mut machine, command, drive, start, eot);
 
@@ -225,8 +156,7 @@ fn written_sectors_can_be_read_back_through_the_same_handler() {
     let destination = 0x14000;
     let mut expected_memory = machine.memory.ram().to_vec();
     expected_memory[destination..destination + byte_count].copy_from_slice(&bytes);
-    setup_dma(&mut machine, destination, byte_count);
-    machine.dma.write(0x0B, 0x46); // Read direction.
+    setup_dma(&mut machine, destination, byte_count, 0x46);
     let request = data_request(&mut machine, 0xC6, 1, [5, 0, 4], 5);
 
     machine.handle_floppy_operation(request).unwrap();
@@ -252,7 +182,7 @@ fn truncated_first_or_later_sector_is_rejected_before_any_write() {
             .unwrap()
             .bytes
             .truncate(image_length);
-        setup_dma(&mut machine, SOURCE, sector_count * SECTOR_BYTES);
+        setup_dma(&mut machine, SOURCE, sector_count * SECTOR_BYTES, 0x4A);
         let request = data_request(&mut machine, 0x45, 1, [0, 0, 1], 9);
         expect_rejected_write(&mut machine, request);
     }
@@ -268,14 +198,14 @@ fn invalid_geometry_or_track_progression_is_rejected_before_any_write() {
         (0xC5, [0, 1, 9], 2), // Cannot continue beyond the last head.
     ] {
         let mut machine = machine_with_two_disks();
-        setup_dma(&mut machine, SOURCE, sector_count * SECTOR_BYTES);
+        setup_dma(&mut machine, SOURCE, sector_count * SECTOR_BYTES, 0x4A);
         let request = data_request(&mut machine, command, 1, start, 9);
         expect_rejected_write(&mut machine, request);
     }
     // A valid first sector followed by an absent second head must not be written.
     let mut machine = machine_with_two_disks();
     machine.floppy_images[1].as_mut().unwrap().geometry.heads = 1;
-    setup_dma(&mut machine, SOURCE, 2 * SECTOR_BYTES);
+    setup_dma(&mut machine, SOURCE, 2 * SECTOR_BYTES, 0x4A);
     let request = data_request(&mut machine, 0xC5, 1, [0, 0, 9], 9);
     expect_rejected_write(&mut machine, request);
 }
@@ -291,8 +221,7 @@ fn unsupported_dma_or_unreadable_source_is_rejected_without_changes() {
         (0x3FE00, 1024, 0x4A, false), // Source exceeds the fixture's RAM.
     ] {
         let mut machine = machine_with_two_disks();
-        setup_dma(&mut machine, address, count);
-        machine.dma.write(0x0B, mode);
+        setup_dma(&mut machine, address, count, mode);
         if masked {
             machine.dma.write(0x0A, 0x06);
         }
@@ -308,7 +237,7 @@ fn missing_selected_disk_completes_with_error_and_preserves_other_drive() {
         machine.floppy_images[drive as usize] = None;
         let disks = disk_snapshot(&machine);
         let memory = machine.memory.ram().to_vec();
-        setup_dma(&mut machine, SOURCE, SECTOR_BYTES);
+        setup_dma(&mut machine, SOURCE, SECTOR_BYTES, 0x4A);
         let request = data_request(&mut machine, 0x45, drive, [5, 1, 4], 9);
 
         machine.handle_floppy_operation(request).unwrap();
@@ -349,7 +278,7 @@ fn writes_use_selected_disk_geometry_for_all_supported_image_sizes() {
         machine.memory.ram_mut()[SOURCE..SOURCE + SECTOR_BYTES].copy_from_slice(&bytes);
         let memory = machine.memory.ram().to_vec();
         image[destination * SECTOR_BYTES..(destination + 1) * SECTOR_BYTES].copy_from_slice(&bytes);
-        setup_dma(&mut machine, SOURCE, SECTOR_BYTES);
+        setup_dma(&mut machine, SOURCE, SECTOR_BYTES, 0x4A);
         let command = if heads == 1 { 0x45 } else { 0xC5 };
         let request = data_request(&mut machine, command, 1, start, 9);
 
@@ -399,7 +328,7 @@ fn machine_port_dispatch_executes_write_after_the_last_parameter() {
     let original = disk_snapshot(&machine);
     let mut expected = original.clone();
     expected[1].as_mut().unwrap().0[..bytes.len()].copy_from_slice(&bytes);
-    setup_dma(&mut machine, SOURCE, bytes.len());
+    setup_dma(&mut machine, SOURCE, bytes.len(), 0x4A);
     machine.write_port8(0x3F2, 0x08).unwrap();
     for byte in [0x45, 1, 0, 0, 1, 2, 9, 0x2A] {
         machine.write_port8(0x3F5, byte).unwrap();

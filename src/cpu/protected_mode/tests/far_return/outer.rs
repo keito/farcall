@@ -1,8 +1,7 @@
 use super::{
-    Cpu, CpuError, CpuModel, CpuSnapshot, CpuStepResult, Encoding, MemoryError, SegmentDescriptor,
-    SegmentReg, SegmentState,
+    Cpu, CpuError, CpuModel, CpuSnapshot, CpuStepResult, Encoding, MemoryError, SegmentReg,
 };
-use crate::cpu::tests::support::{SegmentSnapshot, segment_snapshot};
+use crate::cpu::tests::support::{SegmentSnapshot, segment, segment_snapshot, write_descriptor};
 
 // Outer RETF frames contain IP, CS, N parameter bytes, saved SP, saved SS.
 // Source-frame size is 8+N; restored SP is saved SP+N modulo 65536.
@@ -46,24 +45,6 @@ struct Fixture {
     cs_entry: usize,
     ss_entry: usize,
     saved_sp: u16,
-}
-
-fn segment(value: u16, base: u32, limit: u16, access: u8) -> SegmentState {
-    SegmentState::from_descriptor(
-        value,
-        SegmentDescriptor {
-            base,
-            limit,
-            access,
-        },
-    )
-}
-
-fn write_descriptor(memory: &mut [u8], address: usize, base: u32, limit: u16, access: u8) {
-    let base = base.to_le_bytes();
-    let limit = limit.to_le_bytes();
-    memory[address..address + 8]
-        .copy_from_slice(&[limit[0], limit[1], base[0], base[1], base[2], access, 0, 0]);
 }
 
 impl Fixture {

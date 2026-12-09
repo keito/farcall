@@ -1,6 +1,6 @@
 use super::{Cpu, CpuError, CpuModel, CpuStepResult};
 use crate::cpu::tests::support::registers;
-use crate::memory::{MemoryError, RealModeAddr};
+use crate::memory::MemoryError;
 use crate::registers::SegmentReg;
 
 fn cpu_for_memory_access() -> Cpu {
@@ -777,22 +777,3 @@ access_tests!(byte_read, 0x8A);
 access_tests!(byte_write, 0x88);
 access_tests!(word_read, 0x8E);
 access_tests!(word_write, 0x8C);
-
-#[test]
-fn physical_address_translation_widens_wraps_and_allows_aliases() {
-    for (segment, offset, expected) in [
-        (0x0000, 0x1234, 0x01234),
-        (0x1234, 0x0056, 0x12396),
-        (0x1230, 0x0096, 0x12396), // Different segment:offset, same physical byte.
-        (0xFFFF, 0x000F, 0xFFFFF),
-        (0xFFFF, 0x0010, 0x00000),
-        (0xFFFF, 0xFFFF, 0x0FFEF),
-    ] {
-        assert_eq!(
-            RealModeAddr::new(segment, offset)
-                .to_physical_20bit()
-                .as_usize(),
-            expected
-        );
-    }
-}

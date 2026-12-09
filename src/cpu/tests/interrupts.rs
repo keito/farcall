@@ -1,3 +1,4 @@
+use super::support::registers;
 use super::{Cpu, CpuError, CpuModel, CpuStepResult, MemoryError};
 use crate::registers::SegmentReg;
 
@@ -5,21 +6,6 @@ use crate::registers::SegmentReg;
 // software interrupt mechanics, not delivery of hardware IRQs or debug traps.
 // https://pdos.csail.mit.edu/6.828/2004/readings/i386/INT.htm
 // https://pdos.csail.mit.edu/6.828/2004/readings/i386/IRET.htm
-
-fn other_registers(cpu: &Cpu) -> [u16; 10] {
-    [
-        cpu.ax,
-        cpu.bx,
-        cpu.cx,
-        cpu.dx,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
 
 fn cpu_with_distinct_registers() -> Cpu {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -41,7 +27,7 @@ fn cli_clears_only_interrupt_enable_and_advances_ip_including_wrap() {
             let mut cpu = cpu_with_distinct_registers();
             cpu.ip = ip;
             cpu.flags = flags;
-            let original_registers = other_registers(&cpu);
+            let original_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x20000];
             memory[0x10000 + usize::from(ip)] = 0xFA;
             let original_memory = memory.clone();
@@ -55,7 +41,7 @@ fn cli_clears_only_interrupt_enable_and_advances_ip_including_wrap() {
             assert_eq!(cpu.ip, next_ip);
             assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0x1000);
             assert_eq!(cpu.sp, 0x0800);
-            assert_eq!(other_registers(&cpu), original_registers);
+            assert_eq!(registers(&cpu), original_registers);
             assert!(memory == original_memory);
         }
     }
@@ -92,7 +78,7 @@ fn int_decoder_reports_unsigned_vector_and_advances_return_ip_including_wrap() {
             let mut cpu = cpu_with_distinct_registers();
             cpu.ip = ip;
             cpu.flags = 0xFFD7;
-            let original_registers = other_registers(&cpu);
+            let original_registers = registers(&cpu);
             let mut memory = vec![0xCC; 0x20000];
             memory[0x10000 + usize::from(ip)] = 0xCD;
             memory[operand_address] = interrupt;
@@ -106,7 +92,7 @@ fn int_decoder_reports_unsigned_vector_and_advances_return_ip_including_wrap() {
             assert_eq!(cpu.segment_reg(SegmentReg::Cs), 0x1000);
             assert_eq!(cpu.sp, 0x0800, "decoding must not push a second frame");
             assert_eq!(cpu.flags, 0xFFD7);
-            assert_eq!(other_registers(&cpu), original_registers);
+            assert_eq!(registers(&cpu), original_registers);
             assert!(memory == original_memory);
         }
     }
@@ -121,7 +107,9 @@ fn interrupt_entry_reads_both_vector_words_and_saves_original_flags_cs_ip() {
             let mut cpu = cpu_with_distinct_registers();
             cpu.ip = 0xABCD; // Already points after the INT instruction.
             cpu.flags = flags;
-            let original_registers = other_registers(&cpu);
+            let mut expected_registers = registers(&cpu);
+            expected_registers.cs = 0x5678;
+            expected_registers.sp = 0x07FA;
             let mut memory = vec![0xCC; 0x100000];
             let vector = usize::from(interrupt) * 4;
             // IP=1234h, CS=5678h, stored at physical segment zero.
@@ -137,7 +125,7 @@ fn interrupt_entry_reads_both_vector_words_and_saves_original_flags_cs_ip() {
             assert_eq!((cpu.segment_reg(SegmentReg::Cs), cpu.ip), (0x5678, 0x1234));
             assert_eq!(cpu.sp, 0x07FA);
             assert_eq!(cpu.flags, flags & !0x0300, "only IF and TF clear");
-            assert_eq!(other_registers(&cpu), original_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(
                 memory == expected_memory,
                 "vector={interrupt:02X}, flags={flags:04X}"
@@ -151,7 +139,9 @@ fn iret_restores_a_prebuilt_frame_in_ip_cs_flags_order_without_writing_memory() 
     for restored_flags in [0xF002u16, 0xF203, 0xF102, 0xFFD7] {
         let mut cpu = cpu_with_distinct_registers();
         cpu.flags = restored_flags ^ 0x0FD5; // Opposite values for writable flags.
-        let original_registers = other_registers(&cpu);
+        let mut expected_registers = registers(&cpu);
+        expected_registers.cs = 0x1357;
+        expected_registers.sp = 0x0806;
         let mut memory = vec![0xCC; 0x40000];
         memory[0x10100] = 0xCF;
         let [flags_low, flags_high] = restored_flags.to_le_bytes();
@@ -170,7 +160,7 @@ fn iret_restores_a_prebuilt_frame_in_ip_cs_flags_order_without_writing_memory() 
         );
         assert_eq!(cpu.sp, 0x0806);
         assert_eq!(cpu.flags, restored_flags);
-        assert_eq!(other_registers(&cpu), original_registers);
+        assert_eq!(registers(&cpu), expected_registers);
         assert!(memory == original_memory, "popping doesn't erase the frame");
     }
 }
@@ -188,7 +178,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
         cpu.sp = sp;
         cpu.ip = 0x3456;
         cpu.flags = 0xFFD7;
-        let original_registers = other_registers(&cpu);
+        let original_registers = registers(&cpu);
         let mut memory = vec![0xCC; 0x100000];
         memory[0x0180..0x0184].copy_from_slice(&[0x00, 0x01, 0x00, 0x20]);
         memory[0x20100] = 0xCF;
@@ -221,7 +211,7 @@ fn interrupt_and_iret_wrap_stack_offsets_and_the_twenty_bit_bus() {
             (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
             (0x1000, 0x3456, sp, 0xFFD7)
         );
-        assert_eq!(other_registers(&cpu), original_registers);
+        assert_eq!(registers(&cpu), original_registers);
         assert!(memory == expected_memory);
     }
 }
@@ -231,7 +221,7 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
     let mut cpu = cpu_with_distinct_registers();
     cpu.ip = 0x1234;
     cpu.flags = 0xF6D7;
-    let original_registers = other_registers(&cpu);
+    let original_registers = registers(&cpu);
     let mut memory = vec![0xCC; 0x40000];
     memory[0x0180..0x0188].copy_from_slice(&[
         0x00, 0x02, 0x00, 0x20, // INT 60h -> 2000:0200
@@ -274,7 +264,7 @@ fn nested_interrupt_frames_return_to_their_respective_callers() {
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp, cpu.flags),
         (0x1000, 0x1234, 0x0800, 0xF6D7)
     );
-    assert_eq!(other_registers(&cpu), original_registers);
+    assert_eq!(registers(&cpu), original_registers);
 }
 
 #[test]

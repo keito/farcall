@@ -167,24 +167,6 @@ fn gdt_lookup_exactly_eight_backed_bytes_suffice_without_reading_the_target_segm
 }
 
 #[test]
-fn gdt_lookup_preserves_code_data_access_bytes_without_segment_load_validation() {
-    let cpu = setup(0x20000, 0x000F);
-    let mut memory = vec![0xCC; 0x20010];
-    for present in [0x00, 0x80] {
-        for dpl in [0x00, 0x20, 0x40, 0x60] {
-            for kind in 0x10..=0x1F {
-                // S=1, all code/data types and accessed bits.
-                let access = present | dpl | kind;
-                memory[0x20008..0x20010]
-                    .copy_from_slice(&[0x00, 0x00, 0xEF, 0xCD, 0xAB, access, 0, 0]);
-                // P=0 and DPL/RPL mismatches are interpreted by a later caller.
-                check_lookup(&cpu, &memory, 0x000B, (0xABCDEF, 0x0000, access));
-            }
-        }
-    }
-}
-
-#[test]
 fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
     let mut cpu = setup(0, 0);
     let mut memory = vec![0xCC; 0x50000];

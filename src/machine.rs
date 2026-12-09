@@ -47,6 +47,7 @@ mod pc_keyboard;
 mod pic;
 mod pit;
 mod ppi;
+mod rtc_cmos;
 #[cfg(test)]
 mod tests;
 mod xt_cf;

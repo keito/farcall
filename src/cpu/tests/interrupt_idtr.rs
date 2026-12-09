@@ -1,5 +1,5 @@
 use super::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, MemoryError};
-use crate::cpu::tests::support::step;
+use crate::cpu::tests::support::{registers, step};
 use crate::registers::SegmentReg;
 
 // In 286 real mode, IDTR.base locates the four-byte IP:CS vector entries.
@@ -24,21 +24,6 @@ fn setup(model: CpuModel) -> (Cpu, Vec<u8>) {
     cpu.gdtr.base = 0xABCDEF;
     cpu.gdtr.limit = 0x1234;
     (cpu, vec![0xCC; 0x100000])
-}
-
-fn other_registers(cpu: &Cpu) -> [u16; 10] {
-    [
-        cpu.ax,
-        cpu.bx,
-        cpu.cx,
-        cpu.dx,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
 }
 
 fn system_registers(cpu: &Cpu) -> (u16, u32, u16, u32, u16) {
@@ -75,7 +60,9 @@ fn check_entry(
         memory[relocated_address..relocated_address + 4].copy_from_slice(&[0x33, 0x33, 0x44, 0x44]);
     }
     memory[vector_address..vector_address + 4].copy_from_slice(&[0x57, 0x13, 0xBC, 0x9A]);
-    let saved = other_registers(&cpu);
+    let mut expected_registers = registers(&cpu);
+    expected_registers.cs = 0x9ABC;
+    expected_registers.sp = 0x07FA;
     let saved_system = system_registers(&cpu);
     let mut expected_memory = memory.clone();
     let [flags_low, flags_high] = flags.to_le_bytes();
@@ -93,7 +80,7 @@ fn check_entry(
     assert_eq!(cpu.sp, 0x07FA, "push one six-byte real-mode frame");
     assert_eq!(cpu.flags, flags & !0x0300, "clear only IF and TF");
     assert!(!cpu.halted, "interrupt entry wakes the CPU");
-    assert_eq!(other_registers(&cpu), saved);
+    assert_eq!(registers(&cpu), expected_registers);
     assert_eq!(system_registers(&cpu), saved_system);
     assert!(memory == expected_memory, "only the stack frame is written");
 }
@@ -204,7 +191,7 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 0xB8, 0xEF, 0xBE, // Handler: MOV AX,BEEFh.
                 0xCF, // IRET.
             ]);
-            let mut expected_registers = other_registers(&cpu);
+            let mut expected_registers = registers(&cpu);
             let mut expected_memory = memory.clone();
 
             step(&mut cpu, &mut memory); // LIDT.
@@ -217,7 +204,7 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 (0xFFFE, 0xABCDEF, 0x1234, base, 0x03FF)
             );
             assert_eq!(cpu.flags, flags);
-            assert_eq!(other_registers(&cpu), expected_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory);
 
             // CPU decoding reports an interrupt event; Machine normally calls
@@ -243,7 +230,9 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 (0x6000, 0x0400, 0x07FA)
             );
             assert_eq!(cpu.flags, flags & !0x0300);
-            assert_eq!(other_registers(&cpu), expected_registers);
+            expected_registers.cs = 0x6000;
+            expected_registers.sp = 0x07FA;
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory);
 
             step(&mut cpu, &mut memory); // MOV AX,BEEFh.
@@ -253,16 +242,18 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 (0x6000, 0x0403, 0x07FA)
             );
             assert_eq!(cpu.flags, flags & !0x0300);
-            assert_eq!(other_registers(&cpu), expected_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory);
 
             step(&mut cpu, &mut memory); // IRET.
+            expected_registers.cs = 0x1000;
+            expected_registers.sp = 0x0800;
             assert_eq!(
                 (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
                 (0x1000, 0x0108, 0x0800)
             );
             assert_eq!(cpu.flags, flags);
-            assert_eq!(other_registers(&cpu), expected_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(
                 memory == expected_memory,
                 "IRET leaves the saved frame in RAM"
@@ -274,7 +265,7 @@ fn i286_lidt_int_handler_and_iret_round_trip_uses_the_new_table() {
                 (0x1000, 0x0109, 0x0800)
             );
             assert_eq!(cpu.flags, flags);
-            assert_eq!(other_registers(&cpu), expected_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert_eq!(
                 system_registers(&cpu),
                 (0xFFFE, 0xABCDEF, 0x1234, base, 0x03FF)
@@ -299,7 +290,9 @@ fn i286_int_int3_and_into_deliver_through_the_relocated_table() {
         let offset = usize::from(vector) * 4;
         memory[offset..offset + 4].copy_from_slice(&[0x11, 0x11, 0x22, 0x22]);
         memory[0x23457 + offset..0x2345B + offset].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
-        let saved = other_registers(&cpu);
+        let mut expected_registers = registers(&cpu);
+        expected_registers.cs = 0x6000;
+        expected_registers.sp = 0x07FA;
         let saved_system = system_registers(&cpu);
         let mut expected_memory = memory.clone();
 
@@ -320,7 +313,7 @@ fn i286_int_int3_and_into_deliver_through_the_relocated_table() {
             (0x6000, 0x0400, 0x07FA)
         );
         assert_eq!(cpu.flags, 0x0CD7);
-        assert_eq!(other_registers(&cpu), saved);
+        assert_eq!(registers(&cpu), expected_registers);
         assert_eq!(system_registers(&cpu), saved_system);
         assert!(memory == expected_memory);
     }
@@ -337,7 +330,7 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
     memory[0x00018..0x0001C].copy_from_slice(&[0x11, 0x11, 0x22, 0x22]);
     memory[0x20018..0x2001C].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
     memory[0x60400] = 0xCF; // Handler: IRET.
-    let saved = other_registers(&cpu);
+    let saved = registers(&cpu);
     let saved_system = system_registers(&cpu);
     let mut expected_memory = memory.clone();
 
@@ -370,7 +363,7 @@ fn i286_ud_exception_and_iret_use_the_relocated_table_and_restart_before_prefixe
         (0x1000, 0x0100, 0x0800)
     );
     assert_eq!(cpu.flags, 0x0ED7);
-    assert_eq!(other_registers(&cpu), saved);
+    assert_eq!(registers(&cpu), saved);
     assert_eq!(system_registers(&cpu), saved_system);
     assert!(memory == expected_memory);
 }
@@ -419,7 +412,9 @@ fn check_limit_entry(
     // Distinguish exception 8 from both the requested vector and physical IVT.
     memory[0x20..0x24].copy_from_slice(&[0x11, 0x11, 0x22, 0x22]);
     memory[base as usize + 0x20..base as usize + 0x24].copy_from_slice(&[0x00, 0x04, 0x00, 0x60]);
-    let saved = other_registers(&cpu);
+    let mut expected_registers = registers(&cpu);
+    expected_registers.cs = if fault || vector == 8 { 0x6000 } else { 0x7000 };
+    expected_registers.sp = 0x07FA;
     let saved_system = system_registers(&cpu);
     let mut expected_memory = memory.clone();
     let saved_ip = if fault { restart_ip } else { 0xABCD };
@@ -448,7 +443,7 @@ fn check_limit_entry(
         "save original FLAGS, then clear IF and TF"
     );
     assert!(!cpu.halted);
-    assert_eq!(other_registers(&cpu), saved);
+    assert_eq!(registers(&cpu), expected_registers);
     assert_eq!(system_registers(&cpu), saved_system);
     assert!(
         memory == expected_memory,

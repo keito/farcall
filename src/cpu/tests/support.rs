@@ -1,4 +1,4 @@
-//! Test observations only: expected addresses, values and flags stay in the tests.
+//! Shared test setup and observations; expected results stay in the tests.
 
 use super::super::{Cpu, CpuModel, CpuStepResult, SegmentState, protected_mode::SegmentDescriptor};
 use crate::registers::SegmentReg;
@@ -157,4 +157,30 @@ impl CpuSnapshot {
             halted: cpu.halted,
         }
     }
+}
+
+// Build cached segment state without coupling fixtures to descriptor decoding.
+pub(crate) fn segment(value: u16, base: u32, limit: u16, access: u8) -> SegmentState {
+    SegmentState::from_descriptor(
+        value,
+        SegmentDescriptor {
+            base,
+            limit,
+            access,
+        },
+    )
+}
+
+// Address is the physical location of the entry, not a selector or table offset.
+pub(crate) fn write_descriptor(
+    memory: &mut [u8],
+    address: usize,
+    base: u32,
+    limit: u16,
+    access: u8,
+) {
+    let base = base.to_le_bytes();
+    let limit = limit.to_le_bytes();
+    memory[address..address + 8]
+        .copy_from_slice(&[limit[0], limit[1], base[0], base[1], base[2], access, 0, 0]);
 }

@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // Intel SDM, Architecture Compatibility, PUSH SP: the 8088 pushes the
@@ -54,19 +55,8 @@ fn check_push_sp(
             cpu.sp = initial_sp;
             cpu.ip = 0x0100;
             cpu.flags = initial_flags;
-            let other_registers = [
-                cpu.ax,
-                cpu.cx,
-                cpu.dx,
-                cpu.bx,
-                cpu.bp,
-                cpu.si,
-                cpu.di,
-                cpu.segment_reg(SegmentReg::Cs),
-                cpu.segment_reg(SegmentReg::Ds),
-                cpu.segment_reg(SegmentReg::Ss),
-                cpu.segment_reg(SegmentReg::Es),
-            ];
+            let mut expected_registers = registers(&cpu);
+            expected_registers.sp = expected_sp;
             let mut memory = vec![0xCC; 0x50000];
             memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
             let mut expected_memory = memory.clone();
@@ -81,22 +71,7 @@ fn check_push_sp(
             assert_eq!(cpu.sp, expected_sp);
             assert_eq!(cpu.ip, expected_ip, "consume only the instruction bytes");
             assert_eq!(cpu.flags, initial_flags, "PUSH preserves every flag");
-            assert_eq!(
-                [
-                    cpu.ax,
-                    cpu.cx,
-                    cpu.dx,
-                    cpu.bx,
-                    cpu.bp,
-                    cpu.si,
-                    cpu.di,
-                    cpu.segment_reg(SegmentReg::Cs),
-                    cpu.segment_reg(SegmentReg::Ds),
-                    cpu.segment_reg(SegmentReg::Ss),
-                    cpu.segment_reg(SegmentReg::Es),
-                ],
-                other_registers
-            );
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory, "write only the two stack bytes");
         }
     }

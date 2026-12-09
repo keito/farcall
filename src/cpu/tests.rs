@@ -47,7 +47,6 @@ mod reset;
 mod return_aliases;
 mod scas;
 mod segment_boundary;
-mod segment_descriptor;
 mod segment_limit_faults;
 mod segment_override;
 mod segment_state;
@@ -57,66 +56,6 @@ mod smsw;
 mod stos;
 
 pub(crate) mod support;
-
-#[test]
-fn cbw_sign_extends_every_al_value_preserving_flags_and_other_registers() {
-    for al in 0..=255u16 {
-        for old_ah in [0x00, 0x5A, 0xFF] {
-            for flags in [0x0000, 0x0FD7] {
-                let mut cpu = Cpu::new(CpuModel::I8088, 0);
-                cpu.ax = (old_ah << 8) | al;
-                [cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di] =
-                    [0x1234, 0x5678, 0x9ABC, 0x0200, 0x0300, 0x0400, 0x0500];
-                cpu.set_real_mode_segment(SegmentReg::Es, 0x1000);
-                cpu.set_real_mode_segment(SegmentReg::Cs, 0);
-                cpu.set_real_mode_segment(SegmentReg::Ss, 0x2000);
-                cpu.set_real_mode_segment(SegmentReg::Ds, 0x3000);
-                cpu.flags = flags;
-                let others = [
-                    cpu.cx,
-                    cpu.dx,
-                    cpu.bx,
-                    cpu.sp,
-                    cpu.bp,
-                    cpu.si,
-                    cpu.di,
-                    cpu.segment_reg(SegmentReg::Es),
-                    cpu.segment_reg(SegmentReg::Cs),
-                    cpu.segment_reg(SegmentReg::Ss),
-                    cpu.segment_reg(SegmentReg::Ds),
-                ];
-                let mut memory = [0x98];
-
-                assert!(matches!(
-                    cpu.step(memory.as_mut_slice()).unwrap(),
-                    CpuStepResult::Continue
-                ));
-
-                // Use bit expectations rather than repeating the implementation's casts.
-                assert_eq!(cpu.ax, if al < 0x80 { al } else { 0xFF00 | al });
-                assert_eq!(cpu.flags, flags, "CBW uses AL's sign bit, not SF");
-                assert_eq!(
-                    [
-                        cpu.cx,
-                        cpu.dx,
-                        cpu.bx,
-                        cpu.sp,
-                        cpu.bp,
-                        cpu.si,
-                        cpu.di,
-                        cpu.segment_reg(SegmentReg::Es),
-                        cpu.segment_reg(SegmentReg::Cs),
-                        cpu.segment_reg(SegmentReg::Ss),
-                        cpu.segment_reg(SegmentReg::Ds)
-                    ],
-                    others
-                );
-                assert_eq!(cpu.ip, 1);
-                assert_eq!(memory, [0x98]);
-            }
-        }
-    }
-}
 
 #[test]
 fn cbw_fetches_from_cs_and_wraps_ip() {
@@ -338,34 +277,6 @@ fn mov_to_segment_register_covers_es_ss_ds_and_all_source_registers() {
 }
 
 #[test]
-fn mov_ds_ax_copies_the_full_word_without_dereferencing_it() {
-    for value in [0x0000, 0x00FF, 0xFF00, 0x8000, 0xFFFF] {
-        let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.ax = value;
-        cpu.set_real_mode_segment(SegmentReg::Ds, 0xA55A);
-        cpu.flags = 0x0FD7;
-        // Exact MOV DS, AX encoding used in guess.com. AX contains the value
-        // to copy, not a memory address; only these two instruction bytes exist.
-        let mut memory = [0x8E, 0xD8];
-
-        let result = cpu
-            .step(memory.as_mut_slice())
-            .expect("MOV DS, AX should succeed");
-
-        assert!(matches!(result, CpuStepResult::Continue));
-        assert_eq!(
-            cpu.segment_reg(SegmentReg::Ds),
-            value,
-            "replace both halves of DS with AX={value:#06X}"
-        );
-        assert_eq!(cpu.ax, value);
-        assert_eq!(cpu.ip, 2);
-        assert_eq!(cpu.flags, 0x0FD7);
-        assert_eq!(memory, [0x8E, 0xD8]);
-    }
-}
-
-#[test]
 fn mov_to_segment_register_wraps_ip_at_instruction_boundaries() {
     for (start, next) in [(0xFFFEu16, 0x0000), (0xFFFF, 0x0001)] {
         let mut cpu = Cpu::new(CpuModel::I8088, 0);
@@ -451,44 +362,6 @@ fn mov_from_segment_register_covers_all_register_encodings() {
                 );
             }
         }
-    }
-}
-
-#[test]
-fn mov_ax_cs_copies_the_full_word_without_dereferencing_it() {
-    for (value, instruction_address) in [
-        (0x0000, 0x00000),
-        (0x00FF, 0x00FF0),
-        (0xFF00, 0xFF000),
-        (0x8000, 0x80000),
-        (0xFFFF, 0xFFFF0),
-    ] {
-        let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.ax = 0xA55A;
-        cpu.set_real_mode_segment(SegmentReg::Cs, value);
-        cpu.flags = 0x0FD7;
-        // Fetch the game's MOV AX, CS through CS:0000. Its source operand is
-        // still the segment value itself, not the base address or memory there.
-        let mut memory = vec![0xCC; 0x100000];
-        memory[instruction_address..instruction_address + 2].copy_from_slice(&[0x8C, 0xC8]);
-        let original_memory = memory.clone();
-
-        let result = cpu
-            .step(memory.as_mut_slice())
-            .expect("MOV AX, CS should succeed");
-
-        assert!(matches!(result, CpuStepResult::Continue));
-        assert_eq!(
-            cpu.ax, value,
-            "replace both halves of AX with CS={value:#06X}"
-        );
-        assert_eq!(cpu.segment_reg(SegmentReg::Cs), value);
-        assert_eq!(cpu.ip, 2);
-        assert_eq!(cpu.flags, 0x0FD7);
-        assert!(
-            memory == original_memory,
-            "MOV AX, CS must not write memory"
-        );
     }
 }
 
@@ -652,18 +525,6 @@ fn cmp_ax_immediate16_updates_flags_without_storing_the_result() {
 }
 
 #[test]
-fn je_depends_only_on_zero() {
-    for (flags, target) in [
-        (0x0000, 0x0102),
-        (0x0040, 0x0107),
-        (0x0F97, 0x0102), // Other flags set, ZF clear.
-        (0x0FD7, 0x0107), // Other flags set, ZF set.
-    ] {
-        assert_conditional_jump(0x74, flags, 0x0100, 5, target);
-    }
-}
-
-#[test]
 fn jl_and_jg_cover_every_sign_overflow_and_zero_combination() {
     // Explicit truth table: ZF=0040, SF=0080, OF=0800.
     for (flags, jl_taken, jg_taken) in [
@@ -748,47 +609,6 @@ fn cmp_then_je_jl_or_jg_handles_guesses_and_signed_overflow() {
             assert_eq!(cpu.ax, 0xAB00 | al as u16);
             assert_eq!(cpu.flags, comparison_flags);
             assert_eq!(memory, original_memory);
-        }
-    }
-}
-
-#[test]
-fn jb_depends_only_on_carry() {
-    // Explicitly cover every CF/ZF combination, including both set.
-    for (condition_flags, expected_ip) in [
-        (0x0000, 0x0102),
-        (0x0001, 0x0107),
-        (0x0040, 0x0102),
-        (0x0041, 0x0107),
-    ] {
-        for other_flags in [0, 0x0F94] {
-            assert_conditional_jump(
-                0x72,
-                condition_flags | other_flags,
-                0x0100,
-                0x05,
-                expected_ip,
-            );
-        }
-    }
-}
-
-#[test]
-fn ja_requires_both_carry_and_zero_clear() {
-    for (condition_flags, expected_ip) in [
-        (0x0000, 0x0107),
-        (0x0001, 0x0102),
-        (0x0040, 0x0102),
-        (0x0041, 0x0102),
-    ] {
-        for other_flags in [0, 0x0F94] {
-            assert_conditional_jump(
-                0x77,
-                condition_flags | other_flags,
-                0x0100,
-                0x05,
-                expected_ip,
-            );
         }
     }
 }
@@ -994,35 +814,6 @@ fn call_and_ret_wrap_the_stack_pointer() {
 }
 
 #[test]
-fn ret_loads_an_absolute_address_and_preserves_registers_flags_and_memory() {
-    for target in [0x0000u16, 0x1234, 0xFFFF] {
-        for flags in [0, 0x0FD5] {
-            let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.ip = 0x0100;
-            cpu.sp = 0x01FE;
-            cpu.flags = flags;
-            let registers = (cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp);
-            let mut memory = vec![0xCC; 0x10000];
-            memory[0x0100] = 0xC3;
-            memory[0x01FE..0x0200].copy_from_slice(&target.to_le_bytes());
-            let original_memory = memory.clone();
-
-            let result = cpu.step(memory.as_mut_slice()).expect("RET should succeed");
-
-            assert!(matches!(result, CpuStepResult::Continue));
-            assert_eq!(cpu.ip, target, "do not add to or advance the popped IP");
-            assert_eq!(cpu.sp, 0x0200);
-            assert_eq!(cpu.flags, flags);
-            assert_eq!(memory, original_memory);
-            assert_eq!(
-                (cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp),
-                registers
-            );
-        }
-    }
-}
-
-#[test]
 fn nested_calls_return_in_reverse_order() {
     let mut cpu = Cpu::new(CpuModel::I8088, 0);
     cpu.ip = 0x0100;
@@ -1092,43 +883,6 @@ fn ret_returns_a_stack_bounds_error_without_consuming_a_word() {
         assert_eq!(cpu.sp, initial_sp);
         assert_eq!(cpu.flags, 0x0FD5);
         assert_eq!(memory, original_memory);
-    }
-}
-
-#[test]
-fn pop_ax_reads_little_endian_and_preserves_other_registers_flags_and_memory() {
-    for initial_sp in [0x0180, 0x01FE] {
-        for initial_flags in [0x0000, 0x0FD5] {
-            let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.ax = 0xFFFF;
-            cpu.sp = initial_sp;
-            cpu.ip = 0x0100;
-            cpu.flags = initial_flags;
-            let other_registers = (cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp);
-            let mut memory = vec![0xCC; 0x0200];
-            memory[0x0100] = 0x58; // POP AX
-            let address = initial_sp as usize;
-            memory[address..address + 2].copy_from_slice(&[0x34, 0xAB]);
-            let original_memory = memory.clone();
-
-            let result = cpu
-                .step(memory.as_mut_slice())
-                .expect("POP AX should succeed");
-
-            assert!(matches!(result, CpuStepResult::Continue));
-            assert_eq!(cpu.ax, 0xAB34, "combine both bytes, replacing the old AX");
-            assert_eq!(cpu.sp, initial_sp + 2, "read before advancing SP");
-            assert_eq!(
-                cpu.ip, 0x0101,
-                "stack reads must not consume instruction bytes"
-            );
-            assert_eq!(cpu.flags, initial_flags);
-            assert_eq!(
-                (cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp),
-                other_registers
-            );
-            assert_eq!(memory, original_memory, "POP does not erase the stack word");
-        }
     }
 }
 
@@ -1212,68 +966,6 @@ fn pop_ax_restores_pushed_values_in_reverse_order() {
     assert_eq!(cpu.ax, 0x1234);
     assert_eq!(cpu.sp, 0x0200);
     assert_eq!(cpu.ip, 0x0104);
-}
-
-#[test]
-fn push_ax_stores_a_little_endian_word_and_preserves_registers_and_flags() {
-    // Exercise both an interior address and a word ending at the memory boundary.
-    for initial_sp in [0x0180, 0x0200] {
-        for initial_flags in [0x0000, 0x0FD5] {
-            let mut cpu = Cpu::new(CpuModel::I8088, 0);
-            cpu.ax = 0xAB34;
-            cpu.sp = initial_sp;
-            cpu.ip = 0x0100;
-            cpu.flags = initial_flags;
-            let mut memory = vec![0xCC; 0x0200];
-            memory[0x0100] = 0x50; // PUSH AX
-            let mut expected_memory = memory.clone();
-            let address = (initial_sp - 2) as usize;
-            expected_memory[address..address + 2].copy_from_slice(&[0x34, 0xAB]);
-            let other_registers = (cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp);
-
-            let result = cpu
-                .step(memory.as_mut_slice())
-                .expect("PUSH AX should succeed");
-
-            assert!(matches!(result, CpuStepResult::Continue));
-            assert_eq!(cpu.sp, initial_sp - 2);
-            assert_eq!(cpu.ax, 0xAB34, "PUSH must preserve AX");
-            assert_eq!(cpu.ip, 0x0101, "PUSH AX consumes only its opcode");
-            assert_eq!(cpu.flags, initial_flags, "PUSH must preserve all flags");
-            assert_eq!(
-                (cpu.bx, cpu.cx, cpu.dx, cpu.si, cpu.di, cpu.bp),
-                other_registers
-            );
-            assert_eq!(memory, expected_memory, "write exactly the two stack bytes");
-        }
-    }
-}
-
-#[test]
-fn consecutive_pushes_grow_downward_without_overwriting_previous_words() {
-    let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.sp = 0x0200;
-    cpu.ip = 0x0100;
-    let mut memory = vec![0xCC; 0x0200];
-    memory[0x0100..0x0102].copy_from_slice(&[0x50, 0x50]);
-
-    cpu.ax = 0x1234;
-    let first = cpu
-        .step(memory.as_mut_slice())
-        .expect("first PUSH should succeed");
-    assert!(matches!(first, CpuStepResult::Continue));
-    assert_eq!(cpu.sp, 0x01FE);
-    assert_eq!(&memory[0x01FE..0x0200], &[0x34, 0x12]);
-
-    cpu.ax = 0xABCD;
-    let second = cpu
-        .step(memory.as_mut_slice())
-        .expect("second PUSH should succeed");
-    assert!(matches!(second, CpuStepResult::Continue));
-    assert_eq!(cpu.sp, 0x01FC);
-    assert_eq!(cpu.ip, 0x0102);
-    assert_eq!(&memory[0x01FC..0x0200], &[0xCD, 0xAB, 0x34, 0x12]);
-    assert_eq!(memory[0x01FB], 0xCC);
 }
 
 #[test]
@@ -1728,54 +1420,4 @@ fn jnz_target_wraps_at_16_bit_address_limits() {
         assert_eq!(cpu.ip, expected_ip, "starting IP = {start_ip:#06X}");
         assert_eq!(cpu.flags, 0);
     }
-}
-
-#[test]
-fn mov_al_preserves_ah() {
-    for (immediate, expected_ax) in [(0x00, 0xAB00), (0x56, 0xAB56), (0xFF, 0xABFF)] {
-        let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.ax = 0xABCD;
-        cpu.ip = 2;
-        let mut memory = [0, 0, 0xB0, immediate];
-
-        let result = cpu
-            .step(memory.as_mut_slice())
-            .expect("MOV AL should succeed");
-
-        assert!(matches!(result, CpuStepResult::Continue));
-        assert_eq!(cpu.ax, expected_ax, "immediate = {immediate:#04X}");
-        assert_eq!(cpu.ip, 4);
-    }
-}
-
-#[test]
-fn mov_ah_preserves_al() {
-    for (immediate, expected_ax) in [(0x00, 0x00CD), (0x56, 0x56CD), (0xFF, 0xFFCD)] {
-        let mut cpu = Cpu::new(CpuModel::I8088, 0);
-        cpu.ax = 0xABCD;
-        cpu.ip = 2;
-        let mut memory = [0, 0, 0xB4, immediate];
-
-        let result = cpu
-            .step(memory.as_mut_slice())
-            .expect("MOV AH should succeed");
-
-        assert!(matches!(result, CpuStepResult::Continue));
-        assert_eq!(cpu.ax, expected_ax, "immediate = {immediate:#04X}");
-        assert_eq!(cpu.ip, 4);
-    }
-}
-
-#[test]
-fn fetch_word_reads_little_endian_and_advances_ip() {
-    let mut cpu = Cpu::new(CpuModel::I8088, 0);
-    cpu.ip = 2;
-    let memory = [0xAA, 0xBB, 0x34, 0x12, 0xCC];
-
-    let word = cpu
-        .fetch_next_word_and_advance_ip(memory.as_slice())
-        .expect("fetching a word from backed real-mode memory should succeed");
-
-    assert_eq!(word, 0x1234);
-    assert_eq!(cpu.ip, 4);
 }

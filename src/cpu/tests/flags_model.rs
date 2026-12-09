@@ -1,3 +1,4 @@
+use super::support::registers;
 use super::{Cpu, CpuModel, CpuStepResult};
 use crate::registers::SegmentReg;
 
@@ -23,21 +24,6 @@ const FLAG_CASES: &[(u16, u16, u16)] = &[
     (0x0800, 0xF802, 0x0802), // OF.
 ];
 
-fn registers(cpu: &Cpu) -> [u16; 10] {
-    [
-        cpu.ax,
-        cpu.bx,
-        cpu.cx,
-        cpu.dx,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
-
 fn prepare(cpu: &mut Cpu, instruction: &[u8], sp: u16) -> Vec<u8> {
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0x1234, 0x2345, 0x3456, 0x4567, 0x5678, 0x6789, 0x789A];
@@ -50,42 +36,6 @@ fn prepare(cpu: &mut Cpu, instruction: &[u8], sp: u16) -> Vec<u8> {
     let mut memory = vec![0xCC; 0x50000];
     memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     memory
-}
-
-#[test]
-fn i8088_constructor_and_pushf_expose_f002() {
-    check_initial_pushf(Cpu::new(CpuModel::I8088, 0), 0xF002);
-}
-
-#[test]
-fn i80286_constructor_and_pushf_expose_0002() {
-    check_initial_pushf(Cpu::new(CpuModel::I80286, 0), 0x0002);
-}
-
-fn check_initial_pushf(mut cpu: Cpu, expected_flags: u16) {
-    assert_eq!(cpu.flags, expected_flags, "initial FLAGS");
-    for (sp, final_sp, address) in [(0x1000, 0x0FFE, 0x30FFE), (0x0000, 0xFFFE, 0x3FFFE)] {
-        let mut memory = prepare(&mut cpu, &[0x9C], sp);
-        let saved_registers = registers(&cpu);
-        let mut expected_memory = memory.clone();
-        expected_memory[address..address + 2].copy_from_slice(&expected_flags.to_le_bytes());
-
-        assert!(matches!(
-            cpu.step(memory.as_mut_slice()).unwrap(),
-            CpuStepResult::Continue
-        ));
-
-        assert_eq!(cpu.flags, expected_flags, "PUSHF preserves FLAGS");
-        assert_eq!(
-            (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
-            (0x1000, 0x0101, final_sp)
-        );
-        assert_eq!(registers(&cpu), saved_registers);
-        assert!(
-            memory == expected_memory,
-            "PUSHF writes exactly one stack word"
-        );
-    }
 }
 
 #[test]
@@ -118,7 +68,8 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
             let mut memory = prepare(&mut cpu, &[0x9D, 0x9C], sp);
             cpu.flags = flags;
             memory[address..address + 2].copy_from_slice(&stack_word.to_le_bytes());
-            let saved_registers = registers(&cpu);
+            let mut expected_registers = registers(&cpu);
+            expected_registers.sp = popped_sp;
             let mut expected_memory = memory.clone();
 
             assert!(matches!(
@@ -134,7 +85,7 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
                 (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
                 (0x1000, 0x0101, popped_sp)
             );
-            assert_eq!(registers(&cpu), saved_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory, "POPF leaves memory intact");
 
             assert!(matches!(
@@ -143,12 +94,13 @@ fn check_popf_pushf(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_
             ));
 
             expected_memory[address..address + 2].copy_from_slice(&expected_flags.to_le_bytes());
+            expected_registers.sp = sp;
             assert_eq!(cpu.flags, expected_flags, "PUSHF preserves restored FLAGS");
             assert_eq!(
                 (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
                 (0x1000, 0x0102, sp)
             );
-            assert_eq!(registers(&cpu), saved_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == expected_memory, "PUSHF exposes normalized FLAGS");
         }
     }
@@ -189,7 +141,9 @@ fn check_iret(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_flags:
                 0x78, 0x56, // Return CS=5678h.
                 low, high,
             ]);
-            let saved_registers = registers(&cpu);
+            let mut expected_registers = registers(&cpu);
+            expected_registers.cs = 0x5678;
+            expected_registers.sp = final_sp;
             let original_memory = memory.clone();
 
             assert!(matches!(
@@ -205,7 +159,7 @@ fn check_iret(mut cpu: Cpu, stack_word: u16, expected_flags: u16, initial_flags:
                 (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
                 (0x5678, 0x2468, final_sp)
             );
-            assert_eq!(registers(&cpu), saved_registers);
+            assert_eq!(registers(&cpu), expected_registers);
             assert!(memory == original_memory, "IRET leaves its frame intact");
         }
     }

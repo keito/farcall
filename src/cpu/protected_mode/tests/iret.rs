@@ -1,4 +1,6 @@
-use crate::cpu::tests::support::{CpuSnapshot as Snapshot, segment_snapshot, step};
+use crate::cpu::tests::support::{
+    CpuSnapshot as Snapshot, segment, segment_snapshot, step, write_descriptor,
+};
 use crate::cpu::{Cpu, CpuError, CpuFault, CpuModel, CpuStepResult, SegmentState};
 
 use super::super::SegmentDescriptor;
@@ -43,24 +45,6 @@ struct Fixture {
     return_ss: u16,
     cs_entry: usize,
     ss_entry: usize,
-}
-
-fn segment(value: u16, base: u32, limit: u16, access: u8) -> SegmentState {
-    SegmentState::from_descriptor(
-        value,
-        SegmentDescriptor {
-            base,
-            limit,
-            access,
-        },
-    )
-}
-
-fn write_descriptor(memory: &mut [u8], address: usize, base: u32, limit: u16, access: u8) {
-    let base = base.to_le_bytes();
-    let limit = limit.to_le_bytes();
-    memory[address..address + 8]
-        .copy_from_slice(&[limit[0], limit[1], base[0], base[1], base[2], access, 0, 0]);
 }
 
 impl Fixture {

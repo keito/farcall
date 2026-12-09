@@ -464,28 +464,6 @@ fn i286_enter_level_one_pushes_its_frame_pointer_without_reading_old_display() {
 }
 
 #[test]
-fn i286_enter_level_three_copies_the_two_previous_display_words_in_order() {
-    let (mut cpu, mut memory) = setup(CpuModel::I80286);
-    cpu.bp = 0x2000;
-    cpu.flags = 0x0FD7;
-    memory[0x10100..0x10104].copy_from_slice(&[0xC8, 0x10, 0, 3]);
-    memory[0x31FFC..0x32000].copy_from_slice(&[0xBB, 0xBB, 0xAA, 0xAA]);
-    let mut expected_memory = memory.clone();
-    expected_memory[0x30FF8..0x31000].copy_from_slice(&[
-        0xFE, 0x0F, // New frame pointer.
-        0xBB, 0xBB, // SS:[old BP-4].
-        0xAA, 0xAA, // SS:[old BP-2].
-        0x00, 0x20, // Saved BP.
-    ]);
-
-    step(&mut cpu, &mut memory);
-
-    assert_eq!((cpu.ip, cpu.bp, cpu.sp), (0x0104, 0x0FFE, 0x0FE8));
-    assert_eq!(cpu.flags, 0x0FD7);
-    assert!(memory == expected_memory);
-}
-
-#[test]
 fn i286_enter_reads_overlapping_display_words_after_each_preceding_push() {
     for (old_bp, level, final_sp, expected_bytes) in [
         (

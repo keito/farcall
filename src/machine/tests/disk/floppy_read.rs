@@ -3,25 +3,12 @@
 //! NEC uPD765A/B: Read Data and Table 6 (result C/H/R/N after terminal count).
 //! https://cpctech.cpcwiki.de/docs/upd765a/necfdc.htm
 
+use super::floppy::{completion_results, data_request, expect_dma_finished, setup_dma};
 use super::{Machine, disk_image, floppy_360kib, machine_with_image};
 use crate::machine::fdc::FdcDataRequest;
 
 const SECTOR_BYTES: usize = 512;
 const DESTINATION: usize = 0x12000;
-
-fn setup_dma(machine: &mut Machine, destination: usize, sectors: usize) {
-    let count = u16::try_from(sectors * SECTOR_BYTES - 1).unwrap();
-    machine.dma.write(0x0C, 0); // Reset the shared low/high-byte flip-flop.
-    machine.dma.write(0x81, (destination >> 16) as u8);
-    for byte in (destination as u16).to_le_bytes() {
-        machine.dma.write(0x04, byte);
-    }
-    for byte in count.to_le_bytes() {
-        machine.dma.write(0x05, byte);
-    }
-    machine.dma.write(0x0B, 0x46); // Channel 2: device to memory, increment address.
-    machine.dma.write(0x0A, 0x02); // Unmask channel 2.
-}
 
 fn read_request(
     machine: &mut Machine,
@@ -30,52 +17,16 @@ fn read_request(
     [cylinder, head, sector]: [u8; 3],
     eot: u8,
 ) -> FdcDataRequest {
-    // Build the request through the FDC's command interface, including its
-    // execution state, rather than exposing private request-parser fields.
-    machine.fdc.write(0x3F2, 0x08); // Enable the interrupt gate without a reset event.
     let command = if multi_track { 0xC6 } else { 0x46 }; // MFM Read Data.
-    for byte in [
-        command,
-        (head << 2) | drive,
-        cylinder,
-        head,
-        sector,
-        2, // 512-byte sectors.
-        eot,
-        0x2A,
-        0xFF,
-    ] {
-        machine.fdc.write(0x3F5, byte);
-    }
-    machine.fdc.take_data_request().unwrap()
+    data_request(machine, command, drive, [cylinder, head, sector], eot)
 }
 
 fn expect_completion(machine: &mut Machine, drive: u8, chrn: [u8; 4]) {
-    assert!(machine.fdc.irq_output(), "read completion must raise IRQ");
-    let results: [u8; 7] = std::array::from_fn(|_| {
-        assert_eq!(machine.fdc.read(0x3F4), 0xD0);
-        machine.fdc.read(0x3F5)
-    });
+    let results = completion_results(machine);
     // Check normal status and unit selection independently of ST0's HD bit.
     assert_eq!(results[0] & !0x04, drive, "ST0 status and drive");
     assert_eq!(&results[1..3], &[0, 0], "ST1/ST2 must report no error");
     assert_eq!(&results[3..], &chrn, "result C/H/R/N");
-    assert_eq!(machine.fdc.read(0x3F4), 0x80, "exactly seven result bytes");
-    assert!(
-        !machine.fdc.irq_output(),
-        "reading results acknowledges IRQ"
-    );
-}
-
-fn expect_dma_finished(machine: &Machine, destination: usize, sectors: usize) {
-    let next_offset = (destination + sectors * SECTOR_BYTES) & 0xFFFF;
-    assert_eq!(
-        machine.dma.physical_address() as usize,
-        (destination & 0xF0000) | next_offset,
-        "DMA advances its address without incrementing the page"
-    );
-    // The count register underflows to FFFF after its final byte.
-    assert_eq!(machine.dma.count_bytes(), 0x10000);
 }
 
 fn expect_read(
@@ -95,7 +46,12 @@ fn expect_read(
         expected_memory[dest..dest + SECTOR_BYTES]
             .copy_from_slice(&image[source..source + SECTOR_BYTES]);
     }
-    setup_dma(&mut machine, destination, source_sectors.len());
+    setup_dma(
+        &mut machine,
+        destination,
+        source_sectors.len() * SECTOR_BYTES,
+        0x46,
+    );
     let request = read_request(&mut machine, multi_track, 0, start, eot);
 
     machine
@@ -107,7 +63,7 @@ fn expect_read(
         "copy exactly the requested sectors"
     );
     assert!(machine.floppy_images[0].as_ref().unwrap().bytes == image);
-    expect_dma_finished(&machine, destination, source_sectors.len());
+    expect_dma_finished(&machine, destination, source_sectors.len() * SECTOR_BYTES);
     expect_completion(&mut machine, 0, result_chrn);
 }
 
@@ -159,7 +115,7 @@ fn selected_drive_supplies_the_data_and_result_unit() {
         let source = if drive == 0 { &image_a } else { &image_b };
         let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[DESTINATION..DESTINATION + 512].copy_from_slice(&source[512..1024]);
-        setup_dma(&mut machine, DESTINATION, 1);
+        setup_dma(&mut machine, DESTINATION, SECTOR_BYTES, 0x46);
         let request = read_request(&mut machine, false, drive, [0, 0, 2], 9);
 
         machine.handle_floppy_operation(request).unwrap();
@@ -167,7 +123,7 @@ fn selected_drive_supplies_the_data_and_result_unit() {
         assert!(machine.memory.ram() == expected_memory);
         assert!(machine.floppy_images[0].as_ref().unwrap().bytes == image_a);
         assert!(machine.floppy_images[1].as_ref().unwrap().bytes == image_b);
-        expect_dma_finished(&machine, DESTINATION, 1);
+        expect_dma_finished(&machine, DESTINATION, SECTOR_BYTES);
         expect_completion(&mut machine, drive, [0, 0, 3, 2]);
     }
 }

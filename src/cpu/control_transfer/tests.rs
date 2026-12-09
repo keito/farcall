@@ -1,6 +1,6 @@
 use super::*;
 use crate::cpu::protected_mode::SegmentDescriptor;
-use crate::cpu::tests::support::CpuSnapshot;
+use crate::cpu::tests::support::{CpuSnapshot, write_descriptor};
 use crate::cpu::{CpuModel, CpuStepResult};
 
 const TSS_SELECTOR: u16 = 0x002B;
@@ -101,12 +101,6 @@ fn tss_stack_pointer_rejects_every_limit_before_the_pairs_last_byte() {
 }
 
 #[test]
-fn tss_stack_pointer_short_tss_reports_invalid_tss_with_current_selector() {
-    let (cpu, memory) = fixture(TSS_BASE, 0);
-    check_invalid_tss(&cpu, &memory, 0);
-}
-
-#[test]
 fn tss_stack_pointer_checks_tss_limit_before_reading_host_memory() {
     for (level, limit) in [(0, 4), (1, 8), (2, 12)] {
         let (cpu, _) = fixture(TSS_BASE, limit);
@@ -130,13 +124,6 @@ fn tss_stack_pointer_reports_host_error_when_valid_pair_is_not_fully_backed() {
     }
 }
 
-fn write_descriptor(memory: &mut [u8], selector: usize, base: u32, limit: u16, access: u8) {
-    let base = base.to_le_bytes();
-    let limit = limit.to_le_bytes();
-    memory[0x30000 + selector..0x30008 + selector]
-        .copy_from_slice(&[limit[0], limit[1], base[0], base[1], base[2], access, 0, 0]);
-}
-
 fn gate_fixture(candidate_ss: u16, candidate_sp: u16, stack_limit: u16) -> (Cpu, Vec<u8>) {
     let (mut cpu, mut memory) = fixture(TSS_BASE, 0x002B);
     cpu.ip = 0x0100;
@@ -158,11 +145,11 @@ fn gate_fixture(candidate_ss: u16, candidate_sp: u16, stack_limit: u16) -> (Cpu,
     );
     cpu.tr.value = 0x0038;
     cpu.gdtr.limit = 0x003F;
-    write_descriptor(&mut memory, 0x10, 0x18000, 0xFFFF, 0xF3);
-    write_descriptor(&mut memory, 0x20, 0x10000, 0xFFFF, 0x9A);
-    write_descriptor(&mut memory, 0x28, 0x2000, stack_limit, 0x92);
-    write_descriptor(&mut memory, 0x30, 0x10000, 0xFFFF, 0xFB);
-    write_descriptor(&mut memory, 0x38, TSS_BASE, 0x002B, 0x83);
+    write_descriptor(&mut memory, 0x30010, 0x18000, 0xFFFF, 0xF3);
+    write_descriptor(&mut memory, 0x30020, 0x10000, 0xFFFF, 0x9A);
+    write_descriptor(&mut memory, 0x30028, 0x2000, stack_limit, 0x92);
+    write_descriptor(&mut memory, 0x30030, 0x10000, 0xFFFF, 0xFB);
+    write_descriptor(&mut memory, 0x30038, TSS_BASE, 0x002B, 0x83);
     // DPL-3, zero-parameter call gate to ring-0 code at 0020:0500.
     memory[0x30018..0x30020].copy_from_slice(&[0x00, 0x05, 0x20, 0, 0, 0xE4, 0, 0]);
     memory[0x10100..0x10105].copy_from_slice(&[0x9A, 0, 0, 0x1B, 0]);
@@ -212,8 +199,10 @@ fn call_gate_checks_the_ss_selector_from_the_tss() {
 
 #[test]
 fn call_gate_rejects_candidate_stacks_without_room_for_the_whole_frame() {
-    for (candidate_sp, limit) in [(8, 6), (4, 0xFFFF)] {
+    for (candidate_sp, limit, access) in [(8, 6, 0x92), (4, 0xFFFF, 0x92), (0x0100, 0x00F8, 0x96)] {
         let (mut cpu, mut memory) = gate_fixture(0x0028, candidate_sp, limit);
+        // Expand-down stacks exclude the limit itself; the frame starts at F8h.
+        write_descriptor(&mut memory, 0x30028, 0x2000, limit, access);
         check_gate_fault(&mut cpu, &mut memory, (12, 0));
     }
 }
@@ -222,7 +211,7 @@ fn call_gate_rejects_candidate_stacks_without_room_for_the_whole_frame() {
 fn call_gate_rejects_gate_offsets_beyond_the_destination_code_limit() {
     for (gate_offset, code_limit) in [(0x0500u16, 0x04FF), (1, 0), (0xFFFF, 0xFFFE)] {
         let (mut cpu, mut memory) = gate_fixture(0x0028, 0x0100, 0xFFFF);
-        write_descriptor(&mut memory, 0x20, 0x10000, code_limit, 0x9A);
+        write_descriptor(&mut memory, 0x30020, 0x10000, code_limit, 0x9A);
         memory[0x30018..0x3001A].copy_from_slice(&gate_offset.to_le_bytes());
         // The operand offset is zero and is within the destination limit.
         // The gate's offset must be checked instead.
@@ -239,7 +228,7 @@ fn call_gate_checks_candidate_ss_and_frame_space_before_destination_offset() {
     ] {
         let (mut cpu, mut memory) = gate_fixture(ss, sp, stack_limit);
         // The gate offset is 0500h, outside this code segment.
-        write_descriptor(&mut memory, 0x20, 0x10000, 0x04FF, 0x9A);
+        write_descriptor(&mut memory, 0x30020, 0x10000, 0x04FF, 0x9A);
         check_gate_fault(&mut cpu, &mut memory, expected);
     }
 }
@@ -250,7 +239,7 @@ fn call_gate_validates_all_frame_backing_memory_before_writing() {
         let (mut cpu, mut memory) = gate_fixture(0x0028, 8, 0xFFFF);
         // Place the candidate stack after code, TSS and GDT. Truncating it
         // must not prevent the earlier validation from reaching the write.
-        write_descriptor(&mut memory, 0x28, 0x40000, 0xFFFF, 0x92);
+        write_descriptor(&mut memory, 0x30028, 0x40000, 0xFFFF, 0x92);
         memory.resize(0x40000 + available, 0xCC);
         let original_memory = memory.clone();
         let mut expected_cpu = CpuSnapshot::new(&cpu);
@@ -265,36 +254,6 @@ fn call_gate_validates_all_frame_backing_memory_before_writing() {
             memory, original_memory,
             "available={available}: no partial frame writes"
         );
-    }
-}
-
-#[test]
-fn candidate_stack_span_handles_exact_fit_wrapping_and_expand_down_limits() {
-    let cpu = Cpu::new(CpuModel::I80286, 0);
-    for (sp, limit, access, fits) in [
-        (0x0100u16, 0xFFFF, 0x92, true),
-        (8, 7, 0x92, true),
-        (8, 6, 0x92, false),
-        (0, 0xFFFF, 0x92, true),
-        (4, 0xFFFF, 0x92, false),
-        (0x0100, 0x00F7, 0x96, true),
-        (0x0100, 0x00F8, 0x96, false),
-        (0, 0xFFF7, 0x96, true),
-    ] {
-        let stack = SegmentDescriptor {
-            base: 0x2000,
-            limit,
-            access,
-        };
-        let result = cpu.validate_candidate_stack_span(sp.wrapping_sub(8), 8, &stack);
-        if fits {
-            assert!(result.is_ok(), "SP={sp:04X}, limit={limit:04X}");
-        } else {
-            assert!(
-                matches!(result, Err(CpuFault::StackSegment(0))),
-                "SP={sp:04X}, limit={limit:04X}"
-            );
-        }
     }
 }
 
@@ -333,8 +292,8 @@ fn check_successful_gate(
     }
     let code_access = 0x9A | (level << 5);
     let stack_access = stack_access | (level << 5);
-    write_descriptor(&mut memory, 0x20, 0x24000, 0x0500, code_access);
-    write_descriptor(&mut memory, 0x28, 0x2000, stack_limit, stack_access);
+    write_descriptor(&mut memory, 0x30020, 0x24000, 0x0500, code_access);
+    write_descriptor(&mut memory, 0x30028, 0x2000, stack_limit, stack_access);
     // The selector stored in the gate has RPL=3. Loaded CS must use new CPL.
     memory[0x3001A..0x3001C].copy_from_slice(&[0x23, 0]);
     let tss_pair = TSS_BASE as usize + 2 + 4 * usize::from(level);

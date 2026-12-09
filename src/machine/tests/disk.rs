@@ -9,6 +9,7 @@ use crate::machine::{
 use crate::memory::MemoryError;
 use crate::registers::SegmentReg;
 
+mod floppy;
 mod floppy_read;
 mod floppy_write;
 

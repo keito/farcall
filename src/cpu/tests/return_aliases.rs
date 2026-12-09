@@ -1,4 +1,5 @@
 use super::{Cpu, CpuModel, CpuStepResult};
+use crate::cpu::tests::support::registers;
 use crate::registers::SegmentReg;
 
 // On 8088, C0 aliases C2 (RET imm16) and C1 aliases C3 (RET).
@@ -54,22 +55,6 @@ fn check_plain_ret(is_286: bool, opcode: u8) {
     }
 }
 
-fn other_registers(cpu: &Cpu) -> [u16; 11] {
-    [
-        cpu.ax,
-        cpu.bx,
-        cpu.cx,
-        cpu.dx,
-        cpu.bp,
-        cpu.si,
-        cpu.di,
-        cpu.segment_reg(SegmentReg::Cs),
-        cpu.segment_reg(SegmentReg::Ds),
-        cpu.segment_reg(SegmentReg::Es),
-        cpu.segment_reg(SegmentReg::Ss),
-    ]
-}
-
 fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
     let ips: &[u16] = if is_286 {
         &[0x0100]
@@ -94,7 +79,8 @@ fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
             cpu.sp = sp;
             cpu.flags = (if is_286 { 0x0002 } else { 0xF002 }) | pattern;
             let flags = cpu.flags;
-            let saved_registers = other_registers(&cpu);
+            let mut expected_registers = registers(&cpu);
+            expected_registers.sp = final_sp;
             let mut memory = vec![0xCC; 0x50000];
             for (index, &byte) in instruction.iter().enumerate() {
                 memory[0x10000 + usize::from(ip.wrapping_add(index as u16))] = byte;
@@ -121,8 +107,8 @@ fn check_return(is_286: bool, instruction: &[u8], sp: u16, final_sp: u16) {
             );
             assert_eq!(cpu.flags, flags, "RET preserves FLAGS");
             assert_eq!(
-                other_registers(&cpu),
-                saved_registers,
+                registers(&cpu),
+                expected_registers,
                 "near RET preserves CS and data registers"
             );
             assert!(

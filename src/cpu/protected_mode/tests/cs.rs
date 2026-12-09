@@ -1,5 +1,5 @@
 use super::super::{Cpu, SegmentDescriptor};
-use crate::cpu::tests::support::segment_caches as segments;
+use crate::cpu::tests::support::{registers, segment_caches as segments};
 use crate::cpu::{CpuError, CpuFault, CpuModel, CpuStepResult, SegmentState};
 use crate::memory::MemoryError;
 use crate::registers::SegmentReg;
@@ -39,12 +39,6 @@ fn assert_gp(result: Result<SegmentDescriptor, CpuError>, error_code: u16) {
         "expected #GP({error_code:04X}), got {:?}",
         result.as_ref().err()
     );
-}
-
-fn registers(cpu: &Cpu) -> [u16; 8] {
-    [
-        cpu.ax, cpu.cx, cpu.dx, cpu.bx, cpu.sp, cpu.bp, cpu.si, cpu.di,
-    ]
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -294,7 +288,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
                 let selector = 0x0008 | rpl;
                 encoding.install(&cpu, &mut memory, selector, 0x0020, &[]);
                 memory[0x30023..0x30026].copy_from_slice(&[0xB8, 0xEF, 0xBE]);
-                let saved_registers = registers(&cpu);
+                let saved_registers = registers(&cpu).general();
                 let mut expected_segments = segments(&cpu);
                 expected_segments[0] = (0x0008 | cpl, Some((0x30003, 0x1234, access)));
                 let original_memory = memory.clone();
@@ -311,7 +305,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
                 );
                 assert_eq!(u16::from(cpu.cpl), cpl);
                 assert_eq!(cpu.ip, 0x0020);
-                assert_eq!(registers(&cpu), saved_registers);
+                assert_eq!(registers(&cpu).general(), saved_registers);
                 assert_eq!(segments(&cpu), expected_segments);
 
                 assert!(matches!(
@@ -320,7 +314,7 @@ fn protected_far_jump_preserves_cpl_when_destination_rpl_differs() {
                 ));
                 let mut expected_registers = saved_registers;
                 expected_registers[0] = 0xBEEF;
-                assert_eq!(registers(&cpu), expected_registers);
+                assert_eq!(registers(&cpu).general(), expected_registers);
                 assert_eq!(segments(&cpu), expected_segments);
                 assert_eq!(cpu.ip, 0x0023);
                 assert_eq!(cpu.flags, 0x0FD7);
@@ -359,7 +353,7 @@ fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state
                     0x0020,
                     &prefixes,
                 );
-                let saved_registers = registers(&cpu);
+                let saved_registers = registers(&cpu).general();
                 let saved_segments = segments(&cpu);
                 let original_memory = memory.clone();
 
@@ -372,7 +366,7 @@ fn protected_far_jump_not_present_reports_guest_exception_11_and_preserves_state
                 );
 
                 assert_eq!(cpu.ip, start_ip);
-                assert_eq!(registers(&cpu), saved_registers);
+                assert_eq!(registers(&cpu).general(), saved_registers);
                 assert_eq!(segments(&cpu), saved_segments);
                 assert_eq!(cpu.flags, 0x0FD7);
                 assert_eq!(cpu.msw, 0xFFFF);
