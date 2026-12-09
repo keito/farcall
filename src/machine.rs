@@ -208,6 +208,8 @@ impl Machine {
 
                 if let Some(rom_path) = rom {
                     machine.load_rom(&rom_path).context("Failed to load ROM")?;
+                    machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
+                    machine.cpu.ip = 0x0000;
                     if let Some(rom_fixed_disk) = rom_fixed_disk {
                         machine
                             .load_rom_fixed_disk(&rom_fixed_disk)
@@ -879,9 +881,6 @@ impl Machine {
             8192,
         )?;
         write_buffer(validated_buffer, &bytes)?;
-        self.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
-        self.cpu.ip = 0x0000;
-
         Ok(())
     }
 
