@@ -25,7 +25,9 @@ fn mixed_region_reads_preserve_rom_priority_and_ram_gaps() {
 
 #[test]
 fn rom_aliases_use_relative_offsets_and_ignore_writes() {
-    let mut memory = PhysicalMemory::new(0x2000);
+    // Leave a full RAM region after the region containing ROM. The high-RAM
+    // shortcut must not include the preceding ROM or allow writes beneath it.
+    let mut memory = PhysicalMemory::new(0x4000);
     memory.ram_mut().fill(0xCC);
     let bytes = [0x11, 0x22, 0x33, 0x44];
     let bases = [0x1000, 0xFF0000];
@@ -80,7 +82,7 @@ fn rom_aliases_use_relative_offsets_and_ignore_writes() {
         read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
         [0xA5, 0x11, 0x22, 0x33, 0x44, 0xA5]
     );
-    let mut expected_ram = vec![0xCC; 0x2000];
+    let mut expected_ram = vec![0xCC; 0x4000];
     expected_ram[0x0FFF] = 0xA5;
     expected_ram[0x1004] = 0xA5;
     assert_eq!(memory.ram(), expected_ram);

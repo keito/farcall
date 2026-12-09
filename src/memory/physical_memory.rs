@@ -7,6 +7,9 @@ const REGION_COUNT: usize = 2048;
 const REGION_SIZE: usize = 8 * 1024;
 
 pub(crate) struct PhysicalMemory {
+    /// Stores the span of the high end of (i.e., ~extended) RAM for quick access
+    high_ram_start: usize,
+    high_ram_length: usize,
     /// Stores the end of the low part of (i.e., ~conventional) RAM for quick access
     low_ram_end: usize,
     ram: Vec<u8>,
@@ -33,6 +36,8 @@ enum Region {
 impl PhysicalMemory {
     pub(crate) fn new(ram_size: usize) -> Self {
         let mut instance = Self {
+            high_ram_start: 0,
+            high_ram_length: 0,
             low_ram_end: 0,
             ram: vec![0; ram_size],
             // Start off with RAM mapped, rest unmapped
@@ -45,11 +50,12 @@ impl PhysicalMemory {
             })),
             roms: Vec::new(),
         };
-        instance.calc_low_ram_end();
+        instance.calc_ram_shortcuts();
         instance
     }
 
-    fn calc_low_ram_end(&mut self) {
+    fn calc_ram_shortcuts(&mut self) {
+        // Calculate low ram
         let mut first_non_ram_region = None;
         for (i, region) in self.regions.iter().enumerate() {
             if *region != Region::Ram {
@@ -61,6 +67,28 @@ impl PhysicalMemory {
             Some(i) => (i * REGION_SIZE).min(self.ram.len()),
             None => self.ram.len(),
         };
+
+        // Calculate high ram
+        self.high_ram_start = 0;
+        self.high_ram_length = 0;
+
+        let Some(first_non_ram_region) = first_non_ram_region else {
+            return;
+        };
+
+        let mut run_start_addr = 0;
+        for (i, region) in self.regions.iter().enumerate().skip(first_non_ram_region) {
+            if *region != Region::Ram {
+                run_start_addr = (i + 1) * REGION_SIZE;
+            } else {
+                let end = ((i + 1) * REGION_SIZE).min(self.ram.len());
+                let length = end - run_start_addr;
+                if length > self.high_ram_length {
+                    self.high_ram_start = run_start_addr;
+                    self.high_ram_length = length;
+                }
+            }
+        }
     }
 
     pub(crate) fn ram(&self) -> &[u8] {
@@ -133,7 +161,7 @@ impl PhysicalMemory {
         self.regions = Box::new(std::array::from_fn(|i| {
             self.region_for(i * REGION_SIZE, (i + 1) * REGION_SIZE)
         }));
-        self.calc_low_ram_end();
+        self.calc_ram_shortcuts();
     }
 }
 
@@ -142,7 +170,9 @@ impl Memory for PhysicalMemory {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end {
+        if address_us < self.low_ram_end
+            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        {
             return self.ram.read_byte(address);
         }
 
@@ -163,7 +193,9 @@ impl Memory for PhysicalMemory {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end {
+        if address_us < self.low_ram_end
+            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        {
             return self.ram.validate_write(address);
         }
 
@@ -188,7 +220,9 @@ impl Memory for PhysicalMemory {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end {
+        if address_us < self.low_ram_end
+            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        {
             return self.ram.write_byte(address, value);
         }
 
