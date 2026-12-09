@@ -3,6 +3,27 @@ use crate::memory::{read_buffer, validate_buffer, write_buffer};
 use super::{Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr};
 
 #[test]
+fn mixed_region_reads_preserve_rom_priority_and_ram_gaps() {
+    let mut memory = PhysicalMemory::new(0x2000);
+    memory.ram_mut().fill(0xCC);
+    memory.install_rom(
+        vec![0x11, 0x22, 0x33, 0x44],
+        vec![PhysAddr::from_24bit(0x1000)],
+    );
+    memory.install_rom(
+        vec![0xA1, 0xA2, 0xA3, 0xA4],
+        vec![PhysAddr::from_24bit(0x1002)],
+    );
+
+    // The first ROM wins where the images overlap. The second image extends
+    // beyond it, and RAM remains readable on both sides in the same block.
+    assert_eq!(
+        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 8).unwrap(),
+        [0xCC, 0x11, 0x22, 0x33, 0x44, 0xA3, 0xA4, 0xCC]
+    );
+}
+
+#[test]
 fn rom_aliases_use_relative_offsets_and_ignore_writes() {
     let mut memory = PhysicalMemory::new(0x2000);
     memory.ram_mut().fill(0xCC);

@@ -121,7 +121,11 @@ fn output_port_write_consumes_one_data_byte_and_a20_follows_bit_one() {
         controller.write(0x60, value);
         assert_eq!(controller.output_port, value);
         assert_eq!(controller.a20_enabled(), a20_enabled);
-        assert_eq!(controller.read(0x64) & 1, 0, "output-port data has no reply");
+        assert_eq!(
+            controller.read(0x64) & 1,
+            0,
+            "output-port data has no reply"
+        );
 
         // The command authorizes one output-port byte, not every later
         // data write. Other output-port bits must also be preserved.
