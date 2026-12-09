@@ -5,6 +5,7 @@ use super::{
     MachineStepResult, PcKeyboard, Pic, Pit, Ppi,
 };
 use crate::cpu::tests::support::registers;
+use crate::machine::tests::memory_with_fill;
 use crate::registers::SegmentReg;
 
 pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
@@ -20,7 +21,7 @@ pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
         floppy_images: [None, None],
         keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
         load_mode: LoadMode::Rom,
-        memory: vec![0xCC; 0x60000],
+        memory: memory_with_fill(0x60000, 0xCC),
         pc_keyboard: PcKeyboard::new(),
         pic: Pic::new(),
         pit: Pit::new(),
@@ -46,7 +47,7 @@ pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0x3000);
     machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x4000);
     machine.cpu.ip = 0x0100;
-    machine.memory[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
+    machine.memory.ram_mut()[0x10100..0x10100 + instruction.len()].copy_from_slice(instruction);
     machine
 }
 
@@ -64,7 +65,7 @@ pub(super) fn check_input(machine: &mut Machine, bytes: &[u8], di: u16, cx: u16,
     expected_registers.cx = cx;
     expected_registers.di = di;
     let flags = machine.cpu.flags;
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
     let address =
         usize::from(machine.cpu.segment_reg(SegmentReg::Es)) * 16 + usize::from(machine.cpu.di);
     expected_memory[address..address + bytes.len()].copy_from_slice(bytes);
@@ -79,7 +80,7 @@ pub(super) fn check_input(machine: &mut Machine, bytes: &[u8], di: u16, cx: u16,
     assert_eq!(machine.cpu.ip, ip);
     assert_eq!(machine.cpu.flags, flags, "INS preserves all FLAGS");
     assert!(
-        machine.memory == expected_memory,
+        machine.memory.ram() == expected_memory,
         "write exactly the input bytes at old ES:DI in little-endian order"
     );
 }

@@ -105,8 +105,8 @@ fn expect_write(
         .into_iter()
         .map(|byte| byte ^ 0x5A)
         .collect();
-    machine.memory[source..source + bytes.len()].copy_from_slice(&bytes);
-    let original_memory = machine.memory.clone();
+    machine.memory.ram_mut()[source..source + bytes.len()].copy_from_slice(&bytes);
+    let original_memory = machine.memory.ram().to_vec();
     let mut expected_disks = disk_snapshot(&machine);
     for (index, &sector) in destination_sectors.iter().enumerate() {
         expected_disks[drive as usize].as_mut().unwrap().0
@@ -122,7 +122,7 @@ fn expect_write(
         .expect("valid floppy write must succeed");
 
     assert!(
-        machine.memory == original_memory,
+        machine.memory.ram() == original_memory,
         "write must preserve guest RAM"
     );
     assert!(
@@ -143,7 +143,7 @@ fn expect_write(
 
 fn expect_rejected_write(machine: &mut Machine, request: FdcDataRequest) {
     let disks = disk_snapshot(machine);
-    let memory = machine.memory.clone();
+    let memory = machine.memory.ram().to_vec();
     let address = machine.dma.physical_address();
     let count = machine.dma.count_bytes();
     let masked = machine.dma.is_masked();
@@ -155,7 +155,7 @@ fn expect_rejected_write(machine: &mut Machine, request: FdcDataRequest) {
         "rejected write preserves both disks"
     );
     assert!(
-        machine.memory == memory,
+        machine.memory.ram() == memory,
         "rejected write preserves guest RAM"
     );
     assert_eq!(machine.dma.physical_address(), address);
@@ -220,10 +220,10 @@ fn write_can_end_exactly_at_a_dma_page_boundary() {
 fn written_sectors_can_be_read_back_through_the_same_handler() {
     let mut machine = expect_write(1, true, [5, 0, 4], 5, &[93, 94, 99], [5, 1, 2, 2], SOURCE);
     let byte_count = 3 * SECTOR_BYTES;
-    let bytes = machine.memory[SOURCE..SOURCE + byte_count].to_vec();
+    let bytes = machine.memory.ram()[SOURCE..SOURCE + byte_count].to_vec();
     let disks = disk_snapshot(&machine);
     let destination = 0x14000;
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
     expected_memory[destination..destination + byte_count].copy_from_slice(&bytes);
     setup_dma(&mut machine, destination, byte_count);
     machine.dma.write(0x0B, 0x46); // Read direction.
@@ -232,7 +232,7 @@ fn written_sectors_can_be_read_back_through_the_same_handler() {
     machine.handle_floppy_operation(request).unwrap();
 
     assert!(
-        machine.memory == expected_memory,
+        machine.memory.ram() == expected_memory,
         "read back the exact written bytes"
     );
     assert!(
@@ -307,7 +307,7 @@ fn missing_selected_disk_completes_with_error_and_preserves_other_drive() {
         let mut machine = machine_with_two_disks();
         machine.floppy_images[drive as usize] = None;
         let disks = disk_snapshot(&machine);
-        let memory = machine.memory.clone();
+        let memory = machine.memory.ram().to_vec();
         setup_dma(&mut machine, SOURCE, SECTOR_BYTES);
         let request = data_request(&mut machine, 0x45, drive, [5, 1, 4], 9);
 
@@ -319,7 +319,7 @@ fn missing_selected_disk_completes_with_error_and_preserves_other_drive() {
             [0x44 | drive, 1, 0, 5, 1, 4, 2]
         );
         assert!(disk_snapshot(&machine) == disks);
-        assert!(machine.memory == memory);
+        assert!(machine.memory.ram() == memory);
         assert_eq!(machine.dma.physical_address() as usize, SOURCE);
         assert_eq!(machine.dma.count_bytes(), SECTOR_BYTES);
         assert!(
@@ -346,8 +346,8 @@ fn writes_use_selected_disk_geometry_for_all_supported_image_sizes() {
         };
         let other = machine.floppy_images[0].as_ref().unwrap().bytes.clone();
         let bytes = vec![0xA5; SECTOR_BYTES];
-        machine.memory[SOURCE..SOURCE + SECTOR_BYTES].copy_from_slice(&bytes);
-        let memory = machine.memory.clone();
+        machine.memory.ram_mut()[SOURCE..SOURCE + SECTOR_BYTES].copy_from_slice(&bytes);
+        let memory = machine.memory.ram().to_vec();
         image[destination * SECTOR_BYTES..(destination + 1) * SECTOR_BYTES].copy_from_slice(&bytes);
         setup_dma(&mut machine, SOURCE, SECTOR_BYTES);
         let command = if heads == 1 { 0x45 } else { 0xC5 };
@@ -357,7 +357,7 @@ fn writes_use_selected_disk_geometry_for_all_supported_image_sizes() {
 
         assert!(machine.floppy_images[1].as_ref().unwrap().bytes == image);
         assert!(machine.floppy_images[0].as_ref().unwrap().bytes == other);
-        assert!(machine.memory == memory);
+        assert!(machine.memory.ram() == memory);
         expect_dma_finished(&machine, SOURCE, SECTOR_BYTES);
         assert_eq!(&completion_results(&mut machine)[3..], &result);
     }
@@ -394,8 +394,8 @@ fn write_request_is_available_only_after_all_parameters_and_only_once() {
 fn machine_port_dispatch_executes_write_after_the_last_parameter() {
     let mut machine = machine_with_two_disks();
     let bytes = disk_image(2 * SECTOR_BYTES);
-    machine.memory[SOURCE..SOURCE + bytes.len()].copy_from_slice(&bytes);
-    let memory = machine.memory.clone();
+    machine.memory.ram_mut()[SOURCE..SOURCE + bytes.len()].copy_from_slice(&bytes);
+    let memory = machine.memory.ram().to_vec();
     let original = disk_snapshot(&machine);
     let mut expected = original.clone();
     expected[1].as_mut().unwrap().0[..bytes.len()].copy_from_slice(&bytes);
@@ -413,7 +413,7 @@ fn machine_port_dispatch_executes_write_after_the_last_parameter() {
     machine.write_port8(0x3F5, 0xFF).unwrap();
 
     assert!(disk_snapshot(&machine) == expected);
-    assert!(machine.memory == memory);
+    assert!(machine.memory.ram() == memory);
     expect_dma_finished(&machine, SOURCE, bytes.len());
     assert_eq!(completion_results(&mut machine), [1, 0, 0, 0, 0, 3, 2]);
 }

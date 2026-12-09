@@ -3,6 +3,7 @@ use crate::machine::bios::Bios;
 use crate::machine::bios_keyboard::{BiosKeyStroke, BiosKeyboard};
 use crate::machine::dos::Dos;
 use crate::machine::{Dma, Fdc, KeyboardInputMode, PcKeyboard, Pic, Pit, Ppi};
+use crate::memory::PhysicalMemory;
 use crate::registers::SegmentReg;
 
 use super::{CgaVideo, Cpu, InterruptResult, LoadMode, Machine, MachineModel, MachineStepResult};
@@ -14,8 +15,22 @@ mod general_protection;
 mod insb;
 mod insw;
 mod keyboard_controller;
+mod rom;
 mod string_input;
 mod xt_cf;
+
+fn memory_with_fill(ram_size: usize, value: u8) -> PhysicalMemory {
+    let mut memory = PhysicalMemory::new(ram_size);
+    memory.ram_mut().fill(value);
+    memory
+}
+
+fn resize_memory(memory: &mut PhysicalMemory, ram_size: usize, value: u8) {
+    let mut resized = memory_with_fill(ram_size, value);
+    let retained = memory.ram().len().min(ram_size);
+    resized.ram_mut()[..retained].copy_from_slice(&memory.ram()[..retained]);
+    *memory = resized;
+}
 
 fn machine_for_program(model: super::MachineModel, program: &[u8]) -> Machine {
     use std::{
@@ -66,7 +81,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     at_keyboard_controller: None,
                     bios: Some(Bios::new(MachineModel::IbmPc)),
                     cpu: Cpu::new(CpuModel::I8088, 0),
-                    memory: vec![0xCC; 0x50000],
+                    memory: memory_with_fill(0x50000, 0xCC),
                     dma: Dma::new(),
                     dos: Some(Dos::new()),
                     fdc: Fdc::new(),
@@ -95,21 +110,21 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 machine.cpu.bx = divisor;
                 machine.cpu.flags = flags;
                 // Type 0 vector: offset 0200h, segment 2000h, at physical zero.
-                machine.memory[..4].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
-                machine.memory[0x41234..0x41236].copy_from_slice(&divisor.to_le_bytes());
+                machine.memory.ram_mut()[..4].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
+                machine.memory.ram_mut()[0x41234..0x41236].copy_from_slice(&divisor.to_le_bytes());
                 let before_wrap = instruction.len().min(0x10000 - usize::from(ip));
                 let start = 0x10000 + usize::from(ip);
-                machine.memory[start..start + before_wrap]
+                machine.memory.ram_mut()[start..start + before_wrap]
                     .copy_from_slice(&instruction[..before_wrap]);
-                machine.memory[0x10000..0x10000 + instruction.len() - before_wrap]
+                machine.memory.ram_mut()[0x10000..0x10000 + instruction.len() - before_wrap]
                     .copy_from_slice(&instruction[before_wrap..]);
                 let continuation = 0x10000 + usize::from(return_ip);
                 // Following DIV: MOV BX,BEEFh; INT 20h.
-                machine.memory[continuation..continuation + 5]
+                machine.memory.ram_mut()[continuation..continuation + 5]
                     .copy_from_slice(&[0xBB, 0xEF, 0xBE, 0xCD, 0x20]);
                 // Handler changes SI and arithmetic flags, then returns.
-                machine.memory[0x20200..0x20202].copy_from_slice(&[0x46, 0xCF]); // INC SI; IRET.
-                let original_memory = machine.memory.clone();
+                machine.memory.ram_mut()[0x20200..0x20202].copy_from_slice(&[0x46, 0xCF]); // INC SI; IRET.
+                let original_memory = machine.memory.ram().to_vec();
 
                 assert!(matches!(
                     machine.step().unwrap(),
@@ -124,8 +139,10 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     ),
                     (0x2000, 0x0200, 0x07FA)
                 );
-                let saved_flags =
-                    u16::from_le_bytes([machine.memory[0x307FE], machine.memory[0x307FF]]);
+                let saved_flags = u16::from_le_bytes([
+                    machine.memory.ram()[0x307FE],
+                    machine.memory.ram()[0x307FF],
+                ]);
                 // DIV's arithmetic flags and error AX/DX results are undefined.
                 // The saved control flags, however, must be the caller's.
                 assert_eq!(saved_flags & !0x08D5, flags & !0x08D5);
@@ -136,7 +153,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 );
                 let [ip_low, ip_high] = return_ip.to_le_bytes();
                 assert_eq!(
-                    &machine.memory[0x307FA..0x307FE],
+                    &machine.memory.ram()[0x307FA..0x307FE],
                     &[ip_low, ip_high, 0x00, 0x10]
                 );
                 let mut expected_memory = original_memory;
@@ -149,7 +166,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     (saved_flags >> 8) as u8,
                 ]);
                 assert!(
-                    machine.memory == expected_memory,
+                    machine.memory.ram() == expected_memory,
                     "push exactly one interrupt frame through SS"
                 );
                 assert_eq!((machine.cpu.bx, machine.cpu.si), (divisor, 0));
@@ -180,7 +197,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 );
                 assert_eq!(machine.cpu.flags, saved_flags);
                 assert!(
-                    machine.memory == expected_memory,
+                    machine.memory.ram() == expected_memory,
                     "IRET does not erase the stack frame"
                 );
 
@@ -205,7 +222,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         at_keyboard_controller: None,
         bios: Some(Bios::new(MachineModel::IbmPc)),
         cpu: Cpu::new(CpuModel::I8088, 0),
-        memory: vec![0xCC; 0x40000],
+        memory: memory_with_fill(0x40000, 0xCC),
         dma: Dma::new(),
         dos: Some(Dos::new()),
         fdc: Fdc::new(),
@@ -230,11 +247,13 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
     machine.cpu.sp = 0x0800;
     machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x4000); // The vector table must not depend on DS.
     machine.cpu.flags = 0xF6D7;
-    machine.memory[0x180..0x184].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
+    machine.memory.ram_mut()[0x180..0x184].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
     // INT 60h; MOV BX,BEEFh; INT 20h (existing hosted DOS exit).
-    machine.memory[0x10100..0x10107].copy_from_slice(&[0xCD, 0x60, 0xBB, 0xEF, 0xBE, 0xCD, 0x20]);
+    machine.memory.ram_mut()[0x10100..0x10107]
+        .copy_from_slice(&[0xCD, 0x60, 0xBB, 0xEF, 0xBE, 0xCD, 0x20]);
     // Handler at 2000:0200: MOV AX,1234h; CMP AL,34h; IRET.
-    machine.memory[0x20200..0x20206].copy_from_slice(&[0xB8, 0x34, 0x12, 0x3C, 0x34, 0xCF]);
+    machine.memory.ram_mut()[0x20200..0x20206]
+        .copy_from_slice(&[0xB8, 0x34, 0x12, 0x3C, 0x34, 0xCF]);
 
     assert!(matches!(
         machine.step().unwrap(),
@@ -250,7 +269,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
     );
     assert_eq!(machine.cpu.flags, 0xF4D7);
     assert_eq!(
-        &machine.memory[0x307FA..0x30800],
+        &machine.memory.ram()[0x307FA..0x30800],
         &[0x02, 0x01, 0x00, 0x10, 0xD7, 0xF6]
     );
 
@@ -310,7 +329,7 @@ fn write_service_clears_only_carry() {
         bios: Some(Bios::new(MachineModel::IbmPc)),
         cpu: Cpu::new(CpuModel::I8088, 0),
         dma: Dma::new(),
-        memory: vec![0; 16],
+        memory: memory_with_fill(16, 0),
         dos: Some(Dos::new()),
         fdc: Fdc::new(),
         floppy_images: [None, None],
@@ -340,7 +359,7 @@ fn write_service_clears_only_carry() {
         .unwrap()
         .write_service(
             &mut machine.cpu,
-            &mut machine.memory,
+            machine.memory.ram_mut(),
             &mut machine.cga_video,
         )
         .expect("stdout write should succeed");
@@ -359,7 +378,7 @@ fn dos_termination_returns_al_as_exit_code() {
             bios_keyboard: BiosKeyboard::new(),
             cpu: Cpu::new(CpuModel::I8088, 0),
             dma: Dma::new(),
-            memory: vec![],
+            memory: memory_with_fill(0, 0),
             dos: Some(Dos::new()),
             fdc: Fdc::new(),
             floppy_images: [None, None],
@@ -397,7 +416,7 @@ fn machine_for_pending_read(max_bytes: u16) -> Machine {
         bios_keyboard: BiosKeyboard::new(),
         cpu: Cpu::new(CpuModel::I8088, 0),
         dma: Dma::new(),
-        memory: vec![0xCC; 0x100000],
+        memory: memory_with_fill(0x100000, 0xCC),
         dos: Some(Dos::new()),
         fdc: Fdc::new(),
         floppy_images: [None, None],
@@ -423,8 +442,11 @@ fn machine_for_pending_read(max_bytes: u16) -> Machine {
     machine.cpu.ax = 0x3F00;
     machine.cpu.flags = 0x0243;
     // INT 21h; MOV BX,BEEFh. The MOV must wait until the read finishes.
-    machine.memory[0x10100..0x10105].copy_from_slice(&[0xCD, 0x21, 0xBB, 0xEF, 0xBE]);
-    machine.cga_video.clear_text(&mut machine.memory).unwrap();
+    machine.memory.ram_mut()[0x10100..0x10105].copy_from_slice(&[0xCD, 0x21, 0xBB, 0xEF, 0xBE]);
+    machine
+        .cga_video
+        .clear_text(machine.memory.ram_mut())
+        .unwrap();
     machine
 }
 
@@ -450,7 +472,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
             .unwrap()
             .console_read_buffer
             .extend(b"A\r\n");
-        let mut expected = machine.memory.clone();
+        let mut expected = machine.memory.ram().to_vec();
         expected[0x2000F..0x20012].copy_from_slice(b"A\r\n");
 
         assert!(matches!(
@@ -458,7 +480,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
                 .dos
                 .as_mut()
                 .unwrap()
-                .read_service(&mut machine.cpu, &mut machine.memory)
+                .read_service(&mut machine.cpu, machine.memory.ram_mut())
                 .unwrap(),
             InterruptResult::WaitingForInput
         ));
@@ -469,7 +491,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
                 .unwrap()
                 .handle_pending_input(
                     &mut machine.cpu,
-                    &mut machine.memory,
+                    machine.memory.ram_mut(),
                     &mut machine.bios_keyboard,
                     &mut machine.cga_video
                 )
@@ -486,7 +508,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         assert!(machine.dos.as_ref().unwrap().console_read_buffer.is_empty());
         assert!(
-            machine.memory == expected,
+            machine.memory.ram() == expected,
             "DS:DX={ds:04X}:{dx:04X}: input belongs at 2000Fh–20011h, not at the original segment base"
         );
     }
@@ -502,9 +524,9 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
         machine.cpu.bx = 1;
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
-        machine.memory[0x2000F..0x20011].copy_from_slice(b"AB");
-        machine.memory[0x10010] = b'Z'; // Wrong byte if the original DX wraps.
-        let mut expected = machine.memory.clone();
+        machine.memory.ram_mut()[0x2000F..0x20011].copy_from_slice(b"AB");
+        machine.memory.ram_mut()[0x10010] = b'Z'; // Wrong byte if the original DX wraps.
+        let mut expected = machine.memory.ram().to_vec();
         expected[0xB8000] = b'A';
         expected[0xB8002] = b'B';
 
@@ -515,7 +537,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
                 .unwrap()
                 .write_service(
                     &mut machine.cpu,
-                    &mut machine.memory,
+                    machine.memory.ram_mut(),
                     &mut machine.cga_video,
                 )
                 .unwrap(),
@@ -529,7 +551,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
             (ds, dx)
         );
         assert!(
-            machine.memory == expected,
+            machine.memory.ram() == expected,
             "DS:DX={ds:04X}:{dx:04X}: stdout must receive AB, not AZ"
         );
     }
@@ -543,10 +565,10 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
     machine.cpu.ax = 0x0900;
     machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
     machine.cpu.dx = 0xFFFF;
-    machine.memory[0x2000F] = b'A';
-    machine.memory[0x10010..0x10012].copy_from_slice(b"Z$");
-    machine.memory[0x20010..0x20012].copy_from_slice(b"B$");
-    let mut expected = machine.memory.clone();
+    machine.memory.ram_mut()[0x2000F] = b'A';
+    machine.memory.ram_mut()[0x10010..0x10012].copy_from_slice(b"Z$");
+    machine.memory.ram_mut()[0x20010..0x20012].copy_from_slice(b"B$");
+    let mut expected = machine.memory.ram().to_vec();
     expected[0xB8000] = b'A';
     expected[0xB8002] = b'Z';
 
@@ -557,7 +579,7 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
             .unwrap()
             .print_string_service(
                 &mut machine.cpu,
-                &mut machine.memory,
+                machine.memory.ram_mut(),
                 &mut machine.cga_video,
             )
             .unwrap(),
@@ -571,7 +593,7 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
         (0x1001, 0xFFFF)
     );
     assert!(
-        machine.memory == expected,
+        machine.memory.ram() == expected,
         "AH=09h should print AZ from the original segment"
     );
 }
@@ -598,7 +620,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
             .unwrap()
             .console_read_buffer
             .extend(vec![b'R'; requested as usize]);
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[start..start + expected_count as usize].fill(b'R');
 
         assert!(matches!(
@@ -606,7 +628,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
                 .dos
                 .as_mut()
                 .unwrap()
-                .read_service(&mut machine.cpu, &mut machine.memory)
+                .read_service(&mut machine.cpu, machine.memory.ram_mut())
                 .unwrap(),
             InterruptResult::WaitingForInput
         ));
@@ -617,7 +639,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
                 .unwrap()
                 .handle_pending_input(
                     &mut machine.cpu,
-                    &mut machine.memory,
+                    machine.memory.ram_mut(),
                     &mut machine.bios_keyboard,
                     &mut machine.cga_video
                 )
@@ -641,7 +663,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
         );
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         assert!(
-            machine.memory == expected_memory,
+            machine.memory.ram() == expected_memory,
             "write the final allowed byte without wrapping"
         );
     }
@@ -663,13 +685,13 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // NUL has no display effect; L identifies the segment's final byte.
-        machine.memory[start..0x30000].fill(0);
-        machine.memory[0x2FFFF] = b'L';
-        machine.memory[0x20000] = b'X'; // Detect wrapping for pointers starting later.
+        machine.memory.ram_mut()[start..0x30000].fill(0);
+        machine.memory.ram_mut()[0x2FFFF] = b'L';
+        machine.memory.ram_mut()[0x20000] = b'X'; // Detect wrapping for pointers starting later.
         if start == 0x20000 {
-            machine.memory[start] = 0;
+            machine.memory.ram_mut()[start] = 0;
         }
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         if prints_last_byte {
             expected_memory[0xB8000] = b'L';
         }
@@ -681,7 +703,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
                 .unwrap()
                 .write_service(
                     &mut machine.cpu,
-                    &mut machine.memory,
+                    machine.memory.ram_mut(),
                     &mut machine.cga_video,
                 )
                 .unwrap(),
@@ -699,7 +721,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
         );
         assert_eq!(machine.cpu.flags, 0x0242);
         assert!(
-            machine.memory == expected_memory,
+            machine.memory.ram() == expected_memory,
             "consume the final allowed byte, but never wrap"
         );
     }
@@ -708,7 +730,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
 #[test]
 fn dos_read_waits_without_advancing_the_cpu_or_modifying_memory() {
     let mut machine = machine_for_pending_read(64);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
 
     // Repeated calls must leave IP just after the INT, without executing MOV.
     for _ in 0..3 {
@@ -723,7 +745,7 @@ fn dos_read_waits_without_advancing_the_cpu_or_modifying_memory() {
         assert_eq!(machine.cpu.bx, 0);
         assert_eq!(machine.cpu.ax, 0x3F00, "no result until the read completes");
         assert_eq!(machine.cpu.flags, 0x0243);
-        assert!(machine.memory == original_memory);
+        assert!(machine.memory.ram() == original_memory);
         assert!(machine.dos.as_ref().unwrap().has_pending_input());
         assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
     }
@@ -734,12 +756,12 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
     let mut machine = machine_for_pending_read(0);
     machine.load_mode = LoadMode::Boot;
     machine.dos = None;
-    machine.memory[0x10101] = 0x16; // INT 16h; MOV BX,BEEFh.
+    machine.memory.ram_mut()[0x10101] = 0x16; // INT 16h; MOV BX,BEEFh.
     machine.cpu.ax = 0; // AH=00h: read a key.
     machine.cpu.bx = 0x1234;
     // Keep synthetic INT 09h out of this service-completion test.
     machine.cpu.flags = 0x0043;
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
 
     for _ in 0..3 {
         assert!(matches!(
@@ -754,7 +776,7 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
         );
         assert_eq!((machine.cpu.ax, machine.cpu.bx), (0, 0x1234));
         assert_eq!(machine.cpu.flags, 0x0043);
-        assert!(machine.memory == original_memory);
+        assert!(machine.memory.ram() == original_memory);
     }
 
     // A key without ASCII must still complete a BIOS read and return its scan code.
@@ -776,7 +798,10 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
         (0x1000, 0x0102)
     );
     assert_eq!(machine.cpu.bx, 0x1234, "the following MOV must wait");
-    assert!(machine.memory == original_memory, "BIOS reads do not echo");
+    assert!(
+        machine.memory.ram() == original_memory,
+        "BIOS reads do not echo"
+    );
     assert_eq!(machine.bios_keyboard.pop().unwrap().ascii, Some(b'q'));
     assert!(machine.bios_keyboard.peek().is_none());
 
@@ -794,7 +819,7 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
     machine.cpu.bx = 0x1234;
     // Keep synthetic INT 09h out of this service-completion test.
     machine.cpu.flags = 0x0043;
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
 
     for _ in 0..3 {
         assert!(matches!(
@@ -809,7 +834,7 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
         );
         assert_eq!((machine.cpu.ax, machine.cpu.bx), (0x0100, 0x1234));
         assert_eq!(machine.cpu.flags, 0x0043);
-        assert!(machine.memory == expected_memory);
+        assert!(machine.memory.ram() == expected_memory);
     }
 
     machine.enqueue_bios_keystroke(ascii_key(b'k'));
@@ -829,7 +854,7 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
     assert_eq!(machine.cpu.bx, 0x1234, "the following MOV must wait");
     expected_memory[0xB8000] = b'k';
     assert!(
-        machine.memory == expected_memory,
+        machine.memory.ram() == expected_memory,
         "echo exactly one character"
     );
     assert_eq!(machine.bios_keyboard.pop().unwrap().ascii, Some(b'z'));
@@ -840,13 +865,13 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
         MachineStepResult::Continue
     ));
     assert_eq!((machine.cpu.ip, machine.cpu.bx), (0x0105, 0xBEEF));
-    assert!(machine.memory == expected_memory, "do not echo again");
+    assert!(machine.memory.ram() == expected_memory, "do not echo again");
 }
 
 #[test]
 fn zero_length_dos_read_completes_without_waiting() {
     let mut machine = machine_for_pending_read(0);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
 
     assert!(matches!(
         machine.step().unwrap(),
@@ -855,7 +880,7 @@ fn zero_length_dos_read_completes_without_waiting() {
     assert!(!machine.dos.as_ref().unwrap().has_pending_input());
     assert_eq!(machine.cpu.ax, 0);
     assert_eq!(machine.cpu.flags, 0x0242, "only carry should be cleared");
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
     assert!(matches!(
         machine.step().unwrap(),
         MachineStepResult::Continue
@@ -868,7 +893,7 @@ fn zero_length_dos_read_completes_without_waiting() {
 fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
     for suffix in [b"".as_slice(), b"x", b"x\r"] {
         let mut machine = machine_for_pending_read(64);
-        let original_memory = machine.memory.clone();
+        let original_memory = machine.memory.ram().to_vec();
         machine.step().unwrap(); // INT 21h starts the read.
 
         // Echo across frames, but do not write the guest read buffer before Enter.
@@ -879,7 +904,7 @@ fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
         ));
         let mut expected_memory = original_memory;
         expected_memory[0xB8000] = b'h';
-        assert!(machine.memory == expected_memory);
+        assert!(machine.memory.ram() == expected_memory);
         assert_eq!(machine.cpu.ax, 0x3F00);
         assert_eq!(machine.cpu.flags, 0x0243);
 
@@ -902,7 +927,7 @@ fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
         expected_memory[0xB8002] = b'i';
         expected_memory[0x21234..0x21238].copy_from_slice(b"hi\r\n");
         assert!(
-            machine.memory == expected_memory,
+            machine.memory.ram() == expected_memory,
             "only echo cells and the returned bytes at DS:DX should change"
         );
         assert_eq!(
@@ -935,7 +960,7 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
                 .dos
                 .as_mut()
                 .unwrap()
-                .read_service(&mut machine.cpu, &mut machine.memory)
+                .read_service(&mut machine.cpu, machine.memory.ram_mut())
                 .unwrap();
             assert!(matches!(
                 machine.step().unwrap(),
@@ -947,11 +972,11 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
             assert!(!machine.dos.as_ref().unwrap().has_pending_input());
             consumed += count;
             assert_eq!(
-                &machine.memory[0x21234..0x21234 + consumed],
+                &machine.memory.ram()[0x21234..0x21234 + consumed],
                 &line[..consumed]
             );
             assert_eq!(
-                machine.memory[0x21234 + consumed],
+                machine.memory.ram()[0x21234 + consumed],
                 0xCC,
                 "do not overwrite past this read"
             );
@@ -981,14 +1006,14 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
             .dos
             .as_mut()
             .unwrap()
-            .read_service(&mut machine.cpu, &mut machine.memory)
+            .read_service(&mut machine.cpu, machine.memory.ram_mut())
             .unwrap();
         assert!(matches!(
             machine.step().unwrap(),
             MachineStepResult::Continue
         ));
         assert_eq!(machine.cpu.ax, 6);
-        assert_eq!(&machine.memory[0x21240..0x21246], b"next\r\n");
+        assert_eq!(&machine.memory.ram()[0x21240..0x21246], b"next\r\n");
         assert!(machine.bios_keyboard.peek().is_none());
         assert!(machine.dos.as_ref().unwrap().console_read_buffer.is_empty());
     }
@@ -1000,10 +1025,10 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
     for byte in b"> " {
         machine
             .cga_video
-            .write_char(&mut machine.memory, *byte)
+            .write_char(machine.memory.ram_mut(), *byte)
             .unwrap();
     }
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     machine.step().unwrap();
     for _ in 0..3 {
         machine.enqueue_bios_keystroke(ascii_key(0x08));
@@ -1012,7 +1037,10 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
         machine.step().unwrap(),
         MachineStepResult::WaitingForInput
     ));
-    assert!(machine.memory == original_memory, "do not erase the prompt");
+    assert!(
+        machine.memory.ram() == original_memory,
+        "do not erase the prompt"
+    );
 
     // Also verify that empty Backspace did not move the cursor.
     machine.enqueue_bios_keystroke(ascii_key(b'x'));
@@ -1021,7 +1049,7 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
         MachineStepResult::WaitingForInput
     ));
     assert_eq!(
-        &machine.memory[0xB8000..0xB8006],
+        &machine.memory.ram()[0xB8000..0xB8006],
         &[b'>', 7, b' ', 7, b'x', 7]
     );
 }
@@ -1034,7 +1062,7 @@ fn dos_backspace_edits_input_and_enter_echoes_a_newline() {
         for _ in 0..start_column {
             machine
                 .cga_video
-                .write_char(&mut machine.memory, b'>')
+                .write_char(machine.memory.ram_mut(), b'>')
                 .unwrap();
         }
         machine.step().unwrap();
@@ -1046,11 +1074,15 @@ fn dos_backspace_edits_input_and_enter_echoes_a_newline() {
             MachineStepResult::WaitingForInput
         ));
         assert_eq!(
-            machine.memory[0xB8000 + 2 * (start_column + 3)],
+            machine.memory.ram()[0xB8000 + 2 * (start_column + 3)],
             b' ',
             "erase the deleted character"
         );
-        assert_eq!(machine.memory[0x21234], 0xCC, "do not submit before Enter");
+        assert_eq!(
+            machine.memory.ram()[0x21234],
+            0xCC,
+            "do not submit before Enter"
+        );
 
         for byte in b"lo\r" {
             machine.enqueue_bios_keystroke(ascii_key(*byte));
@@ -1061,20 +1093,20 @@ fn dos_backspace_edits_input_and_enter_echoes_a_newline() {
         ));
         assert_eq!(machine.cpu.ax, 7);
         assert_eq!(machine.cpu.flags, 0x0242);
-        assert_eq!(&machine.memory[0x21234..0x2123B], b"hello\r\n");
-        assert_eq!(machine.memory[0x2123B], 0xCC);
+        assert_eq!(&machine.memory.ram()[0x21234..0x2123B], b"hello\r\n");
+        assert_eq!(machine.memory.ram()[0x2123B], 0xCC);
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         for (index, byte) in b"hello".iter().enumerate() {
             let address = 0xB8000 + 2 * (start_column + index);
-            assert_eq!(&machine.memory[address..address + 2], &[*byte, 7]);
+            assert_eq!(&machine.memory.ram()[address..address + 2], &[*byte, 7]);
         }
 
         // Output after Enter must begin at column zero on the next row.
         machine
             .cga_video
-            .write_char(&mut machine.memory, b'X')
+            .write_char(machine.memory.ram_mut(), b'X')
             .unwrap();
         let next_row = (start_column + 5) / 80 + 1;
-        assert_eq!(machine.memory[0xB8000 + 160 * next_row], b'X');
+        assert_eq!(machine.memory.ram()[0xB8000 + 160 * next_row], b'X');
     }
 }

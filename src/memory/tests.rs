@@ -1,6 +1,69 @@
 use crate::memory::{read_buffer, validate_buffer, write_buffer};
 
-use super::{MemoryError, MemoryView, PhysAddr, RealModeAddr};
+use super::{Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr};
+
+#[test]
+fn rom_aliases_use_relative_offsets_and_ignore_writes() {
+    let mut memory = PhysicalMemory::new(0x2000);
+    memory.ram_mut().fill(0xCC);
+    let bytes = [0x11, 0x22, 0x33, 0x44];
+    let bases = [0x1000, 0xFF0000];
+    memory.install_rom(
+        bytes.to_vec(),
+        bases.into_iter().map(PhysAddr::from_24bit).collect(),
+    );
+
+    // The low alias overrides RAM; the high alias works beyond installed RAM.
+    for base in bases {
+        let address = PhysAddr::from_24bit(base);
+        assert_eq!(
+            read_buffer(&memory, address, bytes.len()).unwrap(),
+            bytes,
+            "ROM alias at {base:06X}"
+        );
+        memory.write_byte(address, 0x99).unwrap();
+        let destination = validate_buffer(&mut memory, address, bytes.len()).unwrap();
+        write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
+    }
+    for base in bases {
+        assert_eq!(
+            read_buffer(&memory, PhysAddr::from_24bit(base), bytes.len()).unwrap(),
+            bytes,
+            "writes through either alias must leave the shared ROM image unchanged"
+        );
+    }
+    assert_eq!(
+        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
+        [0xCC, 0x11, 0x22, 0x33, 0x44, 0xCC]
+    );
+    for address in [0xFEFFFF, 0xFF0004] {
+        assert!(matches!(
+            memory.read_byte(PhysAddr::from_24bit(address)),
+            Err(MemoryError::OutOfBoundsAccess(_))
+        ));
+        assert!(matches!(
+            memory.validate_write(PhysAddr::from_24bit(address)),
+            Err(MemoryError::OutOfBoundsAccess(_))
+        ));
+        assert!(matches!(
+            memory.write_byte(PhysAddr::from_24bit(address), 0x99),
+            Err(MemoryError::OutOfBoundsAccess(_))
+        ));
+    }
+    assert!(memory.ram().iter().all(|&byte| byte == 0xCC));
+
+    // A single buffer may contain writable RAM on both sides of the ROM.
+    let destination = validate_buffer(&mut memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap();
+    write_buffer(destination, &[0xA5; 6]).unwrap();
+    assert_eq!(
+        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
+        [0xA5, 0x11, 0x22, 0x33, 0x44, 0xA5]
+    );
+    let mut expected_ram = vec![0xCC; 0x2000];
+    expected_ram[0x0FFF] = 0xA5;
+    expected_ram[0x1004] = 0xA5;
+    assert_eq!(memory.ram(), expected_ram);
+}
 
 #[test]
 fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
@@ -135,15 +198,16 @@ fn buffers_preserve_physical_wrapping_and_apply_a20_per_byte() {
             [0x200000, 0x200001, 0x200002, 0x200003],
         ),
     ] {
-        let mut memory = vec![0xCC; 0x1000000];
+        let mut memory = PhysicalMemory::new(0x1000000);
+        memory.ram_mut().fill(0xCC);
         for (position, value) in positions.into_iter().zip([0x11, 0x22, 0x33, 0x44]) {
-            memory[position] = value;
+            memory.ram_mut()[position] = value;
         }
-        let mut expected = memory.clone();
+        let mut expected = memory.ram().to_vec();
         for (position, value) in positions.into_iter().zip([0x55, 0x66, 0x77, 0x88]) {
             expected[position] = value;
         }
-        let mut view = MemoryView::new(memory.as_mut_slice(), a20_enabled);
+        let mut view = MemoryView::new(&mut memory, a20_enabled);
         assert_eq!(
             read_buffer(&view, address, 4).unwrap(),
             [0x11, 0x22, 0x33, 0x44],
@@ -152,7 +216,7 @@ fn buffers_preserve_physical_wrapping_and_apply_a20_per_byte() {
         let destination = validate_buffer(&mut view, address, 4).unwrap();
         write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
         assert!(
-            memory == expected,
+            memory.ram() == expected,
             "buffer writes must use the same A20 mapping and physical wrapping as reads"
         );
     }
@@ -168,23 +232,24 @@ fn buffers_preserve_physical_wrapping_and_apply_a20_per_byte() {
 #[test]
 fn buffer_write_validation_uses_a20_mapping_before_checking_ram_bounds() {
     for a20_enabled in [false, true] {
-        let mut memory = vec![0xCC; 0x100000];
-        let mut view = MemoryView::new(memory.as_mut_slice(), a20_enabled);
+        let mut memory = PhysicalMemory::new(0x100000);
+        memory.ram_mut().fill(0xCC);
+        let mut view = MemoryView::new(&mut memory, a20_enabled);
         let address = PhysAddr::from_24bit(0xFFFFF);
         if a20_enabled {
             assert!(matches!(
                 validate_buffer(&mut view, address, 2),
                 Err(MemoryError::OutOfBoundsAccess(_))
             ));
-            assert!(memory.iter().all(|&byte| byte == 0xCC));
+            assert!(memory.ram().iter().all(|&byte| byte == 0xCC));
         } else {
             // The second CPU address is outside RAM, but its mapped address
             // is zero and must be accepted by both validation and writing.
             let destination = validate_buffer(&mut view, address, 2).unwrap();
             write_buffer(destination, &[0x12, 0x34]).unwrap();
-            assert_eq!(memory[0xFFFFF], 0x12);
-            assert_eq!(memory[0], 0x34);
-            assert!(memory[1..0xFFFFF].iter().all(|&byte| byte == 0xCC));
+            assert_eq!(memory.ram()[0xFFFFF], 0x12);
+            assert_eq!(memory.ram()[0], 0x34);
+            assert!(memory.ram()[1..0xFFFFF].iter().all(|&byte| byte == 0xCC));
         }
     }
 }

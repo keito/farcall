@@ -8,8 +8,8 @@ use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
 use crate::memory::{
-    Memory, MemoryError, MemoryView, PhysAddr, RealModeAddr, read_buffer, validate_buffer,
-    write_buffer, write_byte,
+    Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr, read_buffer,
+    validate_buffer, write_buffer,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
 use at_keyboard_controller::AtKeyboardController;
@@ -64,7 +64,7 @@ pub struct Machine {
     floppy_images: [Option<FloppyDisk>; 2],
     keyboard_input_mode: KeyboardInputMode,
     load_mode: LoadMode,
-    memory: Vec<u8>,
+    memory: PhysicalMemory,
     pc_keyboard: PcKeyboard,
     pic: Pic,
     pit: Pit,
@@ -174,7 +174,7 @@ impl Machine {
                 KeyboardInputMode::BiosKeystrokes
             },
             load_mode,
-            memory: vec![0; memory_size],
+            memory: PhysicalMemory::new(memory_size),
             pc_keyboard: PcKeyboard::new(),
             pic: Pic::new(),
             pit: Pit::new(),
@@ -187,7 +187,7 @@ impl Machine {
         };
 
         if let Some(bios) = machine.bios.as_mut() {
-            bios.initialize(&mut machine.memory, &mut machine.cga_video)?;
+            bios.initialize(machine.memory.ram_mut(), &mut machine.cga_video)?;
         }
 
         match boot_mode {
@@ -207,7 +207,9 @@ impl Machine {
                 machine.load_boot_sector(data, drive_a.disk_type, drive_a.write_protected)?;
 
                 if let Some(rom_path) = rom {
-                    machine.load_rom(&rom_path).context("Failed to load ROM")?;
+                    machine
+                        .load_rom(&rom_path, config.model)
+                        .context("Failed to load ROM")?;
                     machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
                     machine.cpu.ip = 0x0000;
                     if let Some(rom_fixed_disk) = rom_fixed_disk {
@@ -243,13 +245,9 @@ impl Machine {
             // so that applications have a default handler to hook into.
             // TODO: Do this properly
             let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical_20bit();
-            write_byte(&mut machine.memory, iret_addr, 0xCF)?; // IRET
+            machine.memory.write_byte(iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            let buffer = validate_buffer(
-                machine.memory.as_mut_slice(),
-                PhysAddr::from_20bit(9 * 4),
-                4,
-            )?;
+            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
             write_buffer(buffer, &[0x00, 0x01, 0x00, 0xF0])?; // Segment:Offset = F000:0100
         }
 
@@ -257,12 +255,12 @@ impl Machine {
     }
 
     pub(crate) fn render_video(&self, frame: &mut [u8]) {
-        self.cga_video.render(&self.memory, frame);
+        self.cga_video.render(self.memory.ram(), frame);
     }
 
     #[cfg(feature = "terminal")]
     pub(crate) fn render_text_screen(&self) -> Option<TextScreen> {
-        self.cga_video.render_text_screen(&self.memory)
+        self.cga_video.render_text_screen(self.memory.ram())
     }
 
     /// Used for COM and Boot modes
@@ -282,7 +280,7 @@ impl Machine {
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
         let a20_enabled = self.a20_enabled();
-        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
         self.cpu
             .enter_interrupt(&mut memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
@@ -304,7 +302,7 @@ impl Machine {
                     Ok(bios.handle_bios_service(
                         interrupt,
                         &mut self.cpu,
-                        &mut self.memory,
+                        self.memory.ram_mut(),
                         &mut self.bios_keyboard,
                         &self.floppy_images,
                         &mut self.cga_video,
@@ -320,7 +318,7 @@ impl Machine {
                     Ok(dos.handle_interrupt(
                         interrupt,
                         &mut self.cpu,
-                        &mut self.memory,
+                        self.memory.ram_mut(),
                         &mut self.bios_keyboard,
                         &mut self.cga_video,
                     )?)
@@ -365,7 +363,7 @@ impl Machine {
         {
             return Ok(dos.handle_pending_input(
                 &mut self.cpu,
-                &mut self.memory,
+                self.memory.ram_mut(),
                 &mut self.bios_keyboard,
                 &mut self.cga_video,
             )?);
@@ -409,7 +407,7 @@ impl Machine {
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
             let vector = self.pic.acknowledge()?;
             let a20_enabled = self.a20_enabled();
-            let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+            let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
             self.cpu
                 .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
         }
@@ -421,19 +419,19 @@ impl Machine {
         {
             self.synthetic_int09_pending = false;
             let a20_enabled = self.a20_enabled();
-            let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+            let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
             self.cpu
                 .enter_interrupt(&mut memory, 0x09, self.cpu.ip, false)?;
         }
 
         let a20_enabled = self.a20_enabled();
-        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
         let result = self.cpu.step(&mut memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
                 let a20_enabled = self.a20_enabled();
-                let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+                let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
                 self.cpu.enter_fault(&mut memory, fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
@@ -454,7 +452,7 @@ impl Machine {
                     PortReadDest8::Al => self.cpu.set_reg(Reg8::Al, value),
                     PortReadDest8::Memory(addr) => {
                         let a20_enabled = self.a20_enabled();
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+                        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
                         memory.write_byte(addr, value)?
                     }
                 }
@@ -466,7 +464,7 @@ impl Machine {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
                         let a20_enabled = self.a20_enabled();
-                        let mut memory = MemoryView::new(self.memory.as_mut_slice(), a20_enabled);
+                        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
                         let buffer = validate_buffer(&mut memory, addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }
@@ -686,7 +684,7 @@ impl Machine {
                 }
                 // Write buffer to DMA-requested memory address
                 let validated_buffer = validate_buffer(
-                    self.memory.as_mut_slice(),
+                    &mut self.memory,
                     PhysAddr::from_20bit(dma_addr),
                     count_bytes,
                 )?;
@@ -695,7 +693,7 @@ impl Machine {
             FloppyOperation::Write => {
                 // Read bytes to write
                 let bytes = read_buffer(
-                    self.memory.as_slice(),
+                    &mut self.memory,
                     PhysAddr::from_20bit(dma_addr),
                     count_bytes,
                 )?;
@@ -756,28 +754,16 @@ impl Machine {
 
         // Set up the program segment prefix (PSP) as DOS would
         // INT 20h at 0000h - 0001h
-        write_byte(
-            &mut self.memory,
-            RealModeAddr::new(segment, 0x0000).to_physical_20bit(),
-            0xCD,
-        )?;
-        write_byte(
-            &mut self.memory,
-            RealModeAddr::new(segment, 0x0001).to_physical_20bit(),
-            0x20,
-        )?;
+        self.memory
+            .write_byte(RealModeAddr::new(segment, 0x0000).to_physical_20bit(), 0xCD)?;
+        self.memory
+            .write_byte(RealModeAddr::new(segment, 0x0001).to_physical_20bit(), 0x20)?;
 
         // Zero word at FFFEh - FFFh
-        write_byte(
-            &mut self.memory,
-            RealModeAddr::new(segment, 0xFFFE).to_physical_20bit(),
-            0x00,
-        )?;
-        write_byte(
-            &mut self.memory,
-            RealModeAddr::new(segment, 0xFFFF).to_physical_20bit(),
-            0x00,
-        )?;
+        self.memory
+            .write_byte(RealModeAddr::new(segment, 0xFFFE).to_physical_20bit(), 0x00)?;
+        self.memory
+            .write_byte(RealModeAddr::new(segment, 0xFFFF).to_physical_20bit(), 0x00)?;
         let reserved_bytes = 2;
 
         // Initialize registers
@@ -797,7 +783,7 @@ impl Machine {
             .into());
         }
         let validated_buffer = validate_buffer(
-            self.memory.as_mut_slice(),
+            &mut self.memory,
             RealModeAddr::new(segment, prog_offset as u16).to_physical_20bit(),
             bytes.len(),
         )?;
@@ -818,11 +804,8 @@ impl Machine {
             ));
         }
         // Copy first 512 bytes of the boot sector to 0000:7C00h
-        let validated_buffer = validate_buffer(
-            self.memory.as_mut_slice(),
-            PhysAddr::from_20bit(0x7C00),
-            512,
-        )?;
+        let validated_buffer =
+            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0x7C00), 512)?;
         write_buffer(validated_buffer, &bytes[0..512])?;
         self.cpu.cs = SegmentState::from_real_mode_value(0);
         self.cpu.ip = 0x7C00;
@@ -867,20 +850,26 @@ impl Machine {
         });
     }
 
-    fn load_rom(&mut self, path: &Path) -> Result<(), MachineError> {
+    fn load_rom(&mut self, path: &Path, model: MachineModel) -> Result<(), MachineError> {
+        let (rom_size, load_address) = match model {
+            MachineModel::IbmPc => (8192, 0xFE000),
+            MachineModel::IbmAt => (65536, 0xF0000),
+        };
+
         let bytes: Vec<u8> = fs::read(path)?;
-        if bytes.len() != 8192 {
-            return Err(MachineError::BootSectorError(
-                "BIOS ROM must be 8192 bytes long".to_string(),
-            ));
+        if bytes.len() != rom_size {
+            return Err(MachineError::BootSectorError(format!(
+                "BIOS ROM must be {rom_size} bytes long"
+            )));
         }
-        // Copy 8192 bytes of the ROM to 0000h:FE000h
-        let validated_buffer = validate_buffer(
-            self.memory.as_mut_slice(),
-            RealModeAddr::new(0xFE00, 0).to_physical_20bit(),
-            8192,
-        )?;
-        write_buffer(validated_buffer, &bytes)?;
+
+        let mut base_addresses = vec![PhysAddr::from_20bit(load_address)];
+        // On the AT, the ROM is also visible at 0xFF0000
+        if model == MachineModel::IbmAt {
+            base_addresses.push(PhysAddr::from_24bit(0xFF0000));
+        }
+        self.memory.install_rom(bytes, base_addresses);
+
         Ok(())
     }
 
@@ -906,13 +895,9 @@ impl Machine {
             ));
         }
 
-        // Copy the ROM to C8000h
-        let validated_buffer = validate_buffer(
-            self.memory.as_mut_slice(),
-            PhysAddr::from_20bit(0xC8000),
-            length,
-        )?;
-        write_buffer(validated_buffer, &bytes)?;
+        // Install the ROM at C8000h
+        self.memory
+            .install_rom(bytes, vec![PhysAddr::from_20bit(0xC8000)]);
 
         Ok(())
     }

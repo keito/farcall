@@ -67,8 +67,8 @@ fn guest_a20_writes_affect_subsequent_cpu_reads_and_writes() {
     ];
     let mut machine = machine_for_program(MachineModel::IbmAt, &program);
     machine.cpu.set_flag(Flag::InterruptEnable, false);
-    machine.memory[..2].copy_from_slice(&[0x11, 0x22]);
-    machine.memory[0x100000..0x100002].copy_from_slice(&[0x33, 0x44]);
+    machine.memory.ram_mut()[..2].copy_from_slice(&[0x11, 0x22]);
+    machine.memory.ram_mut()[0x100000..0x100002].copy_from_slice(&[0x33, 0x44]);
 
     for _ in 0..20 {
         assert!(matches!(
@@ -80,8 +80,8 @@ fn guest_a20_writes_affect_subsequent_cpu_reads_and_writes() {
     assert_eq!(machine.cpu.bx, 0x2211, "A20 starts disabled");
     assert_eq!(machine.cpu.cx, 0x4433, "enabling A20 exposes extended RAM");
     assert_eq!(machine.cpu.dx, 0x2211, "disabling A20 restores the alias");
-    assert_eq!(&machine.memory[..2], &[0x88, 0x77]);
-    assert_eq!(&machine.memory[0x100000..0x100002], &[0x66, 0x55]);
+    assert_eq!(&machine.memory.ram()[..2], &[0x88, 0x77]);
+    assert_eq!(&machine.memory.ram()[0x100000..0x100002], &[0x66, 0x55]);
 }
 
 #[test]
@@ -97,8 +97,9 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
 
         // Supply the next instruction directly in RAM until ROM mapping is
         // implemented. Disabled A20 maps CPU address FFFFF0h to EFFFF0h.
-        machine.memory[reset_address..reset_address + 3].copy_from_slice(&[0xBB, 0x34, 0x12]);
-        let expected_memory = machine.memory.clone();
+        machine.memory.ram_mut()[reset_address..reset_address + 3]
+            .copy_from_slice(&[0xBB, 0x34, 0x12]);
+        let expected_memory = machine.memory.ram().to_vec();
         for _ in 0..2 {
             assert!(matches!(
                 machine.step().unwrap(),
@@ -111,7 +112,7 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
         assert_eq!(machine.cpu.msw, 0xFFF0);
         assert_eq!(machine.cpu.flags, 0x0002);
         assert_eq!(machine.a20_enabled(), output_port & 2 != 0);
-        assert!(machine.memory == expected_memory);
+        assert!(machine.memory.ram() == expected_memory);
         assert_eq!(machine.read_port8(0x21).unwrap(), 0xA5);
 
         // Execute MOV BX,1234h from the reset address. A later controller
@@ -126,6 +127,6 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
         assert_eq!(machine.cpu.ip, 0xFFF3);
         assert_eq!(machine.read_port8(0x60).unwrap(), output_port);
         assert_eq!(machine.read_port8(0x21).unwrap(), 0xA5);
-        assert!(machine.memory == expected_memory);
+        assert!(machine.memory.ram() == expected_memory);
     }
 }

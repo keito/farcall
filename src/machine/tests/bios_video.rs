@@ -51,18 +51,18 @@ fn int10_mode06_clears_the_entire_16k_video_buffer() {
         0xCD, 0x10, // INT 10h.
         0xCD, 0x20, // INT 20h.
     ]);
-    machine.memory[VIDEO_BASE..VIDEO_END].fill(0xA5);
-    machine.memory[VIDEO_BASE - 1] = 0x5A;
-    machine.memory[VIDEO_END] = 0x6B;
+    machine.memory.ram_mut()[VIDEO_BASE..VIDEO_END].fill(0xA5);
+    machine.memory.ram_mut()[VIDEO_BASE - 1] = 0x5A;
+    machine.memory.ram_mut()[VIDEO_END] = 0x6B;
     run_until_exit(&mut machine);
 
     assert!(
-        machine.memory[VIDEO_BASE..VIDEO_END]
+        machine.memory.ram()[VIDEO_BASE..VIDEO_END]
             .iter()
             .all(|&byte| byte == 0)
     );
-    assert_eq!(machine.memory[VIDEO_BASE - 1], 0x5A);
-    assert_eq!(machine.memory[VIDEO_END], 0x6B);
+    assert_eq!(machine.memory.ram()[VIDEO_BASE - 1], 0x5A);
+    assert_eq!(machine.memory.ram()[VIDEO_END], 0x6B);
     let mut frame = vec![0xFF; 640 * 200];
     machine.render_video(&mut frame);
     assert!(frame.iter().all(|&color| color == 0));
@@ -158,7 +158,7 @@ fn int10_can_return_from_mode06_to_text_mode() {
 
     assert_eq!(machine.cpu.ax, 0x5003);
     assert_eq!(machine.cpu.bx, 0x00CD);
-    for cell in machine.memory[VIDEO_BASE..VIDEO_BASE + 4000].chunks_exact(2) {
+    for cell in machine.memory.ram()[VIDEO_BASE..VIDEO_BASE + 4000].chunks_exact(2) {
         assert_eq!(cell, b" \x07");
     }
     let mut frame = vec![0xFF; 640 * 200];

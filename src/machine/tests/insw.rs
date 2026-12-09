@@ -3,6 +3,7 @@ use super::{Cpu, CpuModel, Machine};
 use crate::cpu::tests::support::registers;
 use crate::cpu::{CpuFault, CpuStepResult};
 use crate::machine::at_keyboard_controller::AtKeyboardController;
+use crate::machine::tests::resize_memory;
 use crate::registers::SegmentReg;
 
 // INSW writes a little-endian word to ES:DI, ignores segment overrides, moves DI
@@ -79,7 +80,7 @@ fn i286_insw_applies_a20_per_byte_and_validates_mapped_destinations() {
         (Some(false), 0x100000, 0),
     ] {
         let mut machine = machine_for(&[0x6D], 0x20);
-        machine.memory.resize(memory_len, 0xCC);
+        resize_memory(&mut machine.memory, memory_len, 0xCC);
         machine.cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
         machine.cpu.di = 0x000F;
         machine.cpu.flags = 0x09D7; // IF and DF clear; other FLAGS preserved.
@@ -94,7 +95,7 @@ fn i286_insw_applies_a20_per_byte_and_validates_mapped_destinations() {
 
         let mut expected_registers = registers(&machine.cpu);
         expected_registers.di = 0x0011;
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[0xFFFFF] = 0x34;
         expected_memory[high_byte_address] = 0xA5;
 
@@ -104,7 +105,7 @@ fn i286_insw_applies_a20_per_byte_and_validates_mapped_destinations() {
         assert_eq!(machine.cpu.ip, 0x0101);
         assert_eq!(machine.cpu.flags, 0x09D7);
         assert!(
-            machine.memory == expected_memory,
+            machine.memory.ram() == expected_memory,
             "A20={a20_enabled:?}, RAM length={memory_len:X}: write only the two mapped bytes"
         );
     }
@@ -125,9 +126,9 @@ fn i286_insw_ignores_segment_overrides_and_writes_only_es_di() {
             let mut machine = machine_for(&instruction, 0x20);
             machine.cpu.flags = flags;
             pic_word(&mut machine, 0x34, 0xA5);
-            machine.memory[0x10200..0x10202].fill(0x11);
-            machine.memory[0x20200..0x20202].fill(0x22);
-            machine.memory[0x40200..0x40202].fill(0x44);
+            machine.memory.ram_mut()[0x10200..0x10202].fill(0x11);
+            machine.memory.ram_mut()[0x20200..0x20202].fill(0x22);
+            machine.memory.ram_mut()[0x40200..0x40202].fill(0x44);
             check_input(
                 &mut machine,
                 &[0x34, 0xA5],
@@ -172,7 +173,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
                     machine.cpu.flags = other_flags | if backward { 0x0400 } else { 0 };
                     queue_input(&mut machine);
                     let next_ip = 0x0100 + instruction.len() as u16;
-                    machine.memory[0x10000 + usize::from(next_ip)] = 0x90;
+                    machine.memory.ram_mut()[0x10000 + usize::from(next_ip)] = 0x90;
                     for index in 0..usize::from(count) {
                         let remaining = count - index as u16 - 1;
                         check_input(
@@ -185,7 +186,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
                     }
                     let saved = registers(&machine.cpu);
                     let flags = machine.cpu.flags;
-                    let original_memory = machine.memory.clone();
+                    let original_memory = machine.memory.ram().to_vec();
                     step(&mut machine);
                     assert_eq!(
                         machine.cpu.ip,
@@ -194,7 +195,7 @@ fn i286_rep_insw_counts_words_and_reads_one_word_per_step() {
                     );
                     assert_eq!(registers(&machine.cpu), saved);
                     assert_eq!(machine.cpu.flags, flags);
-                    assert!(machine.memory == original_memory);
+                    assert!(machine.memory.ram() == original_memory);
                     assert_eq!(
                         machine.fdc.read(FIFO),
                         INPUT_BYTES[usize::from(count)],
@@ -216,19 +217,19 @@ fn i286_rep_insw_zero_count_skips_input_and_the_ffff_destination_check() {
             machine.cpu.flags = flags;
             queue_input(&mut machine);
             let next_ip = 0x0100 + instruction.len() as u16;
-            machine.memory[0x10000 + usize::from(next_ip)] = 0x90;
-            machine.memory.truncate(0x10000 + usize::from(next_ip) + 1);
+            machine.memory.ram_mut()[0x10000 + usize::from(next_ip)] = 0x90;
+            resize_memory(&mut machine.memory, 0x10000 + usize::from(next_ip) + 1, 0);
             let saved = registers(&machine.cpu);
-            let original_memory = machine.memory.clone();
+            let original_memory = machine.memory.ram().to_vec();
             step(&mut machine);
             assert_eq!(machine.cpu.ip, next_ip);
             assert_eq!(registers(&machine.cpu), saved);
             assert_eq!(machine.cpu.flags, flags);
-            assert!(machine.memory == original_memory);
+            assert!(machine.memory.ram() == original_memory);
             step(&mut machine);
             assert_eq!(machine.cpu.ip, next_ip + 1);
             assert_eq!(registers(&machine.cpu), saved);
-            assert!(machine.memory == original_memory);
+            assert!(machine.memory.ram() == original_memory);
             assert_eq!(
                 machine.fdc.read(FIFO),
                 INPUT_BYTES[0],
@@ -256,11 +257,11 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             machine.cpu.flags = 0x0FD7;
             queue_input(&mut machine);
             let saved = registers(&machine.cpu);
-            let original_memory = machine.memory.clone();
+            let original_memory = machine.memory.ram().to_vec();
 
             assert!(
                 matches!(
-                    machine.cpu.step(machine.memory.as_mut_slice()).unwrap(),
+                    machine.cpu.step(&mut machine.memory).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         ..
@@ -276,7 +277,7 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             assert_eq!(registers(&machine.cpu), saved);
             assert_eq!(machine.cpu.flags, 0x0FD7);
             assert!(
-                machine.memory == original_memory,
+                machine.memory.ram() == original_memory,
                 "do not wrap the second store to ES:0000"
             );
             assert_eq!(machine.fdc.read(FIFO), INPUT_BYTES[0]);
@@ -293,10 +294,10 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
     queue_input(&mut machine);
     check_input(&mut machine, &[0xA5, 0xFF], 0xFFFF, 1, 0x0100);
     let saved = registers(&machine.cpu);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
 
     assert!(matches!(
-        machine.cpu.step(machine.memory.as_mut_slice()).unwrap(),
+        machine.cpu.step(&mut machine.memory).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             ..
@@ -309,7 +310,7 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
     );
     assert_eq!(registers(&machine.cpu), saved);
     assert_eq!(machine.cpu.flags, 0x0BD7);
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
     assert_eq!(
         machine.fdc.read(FIFO),
         0xB6,
@@ -322,8 +323,8 @@ fn i286_insw_decodes_one_opcode_byte_and_writes_exactly_two_bytes() {
     let mut machine = machine_for(&[], 0x20);
     machine.cpu.ip = 0x3FFF;
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
-    machine.memory.truncate(0x14000);
-    machine.memory[0x13FFF] = 0x6D; // No ModR/M or immediate follows.
+    resize_memory(&mut machine.memory, 0x14000, 0);
+    machine.memory.ram_mut()[0x13FFF] = 0x6D; // No ModR/M or immediate follows.
     pic_word(&mut machine, 0x34, 0xA5);
     check_input(&mut machine, &[0x34, 0xA5], 0x0202, 0x2345, 0x4000);
 
@@ -331,8 +332,8 @@ fn i286_insw_decodes_one_opcode_byte_and_writes_exactly_two_bytes() {
     machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0);
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.cpu.di = 0x13FE;
-    machine.memory.truncate(0x1400);
-    machine.memory[0x0100] = 0x6D;
+    resize_memory(&mut machine.memory, 0x1400, 0);
+    machine.memory.ram_mut()[0x0100] = 0x6D;
     pic_word(&mut machine, 0x34, 0xA5);
     check_input(&mut machine, &[0x34, 0xA5], 0x1400, 0x2345, 0x0101);
 }
@@ -343,18 +344,18 @@ fn i286_rep_insw_resumes_remaining_words_after_irq_and_iret() {
     machine.cpu.cx = 3;
     machine.cpu.flags = 0x0AD7; // IF=1, DF=0.
     queue_input(&mut machine);
-    machine.memory[0x002C..0x0030].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
-    machine.memory[0x50400] = 0xCF; // IRQ3 handler: IRET.
+    machine.memory.ram_mut()[0x002C..0x0030].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
+    machine.memory.ram_mut()[0x50400] = 0xCF; // IRQ3 handler: IRET.
     check_input(&mut machine, &[0xA5, 0xFF], 0x0202, 2, 0x0100);
     let saved = registers(&machine.cpu);
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
     expected_memory[0x407FA..0x40800].copy_from_slice(&[0x00, 0x01, 0x00, 0x10, 0xD7, 0x0A]);
     machine.pic.set_irq_line(3, true);
     step(&mut machine); // IRQ entry, then its IRET before the next iteration.
     assert_eq!(registers(&machine.cpu), saved);
     assert_eq!(machine.cpu.ip, 0x0100);
     assert_eq!(machine.cpu.flags, 0x0AD7);
-    assert!(machine.memory == expected_memory);
+    assert!(machine.memory.ram() == expected_memory);
     check_input(&mut machine, &[0xB6, 0xFF], 0x0204, 1, 0x0100);
     check_input(&mut machine, &[0xC7, 0xFF], 0x0206, 0, 0x0103);
     step(&mut machine);
@@ -367,23 +368,23 @@ fn i286_in_ax_and_insw_route_word_input_to_different_destinations() {
     let mut machine = machine_for(&[0xED, 0x6D, 0xE5, 0x20], 0x20);
     pic_word(&mut machine, 0x34, 0xA5);
     let mut expected = registers(&machine.cpu);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     step(&mut machine); // IN AX,DX.
     expected.ax = 0xA534;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0101);
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
     machine.pic.write(0x21, 0xB6);
     check_input(&mut machine, &[0x34, 0xB6], 0x0202, 0x2345, 0x0102);
     expected.di = 0x0202;
     machine.pic.write(0x21, 0xC7);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     step(&mut machine); // IN AX,20h.
     expected.ax = 0xC734;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0104);
     assert_eq!(machine.cpu.flags, 0x0002);
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
 }
 
 #[test]

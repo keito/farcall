@@ -1,6 +1,7 @@
 use super::{Cpu, CpuModel, InterruptResult, Machine, MachineStepResult};
 use crate::machine::bios::{Bios, BiosError};
 use crate::machine::disk::{DiskGeometry, DiskType, FloppyDisk};
+use crate::machine::tests::{memory_with_fill, resize_memory};
 use crate::machine::{
     BiosKeyboard, CgaVideo, Dma, Fdc, KeyboardInputMode, LoadMode, MachineError, PcKeyboard, Pic,
     Pit, Ppi,
@@ -85,7 +86,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
         bios_keyboard: BiosKeyboard::new(),
         cpu,
         dma: Dma::new(),
-        memory: vec![0xCC; 0x40000],
+        memory: memory_with_fill(0x40000, 0xCC),
         dos: None,
         fdc: Fdc::new(),
         floppy_images: [image.map(floppy_360kib), None],
@@ -117,7 +118,7 @@ fn int13_read_uses_physical_contiguity_when_the_buffer_offset_crosses_ffff() {
         machine.cpu.bx = bx;
         let mut expected_registers = registers(&machine.cpu);
         expected_registers[0] = 0x0001;
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[0x20000..0x20200].copy_from_slice(&image[512..1024]);
 
         assert!(matches!(
@@ -129,13 +130,15 @@ fn int13_read_uses_physical_contiguity_when_the_buffer_offset_crosses_ffff() {
         assert_eq!(machine.cpu.flags, 0xFFD6);
         if let Some(address) = machine
             .memory
+            .ram()
             .iter()
             .zip(&expected_memory)
             .position(|(a, b)| a != b)
         {
             panic!(
                 "ES:BX={es:04X}:{bx:04X}: memory at {address:05X} is {:02X}, expected {:02X}; disk data must stay physically contiguous",
-                machine.memory[address], expected_memory[address]
+                machine.memory.ram()[address],
+                expected_memory[address]
             );
         }
         assert_eq!(machine.floppy_images[0].as_ref().unwrap().bytes, image);
@@ -146,7 +149,7 @@ fn assert_guest_error(machine: &mut Machine, status: u8, context: &str) {
     let mut expected_registers = registers(&machine.cpu);
     expected_registers[0] = (expected_registers[0] & 0x00FF) | (u16::from(status) << 8);
     let expected_flags = machine.cpu.flags | 1;
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     let original_image = disk_snapshot(machine);
 
     let result = machine
@@ -167,7 +170,7 @@ fn assert_guest_error(machine: &mut Machine, status: u8, context: &str) {
         "{context}: only CF changes"
     );
     assert!(
-        machine.memory == original_memory,
+        machine.memory.ram() == original_memory,
         "{context}: rejected operations must not write RAM"
     );
     assert_eq!(
@@ -191,7 +194,7 @@ fn int13_reads_exactly_one_sector_and_sets_success_status() {
             machine.cpu.flags = initial_flags;
             let mut expected_registers = registers(&machine.cpu);
             expected_registers[0] = 0x0001; // AH=success, AL still one sector.
-            let mut expected_memory = machine.memory.clone();
+            let mut expected_memory = machine.memory.ram().to_vec();
             expected_memory[0x17E00..0x18000].copy_from_slice(&expected_sector);
 
             assert!(matches!(
@@ -202,7 +205,7 @@ fn int13_reads_exactly_one_sector_and_sets_success_status() {
             assert_eq!(registers(&machine.cpu), expected_registers);
             assert_eq!(machine.cpu.flags, initial_flags & !1);
             assert!(
-                machine.memory == expected_memory,
+                machine.memory.ram() == expected_memory,
                 "sector={sector}, image_len={image_len}: exactly 512 destination bytes change"
             );
             assert_eq!(&machine.floppy_images[0].as_ref().unwrap().bytes, &image);
@@ -237,7 +240,7 @@ fn int13_selects_each_drives_contents_and_geometry() {
                 let original_disks = disk_snapshot(&machine);
                 let mut expected_registers = registers(&machine.cpu);
                 expected_registers[0] = 1;
-                let mut expected_memory = machine.memory.clone();
+                let mut expected_memory = machine.memory.ram().to_vec();
                 // Cylinder 1 starts at 4608 on a single-sided disk, 9216 on two-sided.
                 let offset = if heads == 1 { 4608 } else { 9216 };
                 expected_memory[0x17E00..0x18000].copy_from_slice(
@@ -252,7 +255,7 @@ fn int13_selects_each_drives_contents_and_geometry() {
                 assert_eq!(registers(&machine.cpu), expected_registers);
                 assert_eq!(machine.cpu.flags, flags & !1);
                 assert!(
-                    machine.memory == expected_memory,
+                    machine.memory.ram() == expected_memory,
                     "drive={drive}, heads={heads}"
                 );
                 assert_eq!(disk_snapshot(&machine), original_disks);
@@ -298,7 +301,7 @@ fn int13_reads_multiple_sectors_within_a_track() {
                 machine.cpu.flags = flags;
                 let mut expected_registers = registers(&machine.cpu);
                 expected_registers[0] = count;
-                let mut expected_memory = machine.memory.clone();
+                let mut expected_memory = machine.memory.ram().to_vec();
                 expected_memory[0x17E00..0x17E00 + length]
                     .copy_from_slice(&image[offset..offset + length]);
 
@@ -310,7 +313,7 @@ fn int13_reads_multiple_sectors_within_a_track() {
                 assert_eq!(registers(&machine.cpu), expected_registers);
                 assert_eq!(machine.cpu.flags, flags & !1);
                 assert!(
-                    machine.memory == expected_memory,
+                    machine.memory.ram() == expected_memory,
                     "CX={cx:04X}, DX={dx:04X}, count={count}, extra_bytes={extra_bytes}"
                 );
                 assert_eq!(&machine.floppy_images[0].as_ref().unwrap().bytes, &image);
@@ -353,10 +356,10 @@ fn int13_uses_es_bx_including_nonzero_and_aliasing_segments() {
         let mut machine = machine_with_image(Some(image.clone()));
         machine.cpu.set_real_mode_segment(SegmentReg::Es, es);
         machine.cpu.bx = bx;
-        machine.memory.resize(memory_len, 0xCC);
+        resize_memory(&mut machine.memory, memory_len, 0xCC);
         let mut expected_registers = registers(&machine.cpu);
         expected_registers[0] = 1;
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[physical..physical + 512].copy_from_slice(&image[512..1024]);
 
         assert!(matches!(
@@ -367,7 +370,7 @@ fn int13_uses_es_bx_including_nonzero_and_aliasing_segments() {
         assert_eq!(registers(&machine.cpu), expected_registers);
         assert_eq!(machine.cpu.flags, 0xFFD6);
         assert!(
-            machine.memory == expected_memory,
+            machine.memory.ram() == expected_memory,
             "destination={es:04X}:{bx:04X}"
         );
         assert_eq!(&machine.floppy_images[0].as_ref().unwrap().bytes, &image);
@@ -421,7 +424,7 @@ fn int13_reset_succeeds_without_read_parameters_and_preserves_state() {
                 machine.cpu.set_real_mode_segment(SegmentReg::Es, 0x8000);
                 machine.cpu.bx = 0x1234;
                 let expected_registers = registers(&machine.cpu);
-                let original_memory = machine.memory.clone();
+                let original_memory = machine.memory.ram().to_vec();
                 let original_disk = disk_snapshot(&machine);
 
                 assert!(matches!(
@@ -432,7 +435,7 @@ fn int13_reset_succeeds_without_read_parameters_and_preserves_state() {
                 assert_eq!(registers(&machine.cpu), expected_registers);
                 assert_eq!(machine.cpu.flags, flags & !1, "only CF is cleared");
                 assert!(
-                    machine.memory == original_memory,
+                    machine.memory.ram() == original_memory,
                     "reset must not write RAM"
                 );
                 assert_eq!(
@@ -501,7 +504,7 @@ fn int13_reads_across_heads_and_cylinders_through_the_last_sector() {
             machine.cpu.flags = flags;
             let mut expected_registers = registers(&machine.cpu);
             expected_registers[0] = 1;
-            let mut expected_memory = machine.memory.clone();
+            let mut expected_memory = machine.memory.ram().to_vec();
             expected_memory[0x17E00..0x18000].copy_from_slice(&image[offset..offset + 512]);
 
             assert!(matches!(
@@ -512,7 +515,7 @@ fn int13_reads_across_heads_and_cylinders_through_the_last_sector() {
             assert_eq!(registers(&machine.cpu), expected_registers);
             assert_eq!(machine.cpu.flags, flags & !1);
             assert!(
-                machine.memory == expected_memory,
+                machine.memory.ram() == expected_memory,
                 "CX={cx:04X}, DX={dx:04X}"
             );
             assert_eq!(&machine.floppy_images[0].as_ref().unwrap().bytes, &image);
@@ -595,9 +598,9 @@ fn int13_validates_the_entire_destination_before_writing_to_undersized_memory() 
         machine.cpu.ax = 0x0200 | count;
         machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
         machine.cpu.bx = 0x0200;
-        machine.memory.resize(memory_len, 0xCC);
+        resize_memory(&mut machine.memory, memory_len, 0xCC);
         let original_registers = registers(&machine.cpu);
-        let original_memory = machine.memory.clone();
+        let original_memory = machine.memory.ram().to_vec();
 
         assert!(matches!(
             machine.handle_interrupt(0x13, machine.cpu.ip),
@@ -608,7 +611,7 @@ fn int13_validates_the_entire_destination_before_writing_to_undersized_memory() 
 
         assert_eq!(registers(&machine.cpu), original_registers);
         assert_eq!(machine.cpu.flags, 0xFFD7);
-        assert!(machine.memory == original_memory);
+        assert!(machine.memory.ram() == original_memory);
         assert_eq!(&machine.floppy_images[0].as_ref().unwrap().bytes, &image);
     }
 }
@@ -628,7 +631,7 @@ fn int13_success_clears_previous_error_status_and_carry() {
     ));
     assert_eq!(machine.cpu.ax, 1);
     assert_eq!(machine.cpu.flags, 0xF002);
-    assert_eq!(&machine.memory[0x17E00..0x18000], &image[512..1024]);
+    assert_eq!(&machine.memory.ram()[0x17E00..0x18000], &image[512..1024]);
 
     // A later failure must set carry again after success cleared it.
     machine.cpu.ax = 0x0201;
@@ -681,7 +684,7 @@ fn boot_code_reads_a_sector_through_int13_then_executes_it() {
             .load_boot_sector(image.clone(), image_type, false)
             .unwrap();
         assert!(
-            machine.memory[0x7E00..0x8000]
+            machine.memory.ram()[0x7E00..0x8000]
                 .iter()
                 .all(|&byte| byte == 0xCC),
             "the boot loader must not preload the requested sector"
@@ -700,8 +703,8 @@ fn boot_code_reads_a_sector_through_int13_then_executes_it() {
         );
         assert_eq!(machine.cpu.ax, 1);
         assert_eq!(machine.cpu.flags, 0xF002);
-        assert_eq!(&machine.memory[0x7E00..0x8000], &expected_sector);
-        assert_eq!(&machine.memory[0x7C00..0x7E00], &image[..512]);
+        assert_eq!(&machine.memory.ram()[0x7E00..0x8000], &expected_sector);
+        assert_eq!(&machine.memory.ram()[0x7C00..0x7E00], &image[..512]);
         assert_eq!(
             machine.cpu.sp, 0x0800,
             "hosted BIOS call does not enter a guest handler"

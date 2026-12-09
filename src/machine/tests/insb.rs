@@ -1,6 +1,7 @@
 use super::string_input::{check_input, machine_for, step};
 use super::{Cpu, CpuModel, Machine};
 use crate::cpu::tests::support::registers;
+use crate::machine::tests::resize_memory;
 use crate::registers::SegmentReg;
 
 // Test complete guest instructions through Machine: INSB's input value arrives
@@ -71,9 +72,9 @@ fn i286_insb_ignores_all_segment_overrides_and_always_writes_es_di() {
             machine.cpu.flags = flags;
             machine.write_port8(0x21, 0xA5).unwrap();
             // Distinct non-ES bytes make wrong segment destinations observable.
-            machine.memory[0x10200] = 0x11;
-            machine.memory[0x20200] = 0x22;
-            machine.memory[0x40200] = 0x44;
+            machine.memory.ram_mut()[0x10200] = 0x11;
+            machine.memory.ram_mut()[0x20200] = 0x22;
+            machine.memory.ram_mut()[0x40200] = 0x44;
             check_input(
                 &mut machine,
                 &[0xA5],
@@ -107,8 +108,9 @@ fn i286_insb_consumes_only_its_opcode_and_writes_only_one_destination_byte() {
         let mut machine = machine_for(&[], 0x21);
         machine.cpu.ip = 0x4000 - instruction.len() as u16;
         machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
-        machine.memory.truncate(0x14000);
-        machine.memory[0x10000 + usize::from(machine.cpu.ip)..].copy_from_slice(&instruction);
+        resize_memory(&mut machine.memory, 0x14000, 0);
+        machine.memory.ram_mut()[0x10000 + usize::from(machine.cpu.ip)..]
+            .copy_from_slice(&instruction);
         machine.write_port8(0x21, 0x80).unwrap();
         // No ModR/M or immediate byte exists after the opcode.
         check_input(&mut machine, &[0x80], 0x0201, 0x2345, 0x4000);
@@ -117,9 +119,9 @@ fn i286_insb_consumes_only_its_opcode_and_writes_only_one_destination_byte() {
     let mut machine = machine_for(&[0x6C], 0x21);
     machine.cpu.set_real_mode_segment(SegmentReg::Es, 0);
     machine.cpu.di = 0x13FF;
-    machine.memory.truncate(0x1400); // Move code to CS=0; last byte is the destination.
+    resize_memory(&mut machine.memory, 0x1400, 0); // Move code to CS=0; last byte is the destination.
     machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0);
-    machine.memory[0x0100] = 0x6C;
+    machine.memory.ram_mut()[0x0100] = 0x6C;
     machine.write_port8(0x21, 0xA5).unwrap();
     check_input(&mut machine, &[0xA5], 0x1400, 0x2345, 0x0101);
 }
@@ -142,7 +144,7 @@ fn i286_rep_insb_consumes_one_fifo_byte_per_step_and_finishes_on_the_last_byte()
                     machine.cpu.flags = other_flags | if backward { 0x0400 } else { 0 };
                     queue_input(&mut machine);
                     let next_ip = 0x0100 + instruction.len() as u16;
-                    machine.memory[0x10000 + usize::from(next_ip)] = 0x90;
+                    machine.memory.ram_mut()[0x10000 + usize::from(next_ip)] = 0x90;
                     for index in 0..usize::from(count) {
                         let remaining = count - index as u16 - 1;
                         check_input(
@@ -155,12 +157,12 @@ fn i286_rep_insb_consumes_one_fifo_byte_per_step_and_finishes_on_the_last_byte()
                     }
                     let saved = registers(&machine.cpu);
                     let flags = machine.cpu.flags;
-                    let original_memory = machine.memory.clone();
+                    let original_memory = machine.memory.ram().to_vec();
                     step(&mut machine); // Following NOP, not an extra empty REP step.
                     assert_eq!(machine.cpu.ip, next_ip + 1);
                     assert_eq!(registers(&machine.cpu), saved);
                     assert_eq!(machine.cpu.flags, flags);
-                    assert!(machine.memory == original_memory);
+                    assert!(machine.memory.ram() == original_memory);
                     assert_eq!(
                         machine.fdc.read(FIFO),
                         INPUT_BYTES[usize::from(count)],
@@ -182,23 +184,23 @@ fn i286_rep_insb_zero_count_neither_reads_the_port_nor_touches_destination() {
             machine.cpu.flags = flags;
             queue_input(&mut machine);
             let next_ip = 0x0100 + instruction.len() as u16;
-            machine.memory[0x10000 + usize::from(next_ip)] = 0x90;
+            machine.memory.ram_mut()[0x10000 + usize::from(next_ip)] = 0x90;
             // ES:FFFFh has no host RAM; an empty repetition must not access it.
-            machine.memory.truncate(0x10000 + usize::from(next_ip) + 1);
+            resize_memory(&mut machine.memory, 0x10000 + usize::from(next_ip) + 1, 0);
             let saved = registers(&machine.cpu);
-            let original_memory = machine.memory.clone();
+            let original_memory = machine.memory.ram().to_vec();
 
             step(&mut machine);
 
             assert_eq!(machine.cpu.ip, next_ip);
             assert_eq!(registers(&machine.cpu), saved);
             assert_eq!(machine.cpu.flags, flags);
-            assert!(machine.memory == original_memory);
+            assert!(machine.memory.ram() == original_memory);
             step(&mut machine);
             assert_eq!(machine.cpu.ip, next_ip + 1);
             assert_eq!(registers(&machine.cpu), saved);
             assert_eq!(machine.cpu.flags, flags);
-            assert!(machine.memory == original_memory);
+            assert!(machine.memory.ram() == original_memory);
             assert_eq!(
                 machine.fdc.read(FIFO),
                 INPUT_BYTES[0],
@@ -215,11 +217,11 @@ fn i286_rep_insb_resumes_remaining_transfers_after_a_hardware_interrupt_and_iret
     machine.cpu.flags = 0x0AD7; // IF set, DF clear; no debug trap requested.
     queue_input(&mut machine);
     // Default PIC IRQ3 vector is 0Bh. The handler consists of IRET.
-    machine.memory[0x002C..0x0030].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
-    machine.memory[0x50400] = 0xCF;
+    machine.memory.ram_mut()[0x002C..0x0030].copy_from_slice(&[0x00, 0x04, 0x00, 0x50]);
+    machine.memory.ram_mut()[0x50400] = 0xCF;
     check_input(&mut machine, &[0xA5], 0x0201, 2, 0x0100);
     let saved = registers(&machine.cpu);
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
     expected_memory[0x407FA..0x40800].copy_from_slice(&[
         0x00, 0x01, 0x00, 0x10, 0xD7, 0x0A, // Original IP (first prefix), CS, FLAGS.
     ]);
@@ -231,7 +233,7 @@ fn i286_rep_insb_resumes_remaining_transfers_after_a_hardware_interrupt_and_iret
     assert_eq!(machine.cpu.ip, 0x0100);
     assert_eq!(machine.cpu.flags, 0x0AD7);
     assert!(
-        machine.memory == expected_memory,
+        machine.memory.ram() == expected_memory,
         "interrupt saves restart IP before every prefix"
     );
     check_input(&mut machine, &[0xB6], 0x0202, 1, 0x0100);
@@ -250,23 +252,23 @@ fn i286_in_al_and_insb_route_input_to_their_own_destinations() {
     let mut machine = machine_for(&[0xEC, 0x6C, 0xE4, 0x21], 0x21);
     machine.write_port8(0x21, 0xA5).unwrap();
     let mut expected = registers(&machine.cpu);
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     step(&mut machine); // IN AL,DX.
     expected.ax = 0x5AA5;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0101);
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
     machine.write_port8(0x21, 0xB6).unwrap();
     check_input(&mut machine, &[0xB6], 0x0201, 0x2345, 0x0102);
     expected.di = 0x0201;
     machine.write_port8(0x21, 0xC7).unwrap();
-    let original_memory = machine.memory.clone();
+    let original_memory = machine.memory.ram().to_vec();
     step(&mut machine); // IN AL,21h.
     expected.ax = 0x5AC7;
     assert_eq!(registers(&machine.cpu), expected);
     assert_eq!(machine.cpu.ip, 0x0104);
     assert_eq!(machine.cpu.flags, 0x0002);
-    assert!(machine.memory == original_memory);
+    assert!(machine.memory.ram() == original_memory);
 }
 
 #[test]

@@ -88,7 +88,7 @@ fn expect_read(
 ) {
     let image = disk_image(360 * 1024);
     let mut machine = machine_with_image(Some(image.clone()));
-    let mut expected_memory = machine.memory.clone();
+    let mut expected_memory = machine.memory.ram().to_vec();
     for (index, &source) in source_sectors.iter().enumerate() {
         let dest = destination + index * SECTOR_BYTES;
         let source = source * SECTOR_BYTES;
@@ -103,7 +103,7 @@ fn expect_read(
         .expect("valid floppy read must succeed");
 
     assert!(
-        machine.memory == expected_memory,
+        machine.memory.ram() == expected_memory,
         "copy exactly the requested sectors"
     );
     assert!(machine.floppy_images[0].as_ref().unwrap().bytes == image);
@@ -157,14 +157,14 @@ fn selected_drive_supplies_the_data_and_result_unit() {
         let mut machine = machine_with_image(Some(image_a.clone()));
         machine.floppy_images[1] = Some(floppy_360kib(image_b.clone()));
         let source = if drive == 0 { &image_a } else { &image_b };
-        let mut expected_memory = machine.memory.clone();
+        let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[DESTINATION..DESTINATION + 512].copy_from_slice(&source[512..1024]);
         setup_dma(&mut machine, DESTINATION, 1);
         let request = read_request(&mut machine, false, drive, [0, 0, 2], 9);
 
         machine.handle_floppy_operation(request).unwrap();
 
-        assert!(machine.memory == expected_memory);
+        assert!(machine.memory.ram() == expected_memory);
         assert!(machine.floppy_images[0].as_ref().unwrap().bytes == image_a);
         assert!(machine.floppy_images[1].as_ref().unwrap().bytes == image_b);
         expect_dma_finished(&machine, DESTINATION, 1);

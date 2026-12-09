@@ -1,5 +1,6 @@
 use super::machine_for_program;
 use crate::cpu::tests::support::registers;
+use crate::machine::tests::resize_memory;
 use crate::machine::{Machine, MachineModel, MachineStepResult};
 
 fn check_query(machine: &mut Machine, expected_ax: u16, expected_flags: u16) {
@@ -28,7 +29,7 @@ fn int15_88_at_reports_actual_extended_ram_in_kib_and_clears_carry() {
     ] {
         let mut machine = machine_for_program(MachineModel::IbmAt, &[0xCD, 0x15]);
         if let Some(size) = size_override {
-            machine.memory.resize(size, 0);
+            resize_memory(&mut machine.memory, size, 0);
         }
         check_query(&mut machine, expected_ax, 0x04D6);
     }

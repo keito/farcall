@@ -2,6 +2,7 @@ use super::{
     BiosKeyboard, CgaVideo, Cpu, CpuModel, Dma, Fdc, KeyboardInputMode, LoadMode, Machine,
     MachineStepResult, PcKeyboard, Pic, Pit, Ppi,
 };
+use crate::machine::tests::memory_with_fill;
 use crate::registers::SegmentReg;
 
 // Real-mode integration tests: Cpu::step reports #GP and Machine routes it to
@@ -30,7 +31,7 @@ fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
         floppy_images: [None, None],
         keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
         load_mode: LoadMode::Rom,
-        memory: vec![0xCC; 0x50000],
+        memory: memory_with_fill(0x50000, 0xCC),
         pc_keyboard: PcKeyboard::new(),
         pic: Pic::new(),
         pit: Pit::new(),
@@ -54,11 +55,11 @@ fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
 
     for (index, &byte) in instruction.iter().enumerate() {
         let offset = start_ip.wrapping_add(index as u16);
-        machine.memory[0x10000 + usize::from(offset)] = byte;
+        machine.memory.ram_mut()[0x10000 + usize::from(offset)] = byte;
     }
     // Vector 13: 2000h:0200h. Other vectors retain different contents.
-    machine.memory[0x0034..0x0038].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
-    machine.memory[0x20200] = 0xCF; // IRET
+    machine.memory.ram_mut()[0x0034..0x0038].copy_from_slice(&[0x00, 0x02, 0x00, 0x20]);
+    machine.memory.ram_mut()[0x20200] = 0xCF; // IRET
     machine
 }
 
@@ -94,7 +95,7 @@ fn i286_fetch_exception_13_saves_the_first_prefix_ip_in_a_six_byte_frame() {
         for flags in [0x0002u16, 0x0203, 0x0102, 0x0FD7] {
             let mut machine = setup(start, instruction, flags);
             let saved = other_registers(&machine);
-            let mut expected_memory = machine.memory.clone();
+            let mut expected_memory = machine.memory.ram().to_vec();
             let [ip_low, ip_high] = start.to_le_bytes();
             let [flags_low, flags_high] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800]
@@ -111,7 +112,7 @@ fn i286_fetch_exception_13_saves_the_first_prefix_ip_in_a_six_byte_frame() {
             assert_eq!(machine.cpu.flags, flags & !0x0300, "clear only IF and TF");
             assert_eq!(other_registers(&machine), saved);
             assert!(
-                machine.memory == expected_memory,
+                machine.memory.ram() == expected_memory,
                 "only the frame is written"
             );
         }
@@ -127,10 +128,10 @@ fn i286_exception_13_handler_repairs_code_and_iret_retries_the_first_prefix() {
             let [low, high] = start.to_le_bytes();
             // MOV byte [ES:start], 90h; IRET. Replacing the first prefix with
             // NOP repairs this instruction without changing the saved frame.
-            machine.memory[0x20200..0x20207]
+            machine.memory.ram_mut()[0x20200..0x20207]
                 .copy_from_slice(&[0x26, 0xC6, 0x06, low, high, 0x90, 0xCF]);
             let saved = other_registers(&machine);
-            let mut expected_memory = machine.memory.clone();
+            let mut expected_memory = machine.memory.ram().to_vec();
             let [flags_low, flags_high] = flags.to_le_bytes();
             expected_memory[0x307FA..0x30800]
                 .copy_from_slice(&[low, high, 0x00, 0x10, flags_low, flags_high]);
@@ -144,7 +145,7 @@ fn i286_exception_13_handler_repairs_code_and_iret_retries_the_first_prefix() {
                 ),
                 (0x2000, 0x0200, 0x07FA)
             );
-            assert!(machine.memory == expected_memory);
+            assert!(machine.memory.ram() == expected_memory);
 
             step(&mut machine); // Handler repairs the original code.
             expected_memory[0x10000 + usize::from(start)] = 0x90;
@@ -152,7 +153,7 @@ fn i286_exception_13_handler_repairs_code_and_iret_retries_the_first_prefix() {
             assert_eq!(machine.cpu.sp, 0x07FA);
             assert_eq!(machine.cpu.flags, flags & !0x0300);
             assert_eq!(other_registers(&machine), saved);
-            assert!(machine.memory == expected_memory);
+            assert!(machine.memory.ram() == expected_memory);
 
             step(&mut machine); // IRET restores the first prefix's CS:IP.
             assert_eq!(
@@ -166,7 +167,7 @@ fn i286_exception_13_handler_repairs_code_and_iret_retries_the_first_prefix() {
             assert_eq!(machine.cpu.flags, flags);
             assert_eq!(other_registers(&machine), saved);
             assert!(
-                machine.memory == expected_memory,
+                machine.memory.ram() == expected_memory,
                 "IRET only reads the frame"
             );
 
@@ -175,7 +176,7 @@ fn i286_exception_13_handler_repairs_code_and_iret_retries_the_first_prefix() {
             assert_eq!(machine.cpu.sp, 0x0800);
             assert_eq!(machine.cpu.flags, flags);
             assert_eq!(other_registers(&machine), saved);
-            assert!(machine.memory == expected_memory);
+            assert!(machine.memory.ram() == expected_memory);
         }
     }
 }
