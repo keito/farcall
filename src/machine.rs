@@ -435,17 +435,22 @@ impl Machine {
 
         // Check PIC for pending interrupts
         if self.cpu.flag(Flag::InterruptEnable) && self.pic.interrupt_pending() {
-            let vector = self.pic.acknowledge()?;
-            let a20_enabled = self.a20_enabled();
-            let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
-            self.cpu
-                .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
+            // Allows STI to defer interrupt delivery until after the instruction
+            // following it, like a RET.
+            if !self.cpu.defer_interrupt_delivery {
+                let vector = self.pic.acknowledge()?;
+                let a20_enabled = self.a20_enabled();
+                let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+                self.cpu
+                    .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
+            }
         }
 
         // Deliver keyboard IRQ if emulating BIOS keystrokes
         if self.keyboard_input_mode == KeyboardInputMode::BiosKeystrokes
             && self.synthetic_int09_pending
             && self.cpu.flag(Flag::InterruptEnable)
+            && !self.cpu.defer_interrupt_delivery
         {
             self.synthetic_int09_pending = false;
             let a20_enabled = self.a20_enabled();

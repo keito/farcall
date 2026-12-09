@@ -42,6 +42,7 @@ pub(crate) struct Cpu {
     pub(crate) flags: u16,
     pub(crate) halted: bool,
     pub(crate) model: CpuModel,
+    pub(crate) defer_interrupt_delivery: bool,
     pub(crate) instruction_bytes: Vec<u8>,
     pub(crate) instruction_fetch_wrapped: bool,
     pub(crate) verbosity: u8,
@@ -240,6 +241,7 @@ impl Cpu {
             },
             tr: SegmentState::from_null_segment(0),
             flags: 0,
+            defer_interrupt_delivery: false,
             halted: false,
             instruction_bytes: vec![],
             instruction_fetch_wrapped: false,
@@ -395,6 +397,7 @@ impl Cpu {
             return Ok(CpuStepResult::Continue);
         }
 
+        self.defer_interrupt_delivery = false;
         self.instruction_bytes.clear();
         self.instruction_fetch_wrapped = false;
         let instruction_ip = self.ip;
@@ -476,6 +479,7 @@ impl Cpu {
         self.instruction_fetch_wrapped = false;
         self.instruction_bytes = vec![];
         self.halted = false;
+        self.defer_interrupt_delivery = false;
     }
 
     fn set_result_flags<T: CpuValue>(&mut self, result: T) {

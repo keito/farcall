@@ -1434,10 +1434,12 @@ impl Cpu {
             }
             0xFB => {
                 // STI
-                // TODO: When hardware IRQs are implemented, defer maskable interrupt delivery
-                // until after the next instruction.
                 self.print_instruction(&format_args!("sti"));
                 self.check_io_privilege()?;
+                if !self.flag(Flag::InterruptEnable) {
+                    // Defer maskable interrupt delivery until after the next instruction
+                    self.defer_interrupt_delivery = true;
+                }
                 self.set_flag(Flag::InterruptEnable, true);
             }
             0xFC => {
