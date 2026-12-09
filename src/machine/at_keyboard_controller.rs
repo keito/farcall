@@ -18,7 +18,7 @@ impl AtKeyboardController {
     pub(super) fn new() -> Self {
         Self {
             output_buffer: None,
-            output_port: 0x01,
+            output_port: 0xCF,
             reset_requested: false,
             state: AtKeyboardState::Idle,
         }
