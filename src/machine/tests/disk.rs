@@ -83,6 +83,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
     cpu.flags = 0xFFD7;
     Machine {
         at_keyboard_controller: None,
+        rtc_cmos: None,
         bios: Some(Bios::new(crate::machine::MachineModel::IbmPc)),
         bios_keyboard: BiosKeyboard::new(),
         cpu,

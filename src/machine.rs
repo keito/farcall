@@ -24,6 +24,7 @@ use pc_keyboard::PcKeyboard;
 use pic::Pic;
 use pit::Pit;
 use ppi::Ppi;
+use rtc_cmos::RtcCmos;
 use xt_cf::XtCf;
 
 #[cfg(feature = "terminal")]
@@ -72,6 +73,7 @@ pub struct Machine {
     /// Fraction of a PIT tick remaining after a step
     pit_cycle_remainder: u64,
     ppi: Ppi,
+    rtc_cmos: Option<RtcCmos>,
     /// Used to directly raise INT 09h when emulating a BIOS
     synthetic_int09_pending: bool,
     xt_cf: Option<XtCf>,
@@ -156,11 +158,8 @@ impl Machine {
         };
 
         let mut machine = Machine {
-            at_keyboard_controller: if config.model == MachineModel::IbmAt {
-                Some(AtKeyboardController::new())
-            } else {
-                None
-            },
+            at_keyboard_controller: (config.model == MachineModel::IbmAt)
+                .then(|| AtKeyboardController::new()),
             bios: (!boot_mode.is_rom()).then(|| Bios::new(config.model)),
             bios_keyboard: BiosKeyboard::new(),
             cga_video: CgaVideo::new(),
@@ -181,11 +180,16 @@ impl Machine {
             pit: Pit::new(),
             pit_cycle_remainder: 0,
             ppi: Ppi::new(),
+            rtc_cmos: (config.model == MachineModel::IbmAt).then(|| RtcCmos::new()),
             synthetic_int09_pending: false,
             total_elapsed_cycles: 0,
             verbosity,
             xt_cf: None,
         };
+
+        if let Some(rtc_cmos) = machine.rtc_cmos.as_mut() {
+            rtc_cmos.initialize();
+        }
 
         if let Some(bios) = machine.bios.as_mut() {
             // Disable A20 when AT keyboard controller is present
@@ -209,6 +213,19 @@ impl Machine {
                 rom,
                 rom_fixed_disk,
             } => {
+                // Initialize CMOS with floppy settings
+                if let Some(rtc_cmos) = machine.rtc_cmos.as_mut() {
+                    // Set installed floppy drive types
+                    let floppy_types = (drive_a.disk_type.cmos_drive_type_code() << 4)
+                        | drive_b
+                            .as_ref()
+                            .map(|d| d.disk_type.cmos_drive_type_code())
+                            .unwrap_or(0);
+                    rtc_cmos.set_register(0x10, floppy_types);
+                    // (VirtualBox BIOS) Set first floppy as first boot device
+                    rtc_cmos.set_register(0x3D, 0x01);
+                }
+
                 let data = fs::read(drive_a.path).context("Failed to read Floppy A image")?;
                 machine.load_boot_sector(data, drive_a.disk_type, drive_a.write_protected)?;
 
@@ -512,6 +529,7 @@ impl Machine {
                 Ok(keyb_con.read(port))
             }
             0x60..=0x63 => Ok(self.ppi.read(port)),
+            0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => Ok(rtc_cmos.read(port)),
             0x300 | 0x302 | 0x30E if let Some(xt_cf) = self.xt_cf.as_mut() => Ok(xt_cf.read(port)),
             _ => Ok(0xFF),
         }
@@ -545,6 +563,9 @@ impl Machine {
             0x60..=0x63 => {
                 self.ppi.write(port, value);
                 self.pic.set_irq_line(1, self.ppi.irq_output());
+            }
+            0x70 | 0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => {
+                rtc_cmos.write(port, value);
             }
             0x300 | 0x302 | 0x304 | 0x306 | 0x308 | 0x30A | 0x30C | 0x30E => {
                 if let Some(xt_cf) = self.xt_cf.as_mut() {

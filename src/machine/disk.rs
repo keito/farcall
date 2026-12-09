@@ -13,6 +13,18 @@ pub enum DiskType {
     Floppy720,
 }
 
+impl DiskType {
+    /// Returns the drive type code used by the AT CMOS device
+    pub(crate) fn cmos_drive_type_code(&self) -> u8 {
+        match self {
+            // 360 KiB drive
+            DiskType::Floppy180 => 0x1,
+            DiskType::Floppy360 => 0x1,
+            DiskType::Floppy720 => 0x3,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct DiskGeometry {
     pub(super) cylinders: usize,
