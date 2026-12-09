@@ -166,6 +166,7 @@ impl PhysicalMemory {
 }
 
 impl Memory for PhysicalMemory {
+    #[inline(always)]
     fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
         let address_us = address.as_usize();
 
@@ -189,6 +190,7 @@ impl Memory for PhysicalMemory {
         byte.map(Ok).unwrap_or_else(|| self.ram.read_byte(address))
     }
 
+    #[inline(always)]
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
         let address_us = address.as_usize();
 
@@ -216,6 +218,7 @@ impl Memory for PhysicalMemory {
         }
     }
 
+    #[inline(always)]
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         let address_us = address.as_usize();
 

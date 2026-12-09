@@ -192,14 +192,17 @@ impl<'a> MemoryView<'a> {
 }
 
 impl<'a> Memory for MemoryView<'a> {
+    #[inline(always)]
     fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
         self.memory.read_byte(self.adjusted_address(address))
     }
 
+    #[inline(always)]
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
         self.memory.validate_write(self.adjusted_address(address))
     }
 
+    #[inline(always)]
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         self.memory
             .write_byte(self.adjusted_address(address), value)
@@ -207,10 +210,12 @@ impl<'a> Memory for MemoryView<'a> {
 }
 
 impl Memory for [u8] {
+    #[inline(always)]
     fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
         read_byte(self, address)
     }
 
+    #[inline(always)]
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
         if address.as_usize() >= self.len() {
             return Err(MemoryError::OutOfBoundsAccess(format!(
@@ -221,6 +226,7 @@ impl Memory for [u8] {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         write_byte(self, address, value)
     }
