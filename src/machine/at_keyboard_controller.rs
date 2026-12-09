@@ -1,25 +1,32 @@
+use std::collections::VecDeque;
+
 #[cfg(test)]
 mod tests;
 
 pub(super) struct AtKeyboardController {
-    output_buffer: Option<u8>,
+    command_byte: u8,
+    output_buffer: VecDeque<u8>,
     output_port: u8,
     reset_requested: bool,
+    scan_enabled: bool,
     state: AtKeyboardState,
 }
 
 #[derive(PartialEq, Eq)]
 enum AtKeyboardState {
     Idle,
+    CommandByteExpected,
     OutputDataExpected,
 }
 
 impl AtKeyboardController {
     pub(super) fn new() -> Self {
         Self {
-            output_buffer: None,
+            command_byte: 0,
+            output_buffer: VecDeque::new(),
             output_port: 0xCF,
             reset_requested: false,
+            scan_enabled: true,
             state: AtKeyboardState::Idle,
         }
     }
@@ -34,13 +41,16 @@ impl AtKeyboardController {
 
     pub(super) fn read(&mut self, port: u16) -> u8 {
         match port {
-            0x60 => self.output_buffer.take().unwrap_or(0),
+            0x60 => self.output_buffer.pop_front().unwrap_or(0),
             0x64 => {
-                if self.output_buffer.is_some() {
-                    0x01
-                } else {
+                // Read status register
+                let bit_0 = if self.output_buffer.is_empty() {
                     0x00
-                }
+                } else {
+                    0x01
+                };
+                let bit_2 = self.command_byte & 0x04;
+                bit_0 | bit_2
             }
             _ => 0,
         }
@@ -49,14 +59,51 @@ impl AtKeyboardController {
     pub(super) fn write(&mut self, port: u16, value: u8) {
         match port {
             0x60 => {
-                if self.state == AtKeyboardState::OutputDataExpected {
-                    self.output_port = value;
-                    self.state = AtKeyboardState::Idle;
+                match value {
+                    _ if self.state == AtKeyboardState::OutputDataExpected => {
+                        self.output_port = value;
+                        self.state = AtKeyboardState::Idle;
+                    }
+                    _ if self.state == AtKeyboardState::CommandByteExpected => {
+                        self.command_byte = value;
+                        self.state = AtKeyboardState::Idle;
+                    }
+                    0xF4 => {
+                        // Enable
+                        self.output_buffer.push_back(0xFA);
+                        self.scan_enabled = true;
+                    }
+                    0xF5 => {
+                        // Default Disable
+                        self.scan_enabled = false;
+                        self.output_buffer.push_back(0xFA);
+                    }
+                    0xFF => {
+                        // Keyboard reset
+                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(0xAA);
+                    }
+                    _ => {}
                 }
             }
             0x64 => match value {
+                // Commands
+                0x20 => {
+                    self.output_buffer.push_back(self.command_byte);
+                }
+                0x60 => {
+                    self.state = AtKeyboardState::CommandByteExpected;
+                }
+                0xAA => {
+                    // Self test
+                    self.output_buffer.push_back(0x55);
+                    self.command_byte |= 0x04; // set bit 2, system flag
+                }
+                0xAB => {
+                    self.output_buffer.push_back(0x00);
+                }
                 0xD0 => {
-                    self.output_buffer = Some(self.output_port);
+                    self.output_buffer.push_back(self.output_port);
                 }
                 0xD1 => {
                     self.state = AtKeyboardState::OutputDataExpected;
