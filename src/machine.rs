@@ -187,6 +187,11 @@ impl Machine {
         };
 
         if let Some(bios) = machine.bios.as_mut() {
+            // Disable A20 when AT keyboard controller is present
+            if let Some(keyb_con) = machine.at_keyboard_controller.as_mut() {
+                keyb_con.write(0x64, 0xD1);
+                keyb_con.write(0x60, 0xCD);
+            }
             bios.initialize(machine.memory.ram_mut(), &mut machine.cga_video)?;
         }
 
@@ -210,8 +215,14 @@ impl Machine {
                     machine
                         .load_rom(&rom_path, config.model)
                         .context("Failed to load ROM")?;
-                    machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
-                    machine.cpu.ip = 0x0000;
+
+                    if config.model == MachineModel::IbmPc {
+                        machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
+                        machine.cpu.ip = 0x0000;
+                    } else {
+                        machine.cpu.reset();
+                    }
+
                     if let Some(rom_fixed_disk) = rom_fixed_disk {
                         machine
                             .load_rom_fixed_disk(&rom_fixed_disk)

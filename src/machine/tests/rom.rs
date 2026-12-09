@@ -4,8 +4,11 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::machine::{BootMode, DiskImageConfig, DiskType, Machine, MachineConfig, MachineModel};
+use crate::machine::{
+    BootMode, DiskImageConfig, DiskType, Machine, MachineConfig, MachineModel, MachineStepResult,
+};
 use crate::memory::{Memory, PhysAddr, read_buffer};
+use crate::registers::SegmentReg;
 
 struct TestFiles(PathBuf);
 
@@ -16,7 +19,7 @@ impl Drop for TestFiles {
 }
 
 #[test]
-fn rom_boot_loads_the_complete_image_at_the_model_specific_address() {
+fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector() {
     static NEXT_ID: AtomicU64 = AtomicU64::new(0);
     for (model, size, base) in [
         (MachineModel::IbmPc, 0x2000, 0xFE000),
@@ -29,15 +32,20 @@ fn rom_boot_loads_the_complete_image_at_the_model_specific_address() {
         ));
         fs::create_dir(&directory).unwrap();
         let files = TestFiles(directory);
-        let bytes: Vec<u8> = (0..size).map(|offset| offset as u8 ^ 0xA5).collect();
+        let mut bytes: Vec<u8> = (0..size).map(|offset| offset as u8 ^ 0xA5).collect();
+        // Both reset vectors address the last 16 bytes of their ROM image.
+        // JMP FAR FE00:0100 reloads CS to use the lower ROM mapping.
+        bytes[size - 16..size - 11].copy_from_slice(&[0xEA, 0x00, 0x01, 0x00, 0xFE]);
+        let target = 0xFE100 - base;
+        bytes[target..target + 3].copy_from_slice(&[0xB8, 0x34, 0x12]); // MOV AX,1234h.
         let rom = files.0.join("bios.rom");
         let floppy = files.0.join("floppy.img");
         fs::write(&rom, &bytes).unwrap();
         fs::write(&floppy, [0u8; 512]).unwrap();
 
-        // Exercise Machine::new so this also checks model forwarding. The
-        // synthetic BIOS is loaded but never executed.
-        let machine = Machine::new(
+        // Exercise Machine::new so model forwarding, initial A20 and reset
+        // state are checked together with the installed ROM mappings.
+        let mut machine = Machine::new(
             MachineConfig { model },
             BootMode::Floppy {
                 drive_a: DiskImageConfig {
@@ -94,5 +102,35 @@ fn rom_boot_loads_the_complete_image_at_the_model_specific_address() {
                 0
             );
         }
+
+        match model {
+            MachineModel::IbmPc => {
+                assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xFFFF);
+                assert_eq!(machine.cpu.ip, 0);
+            }
+            MachineModel::IbmAt => {
+                assert!(
+                    machine.a20_enabled(),
+                    "AT ROM startup must keep A20 enabled"
+                );
+                assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xF000);
+                assert_eq!(machine.cpu.ip, 0xFFF0);
+                assert_eq!(machine.cpu.msw, 0xFFF0);
+                assert_eq!(machine.cpu.flags, 0x0002);
+            }
+        }
+        assert!(matches!(
+            machine.step().unwrap(),
+            MachineStepResult::Continue
+        ));
+        assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xFE00);
+        assert_eq!(machine.cpu.ip, 0x0100);
+        machine.cpu.ax = 0xA55A;
+        assert!(matches!(
+            machine.step().unwrap(),
+            MachineStepResult::Continue
+        ));
+        assert_eq!(machine.cpu.ax, 0x1234);
+        assert_eq!(machine.cpu.ip, 0x0103);
     }
 }
