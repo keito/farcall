@@ -1,7 +1,7 @@
 use super::{Memory, MemoryError, PhysAddr};
 
 pub(crate) struct PhysicalMemory {
-    memory: Vec<u8>,
+    ram: Vec<u8>,
     roms: Vec<Rom>,
 }
 
@@ -13,17 +13,17 @@ struct Rom {
 impl PhysicalMemory {
     pub(crate) fn new(ram_size: usize) -> Self {
         Self {
-            memory: vec![0; ram_size],
+            ram: vec![0; ram_size],
             roms: Vec::new(),
         }
     }
 
     pub(crate) fn ram(&self) -> &[u8] {
-        &self.memory
+        &self.ram
     }
 
     pub(crate) fn ram_mut(&mut self) -> &mut [u8] {
-        &mut self.memory
+        &mut self.ram
     }
 
     pub(crate) fn install_rom(&mut self, bytes: Vec<u8>, base_addresses: Vec<PhysAddr>) {
@@ -56,20 +56,20 @@ impl Memory for PhysicalMemory {
             return Ok(byte);
         }
 
-        self.memory.read_byte(address)
+        self.ram.read_byte(address)
     }
 
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
         if self.rom_byte(address).is_some() {
             return Ok(());
         }
-        self.memory.validate_write(address)
+        self.ram.validate_write(address)
     }
 
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         if self.rom_byte(address).is_some() {
             return Ok(());
         }
-        self.memory.write_byte(address, value)
+        self.ram.write_byte(address, value)
     }
 }
