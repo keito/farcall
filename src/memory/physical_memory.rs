@@ -7,6 +7,8 @@ const REGION_COUNT: usize = 2048;
 const REGION_SIZE: usize = 8 * 1024;
 
 pub(crate) struct PhysicalMemory {
+    /// Stores the end of the low part of (i.e., ~conventional) RAM for quick access
+    low_ram_end: usize,
     ram: Vec<u8>,
     regions: Box<[Region; REGION_COUNT]>,
     roms: Vec<Rom>,
@@ -19,6 +21,7 @@ struct Rom {
 
 /// Stores the type of region of memory
 #[allow(dead_code)]
+#[derive(PartialEq, Eq)]
 enum Region {
     Ram,
     Rom { bytes: Arc<[u8]>, base: usize },
@@ -29,7 +32,8 @@ enum Region {
 
 impl PhysicalMemory {
     pub(crate) fn new(ram_size: usize) -> Self {
-        Self {
+        let mut instance = Self {
+            low_ram_end: 0,
             ram: vec![0; ram_size],
             // Start off with RAM mapped, rest unmapped
             regions: Box::new(std::array::from_fn(|i| {
@@ -40,7 +44,23 @@ impl PhysicalMemory {
                 }
             })),
             roms: Vec::new(),
+        };
+        instance.calc_low_ram_end();
+        instance
+    }
+
+    fn calc_low_ram_end(&mut self) {
+        let mut first_non_ram_region = None;
+        for (i, region) in self.regions.iter().enumerate() {
+            if *region != Region::Ram {
+                first_non_ram_region = Some(i);
+                break;
+            }
         }
+        self.low_ram_end = match first_non_ram_region {
+            Some(i) => (i * REGION_SIZE).min(self.ram.len()),
+            None => self.ram.len(),
+        };
     }
 
     pub(crate) fn ram(&self) -> &[u8] {
@@ -113,12 +133,19 @@ impl PhysicalMemory {
         self.regions = Box::new(std::array::from_fn(|i| {
             self.region_for(i * REGION_SIZE, (i + 1) * REGION_SIZE)
         }));
+        self.calc_low_ram_end();
     }
 }
 
 impl Memory for PhysicalMemory {
     fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
         let address_us = address.as_usize();
+
+        // Performance shortcut for low part of RAM
+        if address_us < self.low_ram_end {
+            return self.ram.read_byte(address);
+        }
+
         let region = &self.regions[address_us / REGION_SIZE];
         let byte = match region {
             Region::Ram | Region::Unmapped => None,
@@ -134,6 +161,12 @@ impl Memory for PhysicalMemory {
 
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
         let address_us = address.as_usize();
+
+        // Performance shortcut for low part of RAM
+        if address_us < self.low_ram_end {
+            return self.ram.validate_write(address);
+        }
+
         let region = &self.regions[address_us / REGION_SIZE];
         let is_rom = match region {
             Region::Rom { bytes, base } => address_us
@@ -153,6 +186,12 @@ impl Memory for PhysicalMemory {
 
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
         let address_us = address.as_usize();
+
+        // Performance shortcut for low part of RAM
+        if address_us < self.low_ram_end {
+            return self.ram.write_byte(address, value);
+        }
+
         let region = &self.regions[address_us / REGION_SIZE];
         let is_rom = match region {
             Region::Rom { bytes, base } => address_us
