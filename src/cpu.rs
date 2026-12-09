@@ -457,6 +457,27 @@ impl Cpu {
         result
     }
 
+    pub(crate) fn reset(&mut self) {
+        self.flags = 0x02;
+        self.msw = 0xFFF0;
+        self.ip = 0xFFF0;
+        self.cs = SegmentState::from_real_mode_value(0xF000);
+        let mut cs_cache = self.cs.cache.take().unwrap();
+        cs_cache.base = 0xFF0000;
+        self.cs.cache = Some(cs_cache);
+        self.ds = SegmentState::from_real_mode_value(0);
+        self.es = SegmentState::from_real_mode_value(0);
+        self.ss = SegmentState::from_real_mode_value(0);
+        self.idtr = DescriptorTableRegister {
+            base: 0,
+            limit: 0x3FF,
+        };
+        self.cpl = 0;
+        self.instruction_fetch_wrapped = false;
+        self.instruction_bytes = vec![];
+        self.halted = false;
+    }
+
     fn set_result_flags<T: CpuValue>(&mut self, result: T) {
         self.set_flag(Flag::Zero, result.is_zero());
         self.set_flag(Flag::Sign, result.is_negative());

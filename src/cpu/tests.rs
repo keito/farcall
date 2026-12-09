@@ -43,6 +43,7 @@ mod push_immediate;
 mod push_sp;
 mod pusha_popa;
 mod rep_lodsb;
+mod reset;
 mod return_aliases;
 mod scas;
 mod segment_boundary;

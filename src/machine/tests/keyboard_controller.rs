@@ -1,6 +1,7 @@
 use super::machine_for_program;
 use crate::cpu::Flag;
 use crate::machine::{MachineModel, MachineStepResult};
+use crate::registers::SegmentReg;
 
 #[test]
 fn guest_keyboard_port_io_uses_the_at_controller_only_on_at_machines() {
@@ -81,4 +82,50 @@ fn guest_a20_writes_affect_subsequent_cpu_reads_and_writes() {
     assert_eq!(machine.cpu.dx, 0x2211, "disabling A20 restores the alias");
     assert_eq!(&machine.memory[..2], &[0x88, 0x77]);
     assert_eq!(&machine.memory[0x100000..0x100002], &[0x66, 0x55]);
+}
+
+#[test]
+fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
+    for (output_port, reset_address) in [(0x01, 0xEFFFF0), (0x03, 0xFFFFF0)] {
+        // MOV AL,FEh; OUT 64h,AL. The OUT must reset the CPU after it executes.
+        let mut machine = machine_for_program(MachineModel::IbmAt, &[0xB0, 0xFE, 0xE6, 0x64]);
+        machine.cpu.flags = 0x0047; // IF clear, distinguish pre-reset FLAGS.
+        machine.cpu.msw = 0xFFF1; // Reset must return from protected mode.
+        machine.write_port8(0x64, 0xD1).unwrap();
+        machine.write_port8(0x60, output_port).unwrap();
+        machine.pic.write(0x21, 0xA5);
+
+        // Supply the next instruction directly in RAM until ROM mapping is
+        // implemented. Disabled A20 maps CPU address FFFFF0h to EFFFF0h.
+        machine.memory[reset_address..reset_address + 3].copy_from_slice(&[0xBB, 0x34, 0x12]);
+        let expected_memory = machine.memory.clone();
+        for _ in 0..2 {
+            assert!(matches!(
+                machine.step().unwrap(),
+                MachineStepResult::Continue
+            ));
+        }
+
+        assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xF000);
+        assert_eq!(machine.cpu.ip, 0xFFF0);
+        assert_eq!(machine.cpu.msw, 0xFFF0);
+        assert_eq!(machine.cpu.flags, 0x0002);
+        assert_eq!(machine.a20_enabled(), output_port & 2 != 0);
+        assert!(machine.memory == expected_memory);
+        assert_eq!(machine.read_port8(0x21).unwrap(), 0xA5);
+
+        // Execute MOV BX,1234h from the reset address. A later controller
+        // command must not consume the same reset request a second time.
+        assert!(matches!(
+            machine.step().unwrap(),
+            MachineStepResult::Continue
+        ));
+        assert_eq!(machine.cpu.bx, 0x1234);
+        assert_eq!(machine.cpu.ip, 0xFFF3);
+        machine.write_port8(0x64, 0xD0).unwrap();
+        assert_eq!(machine.cpu.ip, 0xFFF3);
+        assert_eq!(machine.read_port8(0x60).unwrap(), output_port);
+        assert_eq!(machine.read_port8(0x21).unwrap(), 0xA5);
+        assert!(machine.memory == expected_memory);
+    }
 }

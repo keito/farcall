@@ -526,6 +526,9 @@ impl Machine {
             }
             0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
                 keyb_con.write(port, value);
+                if keyb_con.take_reset_request() {
+                    self.cpu.reset();
+                }
             }
             0x60..=0x63 => {
                 self.ppi.write(port, value);

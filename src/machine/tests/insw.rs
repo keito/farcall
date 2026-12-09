@@ -2,6 +2,7 @@ use super::string_input::{check_input, machine_for, step};
 use super::{Cpu, CpuModel, Machine};
 use crate::cpu::tests::support::registers;
 use crate::cpu::{CpuFault, CpuStepResult};
+use crate::machine::at_keyboard_controller::AtKeyboardController;
 use crate::registers::SegmentReg;
 
 // INSW writes a little-endian word to ES:DI, ignores segment overrides, moves DI
@@ -66,16 +67,47 @@ fn i286_insw_without_rep_stores_words_and_moves_di_by_two_in_both_directions() {
 }
 
 #[test]
-fn i286_insw_preserves_the_24_bit_destination_through_machine_port_input() {
-    let mut machine = machine_for(&[0x6D], 0x20);
-    machine.memory.resize(0x100001, 0xCC);
-    machine.cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
-    machine.cpu.di = 0x000F;
-    machine.cpu.flags = 0x0002;
-    pic_word(&mut machine, 0x34, 0xA5);
-    // ES:000F = FFFFFh: the high byte must reach 100000h, preserving address 0.
-    // The CPU fixture has no motherboard A20 gate.
-    check_input(&mut machine, &[0x34, 0xA5], 0x0011, 0x2345, 0x0101);
+fn i286_insw_applies_a20_per_byte_and_validates_mapped_destinations() {
+    for (a20_enabled, memory_len, high_byte_address) in [
+        // Without an AT controller, retain the full 24-bit destination.
+        (None, 0x100001, 0x100000),
+        (Some(true), 0x100001, 0x100000),
+        // Disabled A20 maps the high byte to zero, preserving 100000h.
+        (Some(false), 0x100001, 0),
+        // Raw address 100000h is outside this RAM allocation, but its mapped
+        // address is valid. Validation must accept the complete word.
+        (Some(false), 0x100000, 0),
+    ] {
+        let mut machine = machine_for(&[0x6D], 0x20);
+        machine.memory.resize(memory_len, 0xCC);
+        machine.cpu.set_real_mode_segment(SegmentReg::Es, 0xFFFF);
+        machine.cpu.di = 0x000F;
+        machine.cpu.flags = 0x09D7; // IF and DF clear; other FLAGS preserved.
+        if let Some(enabled) = a20_enabled {
+            machine.at_keyboard_controller = Some(AtKeyboardController::new());
+            machine.write_port8(0x64, 0xD1).unwrap();
+            machine
+                .write_port8(0x60, if enabled { 0x03 } else { 0x01 })
+                .unwrap();
+        }
+        pic_word(&mut machine, 0x34, 0xA5);
+
+        let mut expected_registers = registers(&machine.cpu);
+        expected_registers.di = 0x0011;
+        let mut expected_memory = machine.memory.clone();
+        expected_memory[0xFFFFF] = 0x34;
+        expected_memory[high_byte_address] = 0xA5;
+
+        step(&mut machine);
+
+        assert_eq!(registers(&machine.cpu), expected_registers);
+        assert_eq!(machine.cpu.ip, 0x0101);
+        assert_eq!(machine.cpu.flags, 0x09D7);
+        assert!(
+            machine.memory == expected_memory,
+            "A20={a20_enabled:?}, RAM length={memory_len:X}: write only the two mapped bytes"
+        );
+    }
 }
 
 #[test]
