@@ -89,6 +89,40 @@ fn rom_aliases_use_relative_offsets_and_ignore_writes() {
 }
 
 #[test]
+fn installing_rom_inside_cached_ram_updates_reads_and_ignores_writes() {
+    let mut memory = PhysicalMemory::new(0x6000);
+    memory.ram_mut().fill(0xCC);
+    memory.install_rom(vec![0x11], vec![PhysAddr::from_24bit(0x1000)]);
+
+    // The first ROM leaves this address inside the cached high-RAM range.
+    let address = PhysAddr::from_24bit(0x3000);
+    let ram_bytes = [0x55, 0x66, 0x77, 0x88];
+    let destination = validate_buffer(&mut memory, address, ram_bytes.len()).unwrap();
+    write_buffer(destination, &ram_bytes).unwrap();
+    assert_eq!(
+        read_buffer(&memory, address, ram_bytes.len()).unwrap(),
+        ram_bytes
+    );
+    let expected_ram = memory.ram().to_vec();
+
+    // Installing ROM must exclude its region from the previously cached range.
+    let rom_bytes = [0xA1, 0xA2, 0xA3, 0xA4];
+    memory.install_rom(rom_bytes.to_vec(), vec![address]);
+    assert_eq!(
+        read_buffer(&memory, address, rom_bytes.len()).unwrap(),
+        rom_bytes
+    );
+
+    let destination = validate_buffer(&mut memory, address, rom_bytes.len()).unwrap();
+    write_buffer(destination, &[0x99; 4]).unwrap();
+    assert_eq!(
+        read_buffer(&memory, address, rom_bytes.len()).unwrap(),
+        rom_bytes
+    );
+    assert_eq!(memory.ram(), expected_ram);
+}
+
+#[test]
 fn physical_address_addition_crosses_64k_and_wraps_only_at_20_bits() {
     for (segment, offset, increment, expected) in [
         (0x1234, 0x0005, 0, 0x12345),
