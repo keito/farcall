@@ -13,10 +13,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{
-    frontend::palette_color_to_rgb,
-    machine::{KeyboardInputMode, Machine, MachineStepResult},
-};
+use crate::machine::{KeyboardInputMode, Machine, MachineStepResult};
 use cga_renderer::CgaRenderer;
 use keyboard::{ModifierState, winit_to_bios_key_stroke, winit_to_pc_scan_code};
 
@@ -145,12 +142,13 @@ impl ApplicationHandler for App<'_> {
 
                 // Render temporarily into memory and convert indexed colors to RGBA
                 self.machine.render_video(&mut self.indexed_frame);
+                let palette = self.machine.video_palette();
                 for (color, rgba) in self
                     .indexed_frame
                     .iter()
                     .zip(pixels.frame_mut().chunks_exact_mut(4))
                 {
-                    rgba[..3].copy_from_slice(&palette_color_to_rgb(*color));
+                    rgba[..3].copy_from_slice(&palette[*color as usize]);
                     rgba[3] = 255;
                 }
 

@@ -3,7 +3,7 @@ use std::io::Write;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::termios::Winsize;
 
-use crate::{frontend::PALETTE, machine::Machine};
+use crate::machine::{Machine, PALETTE};
 
 #[cfg(test)]
 mod tests;

@@ -26,6 +26,7 @@ use pic::Pic;
 use pit::Pit;
 use ppi::Ppi;
 use rtc_cmos::RtcCmos;
+use vga_video::VgaVideo;
 use xt_cf::XtCf;
 
 #[cfg(feature = "terminal")]
@@ -33,6 +34,7 @@ pub(crate) use cga_video::text_terminal::TextScreen;
 #[cfg(all(test, feature = "terminal"))]
 pub(crate) use cga_video::text_terminal::{TextCell, TextCursor};
 
+pub(crate) use cga_video::{PALETTE, palette_color_to_rgb};
 pub(crate) use config::{MachineConfig, MachineModel};
 pub use disk::{DiskGeometry, DiskImageConfig, DiskType, parse_disk_geometry};
 
@@ -52,6 +54,7 @@ mod ppi;
 mod rtc_cmos;
 #[cfg(test)]
 mod tests;
+mod vga_video;
 mod xt_cf;
 
 // Owns everything
@@ -80,6 +83,7 @@ pub struct Machine {
     xt_cf: Option<XtCf>,
     total_elapsed_cycles: u64,
     verbosity: u8,
+    vga_video: Option<VgaVideo>,
 }
 
 #[derive(Error, Debug)]
@@ -185,6 +189,7 @@ impl Machine {
             synthetic_int09_pending: false,
             total_elapsed_cycles: 0,
             verbosity,
+            vga_video: (config.model == MachineModel::IbmAt).then(|| VgaVideo::new()),
             xt_cf: None,
         };
 
@@ -292,7 +297,13 @@ impl Machine {
     }
 
     pub(crate) fn render_video(&self, frame: &mut [u8]) {
-        self.cga_video.render(self.memory.ram(), frame);
+        if self.load_mode == LoadMode::Rom
+            && let Some(vga_video) = &self.vga_video
+        {
+            vga_video.render(self.memory.ram(), frame);
+        } else {
+            self.cga_video.render(self.memory.ram(), frame);
+        }
     }
 
     #[cfg(feature = "terminal")]
@@ -531,6 +542,12 @@ impl Machine {
         match port {
             0x20 | 0x21 => Ok(self.pic.read(port)),
             0x40..=0x43 => Ok(self.pit.read(port)),
+            0x3B4 | 0x3B5 | 0x3BA | 0x3C0 | 0x3C1 | 0x3C4 | 0x3C5 | 0x3CC | 0x3CE | 0x3CF
+            | 0x3D4 | 0x3D5 | 0x3DA
+                if let Some(vga_video) = self.vga_video.as_mut() =>
+            {
+                Ok(vga_video.read(port))
+            }
             0x3DA => Ok(self.cga_video.read_status()),
             0x3F2 | 0x3F4 | 0x3F5 => {
                 let result = self.fdc.read(port);
@@ -587,6 +604,12 @@ impl Machine {
                     }
                     xt_cf.write(port, value);
                 }
+            }
+            0x3B4 | 0x3B5 | 0x3C0 | 0x3C2 | 0x3C4 | 0x3C5 | 0x3C8 | 0x3C9 | 0x3CE | 0x3CF
+            | 0x3D4 | 0x3D5
+                if let Some(vga_video) = self.vga_video.as_mut() =>
+            {
+                vga_video.write(port, value)
             }
             0x3D4 | 0x3D5 | 0x3D8 | 0x3D9 => {
                 self.cga_video.write(port, value);
@@ -982,6 +1005,17 @@ impl Machine {
             .get(drive as usize)
             .and_then(|slot| slot.as_ref())
             .map(|image| image.bytes.as_slice())
+    }
+
+    /// Generate indexed video palette based on the current video device
+    pub(crate) fn video_palette(&self) -> [[u8; 3]; 256] {
+        if self.load_mode == LoadMode::Rom
+            && let Some(vga_video) = &self.vga_video
+        {
+            std::array::from_fn(|index| vga_video.palette_color_to_rgb(index as u8))
+        } else {
+            std::array::from_fn(|index| cga_video::palette_color_to_rgb(index as u8))
+        }
     }
 }
 

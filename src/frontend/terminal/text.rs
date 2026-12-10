@@ -7,7 +7,7 @@ use crossterm::{
 use rustix::termios::Winsize;
 
 use crate::{
-    frontend::palette_color_to_rgb,
+    machine::palette_color_to_rgb,
     machine::{Machine, TextScreen},
 };
 
