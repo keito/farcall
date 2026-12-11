@@ -26,11 +26,11 @@ fn setup(model: CpuModel, start_ip: u16, instruction: &[u8]) -> (Cpu, Vec<u8>) {
 
 #[test]
 fn i286_byte_fetch_accepts_ffff_then_rejects_another_fetch_before_reading_memory() {
-    let (mut cpu, memory) = setup(CpuModel::I80286, 0xFFFF, &[0xB0]);
+    let (mut cpu, mut memory) = setup(CpuModel::I80286, 0xFFFF, &[0xB0]);
     let before = (cpu.ax, cpu.cx, cpu.sp, cpu.flags);
 
     assert_eq!(
-        cpu.fetch_next_byte_and_advance_ip(memory.as_slice())
+        cpu.fetch_next_byte_and_advance_ip(memory.as_mut_slice())
             .unwrap(),
         0xB0
     );
@@ -39,7 +39,7 @@ fn i286_byte_fetch_accepts_ffff_then_rejects_another_fetch_before_reading_memory
 
     // No backing memory is provided: boundary detection must happen first.
     assert!(matches!(
-        cpu.fetch_next_byte_and_advance_ip(&[][..]),
+        cpu.fetch_next_byte_and_advance_ip(&mut [][..]),
         Err(CpuError::Fault(CpuFault::GeneralProtection(0)))
     ));
     assert_eq!(cpu.ip, 0, "a failed fetch must not advance IP");
@@ -58,7 +58,7 @@ fn i286_word_fetch_propagates_the_fault_when_its_second_byte_would_wrap() {
     let before = (cpu.ax, cpu.cx, cpu.sp, cpu.flags);
 
     assert!(matches!(
-        cpu.fetch_next_word_and_advance_ip(memory.as_slice()),
+        cpu.fetch_next_word_and_advance_ip(memory.as_mut_slice()),
         Err(CpuError::Fault(CpuFault::GeneralProtection(0)))
     ));
 

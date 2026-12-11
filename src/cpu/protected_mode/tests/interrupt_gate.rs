@@ -28,7 +28,7 @@ fn fixture(vector: u8, access: u8) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn validate(cpu: &Cpu, memory: &[u8], vector: u8, software: bool) -> Result<GateFields, CpuError> {
+fn validate(cpu: &Cpu, memory: &mut [u8], vector: u8, software: bool) -> Result<GateFields, CpuError> {
     let before = CpuSnapshot::new(cpu);
     let result = cpu.validate_interrupt_gate(memory, vector, software);
     assert_eq!(
@@ -294,11 +294,11 @@ fn protected_fault_entry_bypasses_gate_dpl_and_preserves_state_on_validation_fai
 #[test]
 fn interrupt_gate_validation_reads_the_idt_including_vector_zero_without_using_the_gdt() {
     for vector in [0, 13, VECTOR, 255] {
-        let (mut cpu, memory) = fixture(vector, 0xE6);
+        let (mut cpu, mut memory) = fixture(vector, 0xE6);
         cpu.gdtr.base = 0xFFFFFF;
         cpu.gdtr.limit = 0;
         assert_eq!(
-            validate(&cpu, &memory, vector, false).unwrap(),
+            validate(&cpu, &mut memory, vector, false).unwrap(),
             (0x3456, 0x0018, 0xE6)
         );
     }
@@ -306,10 +306,10 @@ fn interrupt_gate_validation_reads_the_idt_including_vector_zero_without_using_t
 
 #[test]
 fn interrupt_gate_validation_enforces_the_complete_idt_entry_limit() {
-    let (mut cpu, memory) = fixture(VECTOR, 0xE6);
+    let (mut cpu, mut memory) = fixture(VECTOR, 0xE6);
     // Vector 23h needs bytes 118h through 11Fh.
     cpu.idtr.limit = 0x011E;
-    check_fault(validate(&cpu, &memory, VECTOR, false), false);
+    check_fault(validate(&cpu, &mut memory, VECTOR, false), false);
 }
 
 #[test]
@@ -318,11 +318,11 @@ fn interrupt_gate_validation_checks_software_int_dpl_but_exceptions_bypass_it() 
         for cpl in 0..=3 {
             for dpl in 0..=3 {
                 let access = kind | (dpl << 5);
-                let (mut cpu, memory) = fixture(VECTOR, access);
+                let (mut cpu, mut memory) = fixture(VECTOR, access);
                 cpu.cpl = cpl;
                 let expected = (0x3456, 0x0018, access);
-                assert_eq!(validate(&cpu, &memory, VECTOR, false).unwrap(), expected);
-                let result = validate(&cpu, &memory, VECTOR, true);
+                assert_eq!(validate(&cpu, &mut memory, VECTOR, false).unwrap(), expected);
+                let result = validate(&cpu, &mut memory, VECTOR, true);
                 if cpl > dpl {
                     check_fault(result, false);
                 } else {
@@ -336,15 +336,15 @@ fn interrupt_gate_validation_checks_software_int_dpl_but_exceptions_bypass_it() 
 #[test]
 fn interrupt_gate_validation_checks_type_then_software_dpl_then_presence() {
     for access in [0x00, 0x02, 0x04, 0x16, 0x17, 0x82, 0x84, 0x96, 0x97] {
-        let (cpu, memory) = fixture(VECTOR, access);
+        let (cpu, mut memory) = fixture(VECTOR, access);
         for software in [false, true] {
-            check_fault(validate(&cpu, &memory, VECTOR, software), false);
+            check_fault(validate(&cpu, &mut memory, VECTOR, software), false);
         }
     }
     for access in [0x06, 0x07] {
-        let (cpu, memory) = fixture(VECTOR, access);
-        check_fault(validate(&cpu, &memory, VECTOR, true), false);
-        check_fault(validate(&cpu, &memory, VECTOR, false), true);
+        let (cpu, mut memory) = fixture(VECTOR, access);
+        check_fault(validate(&cpu, &mut memory, VECTOR, true), false);
+        check_fault(validate(&cpu, &mut memory, VECTOR, false), true);
     }
 }
 
@@ -353,7 +353,7 @@ fn interrupt_gate_validation_requires_backing_memory_for_the_idt_entry() {
     let (cpu, mut memory) = fixture(VECTOR, 0xE6);
     memory.truncate(IDT_BASE + 0x011F); // One byte short; propagate the lookup's host error.
     assert!(matches!(
-        validate(&cpu, &memory, VECTOR, false),
+        validate(&cpu, &mut memory, VECTOR, false),
         Err(CpuError::MemoryError(_))
     ));
 }

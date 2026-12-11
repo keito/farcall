@@ -1,6 +1,8 @@
 use thiserror::Error;
 
-pub(crate) use physical_memory::PhysicalMemory;
+use crate::machine::VgaVideo;
+
+pub(crate) use physical_memory::{DeviceId, MemoryBus, PhysicalMemory};
 
 mod physical_memory;
 #[cfg(test)]
@@ -100,7 +102,7 @@ pub(crate) fn read_byte(memory: &[u8], address: PhysAddr) -> Result<u8, MemoryEr
 }
 
 pub(crate) fn read_buffer<M: Memory + ?Sized>(
-    memory: &M,
+    memory: &mut M,
     address: PhysAddr,
     length: usize,
 ) -> Result<Vec<u8>, MemoryError> {
@@ -162,19 +164,23 @@ pub(crate) fn write_buffer<M: Memory + ?Sized>(
 
 pub(crate) struct MemoryView<'a> {
     a20_enabled: bool,
-    memory: &'a mut PhysicalMemory,
+    bus: MemoryBus<'a>,
 }
 
 pub(crate) trait Memory {
-    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError>;
+    fn read_byte(&mut self, address: PhysAddr) -> Result<u8, MemoryError>;
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError>;
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError>;
 }
 
 impl<'a> MemoryView<'a> {
-    pub(crate) fn new(memory: &'a mut PhysicalMemory, a20_enabled: bool) -> Self {
+    pub(crate) fn new(
+        memory: &'a mut PhysicalMemory,
+        a20_enabled: bool,
+        vga_video: Option<&'a mut VgaVideo>,
+    ) -> Self {
         Self {
-            memory,
+            bus: MemoryBus::new(memory, vga_video),
             a20_enabled,
         }
     }
@@ -193,25 +199,24 @@ impl<'a> MemoryView<'a> {
 
 impl<'a> Memory for MemoryView<'a> {
     #[inline(always)]
-    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
-        self.memory.read_byte(self.adjusted_address(address))
+    fn read_byte(&mut self, address: PhysAddr) -> Result<u8, MemoryError> {
+        self.bus.read_byte(self.adjusted_address(address))
     }
 
     #[inline(always)]
     fn validate_write(&self, address: PhysAddr) -> Result<(), MemoryError> {
-        self.memory.validate_write(self.adjusted_address(address))
+        self.bus.validate_write(self.adjusted_address(address))
     }
 
     #[inline(always)]
     fn write_byte(&mut self, address: PhysAddr, value: u8) -> Result<(), MemoryError> {
-        self.memory
-            .write_byte(self.adjusted_address(address), value)
+        self.bus.write_byte(self.adjusted_address(address), value)
     }
 }
 
 impl Memory for [u8] {
     #[inline(always)]
-    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
+    fn read_byte(&mut self, address: PhysAddr) -> Result<u8, MemoryError> {
         read_byte(self, address)
     }
 

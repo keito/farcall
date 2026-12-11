@@ -4,6 +4,7 @@ use crate::cpu::tests::support::registers;
 use crate::cpu::{CpuFault, CpuStepResult};
 use crate::machine::at_keyboard_controller::AtKeyboardController;
 use crate::machine::tests::resize_memory;
+use crate::memory::MemoryBus;
 use crate::registers::SegmentReg;
 
 // INSW writes a little-endian word to ES:DI, ignores segment overrides, moves DI
@@ -259,9 +260,10 @@ fn i286_insw_ffff_destination_raises_gp_before_input_or_register_updates() {
             let saved = registers(&machine.cpu);
             let original_memory = machine.memory.ram().to_vec();
 
+            let mut bus = MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut());
             assert!(
                 matches!(
-                    machine.cpu.step(&mut machine.memory).unwrap(),
+                    machine.cpu.step(&mut bus).unwrap(),
                     CpuStepResult::Fault {
                         fault: CpuFault::GeneralProtection(0),
                         ..
@@ -296,8 +298,9 @@ fn i286_rep_insw_fault_after_one_word_preserves_progress_and_remaining_input() {
     let saved = registers(&machine.cpu);
     let original_memory = machine.memory.ram().to_vec();
 
+    let mut bus = MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut());
     assert!(matches!(
-        machine.cpu.step(&mut machine.memory).unwrap(),
+        machine.cpu.step(&mut bus).unwrap(),
         CpuStepResult::Fault {
             fault: CpuFault::GeneralProtection(0),
             ..

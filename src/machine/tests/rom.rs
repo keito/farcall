@@ -7,7 +7,7 @@ use std::{
 use crate::machine::{
     BootMode, DiskImageConfig, DiskType, Machine, MachineConfig, MachineModel, MachineStepResult,
 };
-use crate::memory::{Memory, PhysAddr, read_buffer};
+use crate::memory::{Memory, MemoryBus, PhysAddr, read_buffer};
 use crate::registers::SegmentReg;
 
 struct TestFiles(PathBuf);
@@ -65,7 +65,12 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
         .unwrap();
 
         assert_eq!(
-            read_buffer(&machine.memory, PhysAddr::from_20bit(base as u32), size).unwrap(),
+            read_buffer(
+                &mut MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut()),
+                PhysAddr::from_20bit(base as u32),
+                size,
+            )
+            .unwrap(),
             bytes
         );
         assert!(
@@ -76,7 +81,12 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
         );
         if model == MachineModel::IbmAt {
             assert_eq!(
-                read_buffer(&machine.memory, PhysAddr::from_24bit(0xFF0000), size).unwrap(),
+                read_buffer(
+                    &mut MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut()),
+                    PhysAddr::from_24bit(0xFF0000),
+                    size,
+                )
+                .unwrap(),
                 bytes,
                 "the AT BIOS must also be mapped at FF0000h"
             );
@@ -88,16 +98,14 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
             );
         }
         assert_eq!(
-            machine
-                .memory
+            MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut())
                 .read_byte(PhysAddr::from_20bit((base - 1) as u32))
                 .unwrap(),
             0
         );
         if base + size < machine.memory.ram().len() {
             assert_eq!(
-                machine
-                    .memory
+                MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut())
                     .read_byte(PhysAddr::from_24bit((base + size) as u32))
                     .unwrap(),
                 0

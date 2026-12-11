@@ -1,12 +1,16 @@
+use std::ops::Range;
+
+#[cfg(test)]
+mod tests;
+
 const NUM_COLUMNS: usize = 80;
 const NUM_ROWS: usize = 25;
-const VIDEO_ADDR_BASE: usize = 0xB8000;
 const GLYPH_WIDTH: usize = 8;
 const GLYPH_HEIGHT: usize = 8;
 
 const GLYPH_BYTES: &[u8; 2048] = include_bytes!("cga_8x8.dat");
 
-pub(super) struct VgaVideo {
+pub(crate) struct VgaVideo {
     attribute_controller_index: u8,
     attribute_controller_registers: [u8; 21],
     attribute_controller_state: AttributeControllerState,
@@ -16,10 +20,12 @@ pub(super) struct VgaVideo {
     dac_component_pos: u8,
     dac_pending_triplet: [u8; 3],
     dac_write_index: u8,
-    graphics_controller_index: u8,
-    graphics_controller_registers: [u8; 9],
+    graphics_index: u8,
+    graphics_registers: [u8; 9],
+    latches: [u8; 4],
     misc_output: u8,
     palette_address_source: bool,
+    planes: Box<[[u8; 0x10000]; 4]>,
     sequencer_registers: [u8; 5],
     selected_sequence_register: u8,
     input_status_register_1: u8,
@@ -42,10 +48,12 @@ impl VgaVideo {
             dac_component_pos: 0,
             dac_pending_triplet: [0; 3],
             dac_write_index: 0,
-            graphics_controller_index: 0,
-            graphics_controller_registers: [0; 9],
+            graphics_index: 0,
+            graphics_registers: [0; 9],
+            latches: [0; 4],
             misc_output: 0,
             palette_address_source: false,
+            planes: Box::new([[0; 0x10000]; 4]),
             sequencer_registers: [0; 5],
             selected_sequence_register: 0,
             input_status_register_1: 0,
@@ -79,12 +87,9 @@ impl VgaVideo {
                 .copied()
                 .unwrap_or(0xFF),
             0x3CC => self.misc_output,
-            0x3CE => self.graphics_controller_index,
+            0x3CE => self.graphics_index,
             0x3CF => {
-                if let Some(value) = self
-                    .graphics_controller_registers
-                    .get(self.graphics_controller_index as usize)
-                {
+                if let Some(value) = self.graphics_registers.get(self.graphics_index as usize) {
                     *value
                 } else {
                     0xFF
@@ -166,12 +171,12 @@ impl VgaVideo {
                 }
             }
             0x3CE => {
-                self.graphics_controller_index = value & 0x0F;
+                self.graphics_index = value & 0x0F;
             }
             0x3CF => {
                 if let Some(register) = self
-                    .graphics_controller_registers
-                    .get_mut(self.graphics_controller_index as usize)
+                    .graphics_registers
+                    .get_mut(self.graphics_index as usize)
                 {
                     *register = value;
                 }
@@ -206,43 +211,266 @@ impl VgaVideo {
     }
 
     pub(super) fn palette_color_to_rgb(&self, index: u8) -> [u8; 3] {
-        if self.is_256_color_mode() {
-            let colors = self.dac_palette[index as usize];
-            let expand = |component| (component << 2) | (component >> 4);
-            [expand(colors[0]), expand(colors[1]), expand(colors[2])]
+        let dac_index = if self.is_256_color_mode() {
+            index
         } else {
-            // TODO: Use VGA colors instead
-            super::cga_video::palette_color_to_rgb(index)
+            self.attribute_dac_index(index)
+        };
+
+        let colors = self.dac_palette[dac_index as usize];
+        let expand = |component| (component << 2) | (component >> 4);
+        [expand(colors[0]), expand(colors[1]), expand(colors[2])]
+    }
+
+    fn attribute_dac_index(&self, index: u8) -> u8 {
+        let index = usize::from(index & self.attribute_controller_registers[0x12] & 0x0F);
+        let mut result = self.attribute_controller_registers[index];
+        if self.attribute_controller_registers[0x10] & 0x80 != 0 {
+            result = (result & !0x30) | ((self.attribute_controller_registers[0x14] & 0x03) << 4)
+        }
+        result = (result & !0xC0) | ((self.attribute_controller_registers[0x14] & 0xC) << 4);
+        result as u8
+    }
+
+    fn write_memory_byte(&mut self, offset: u16, value: u8, map_mask: u8) {
+        let write_mode = self.graphics_registers[5] & 3;
+        let rotate_count = self.graphics_registers[3] & 7;
+        let rotated_value = value.rotate_right(u32::from(rotate_count));
+        for plane in 0..4 {
+            if map_mask & (1 << plane) == 0 {
+                continue;
+            }
+            self.planes[plane][offset as usize] = match write_mode {
+                0 | 2 | 3 => {
+                    let data = match write_mode {
+                        0 => {
+                            let set_reset = self.graphics_registers[0] & (1 << plane);
+                            let enable_set_reset = self.graphics_registers[1] & (1 << plane);
+                            if enable_set_reset == 0 {
+                                rotated_value
+                            } else {
+                                expand_bit(set_reset)
+                            }
+                        }
+                        2 => expand_bit(value & (1 << plane)),
+                        // Expand set-reset
+                        3 => expand_bit(self.graphics_registers[0] & (1 << plane)),
+                        _ => unreachable!(),
+                    };
+
+                    // Apply logical operation
+                    let op = (self.graphics_registers[3] >> 3) & 3;
+                    let latch = self.latches[plane];
+                    let result = match op {
+                        0 => data,
+                        1 => data & latch,
+                        2 => data | latch,
+                        _ => data ^ latch,
+                    };
+
+                    // Apply bit mask
+                    let bit_mask = if write_mode == 3 {
+                        rotated_value & self.graphics_registers[8]
+                    } else {
+                        self.graphics_registers[8]
+                    };
+                    (result & bit_mask) | (latch & !bit_mask)
+                }
+                1 => self.latches[plane],
+                _ => unreachable!(),
+            };
         }
     }
 
-    fn is_256_color_mode(&self) -> bool {
-        let color_shift = self.graphics_controller_registers[0x5] & 0x40 != 0;
-        let chain4_addressing = self.sequencer_registers[0x4] & 0x8 != 0;
-        color_shift && chain4_addressing
-    }
+    fn read_memory_byte(&mut self, offset: u16, read_plane: usize) -> u8 {
+        for plane in 0..4 {
+            let byte = self.planes[plane][offset as usize];
+            self.latches[plane] = byte;
+        }
 
-    pub(super) fn render(&self, memory: &[u8], frame: &mut [u8]) {
-        if self.is_256_color_mode() {
-            self.render_pixels(memory, frame)
+        let read_mode = self.graphics_registers[5] & (1 << 3);
+        if read_mode == 0 {
+            self.latches[read_plane]
         } else {
-            self.render_text(memory, frame)
+            // Read Mode 1
+            let mut result = 0xFF;
+            for plane in 0..4 {
+                let color_dont_care = self.graphics_registers[7] & (1 << plane);
+                if color_dont_care == 0 {
+                    continue;
+                }
+                let color_compare = self.graphics_registers[2] & (1 << plane);
+                if color_compare != 0 {
+                    // AND the result with self.latches[plane]
+                    result &= self.latches[plane];
+                } else {
+                    // AND the result with !self.latches[plane]
+                    result &= !self.latches[plane];
+                }
+            }
+            result
         }
     }
 
-    fn render_pixels(&self, memory: &[u8], frame: &mut [u8]) {
-        for y in 0..200 {
-            for x in 0..640 {
-                frame[y * 640 + x] = memory[0xA0000 + y * 320 + x / 2];
+    fn memory_window(&self) -> Range<usize> {
+        let selection = (self.graphics_registers[0x06] >> 2) & 0b11;
+        match selection {
+            0b00 => 0xA0000..0xC0000,
+            0b01 => 0xA0000..0xB0000,
+            0b10 => 0xB0000..0xB8000,
+            _ => 0xB8000..0xC0000,
+        }
+    }
+
+    fn memory_offset(&self, address: usize) -> Option<usize> {
+        // RAM Enable check
+        if self.misc_output & 0x02 == 0 {
+            return None;
+        }
+        let window = self.memory_window();
+        if address < window.start || address >= window.end {
+            return None;
+        }
+        Some(address - window.start)
+    }
+
+    fn plane_offset(&self, offset: usize) -> u16 {
+        let chain4 = self.sequencer_registers[4] & 0x08 != 0;
+        if chain4 {
+            (offset & 0xFFFC) as u16
+        } else if self.graphics_registers[6] & 0x0E == 0x02 {
+            // Odd-Even Access with 128 KiB window
+            ((offset & 0xFFFE) | ((offset >> 16) & 1)) as u16
+        } else if self.graphics_registers[6] & 0x02 != 0 {
+            // Default text-mode page in smaller windows
+            (offset & 0xFFFE) as u16
+        } else {
+            (offset & 0xFFFF) as u16
+        }
+    }
+
+    pub(crate) fn read_memory(&mut self, address: usize) -> u8 {
+        let chain4 = self.sequencer_registers[4] & 0x08 != 0;
+        match self.memory_offset(address) {
+            None => 0xFF,
+            Some(offset) => {
+                let read_plane = if chain4 {
+                    offset & 3
+                } else if self.graphics_registers[5] & 0x10 != 0 {
+                    ((self.graphics_registers[4] & 2) as usize) | (offset & 1)
+                } else {
+                    (self.graphics_registers[4] & 3) as usize
+                };
+                let plane_offset = self.plane_offset(offset);
+                self.read_memory_byte(plane_offset, read_plane)
             }
         }
     }
 
-    fn render_text(&self, memory: &[u8], frame: &mut [u8]) {
+    pub(crate) fn write_memory(&mut self, address: usize, value: u8) {
+        let chain4 = self.sequencer_registers[4] & 0x08 != 0;
+        match self.memory_offset(address) {
+            None => {}
+            Some(offset) => {
+                let mut map_mask = self.sequencer_registers[2];
+                if chain4 {
+                    map_mask &= 1 << (offset & 3);
+                } else if self.sequencer_registers[4] & 0x04 == 0 {
+                    map_mask &= if offset & 1 == 0 { 0x05 } else { 0x0A };
+                }
+                let plane_offset = self.plane_offset(offset);
+                self.write_memory_byte(plane_offset, value, map_mask)
+            }
+        }
+    }
+
+    fn is_256_color_mode(&self) -> bool {
+        let color_shift = self.graphics_registers[0x5] & 0x40 != 0;
+        let chain4_addressing = self.sequencer_registers[0x4] & 0x8 != 0;
+        color_shift && chain4_addressing
+    }
+
+    pub(super) fn render(&self, frame: &mut [u8]) {
+        if self.is_256_color_mode() {
+            self.render_13h(frame)
+        } else if self.is_mode_12h() {
+            self.render_12h(frame)
+        } else {
+            self.render_text(frame)
+        }
+    }
+
+    fn planar_pixel(&self, x: usize, y: usize) -> u8 {
+        let offset = y * 80 + x / 8;
+        let mask = 0x80 >> (x & 7);
+        let mut color_index = 0;
+        for plane in 0..4 {
+            if self.planes[plane][offset] & mask != 0 {
+                color_index |= 1 << plane;
+            }
+        }
+        color_index
+    }
+
+    /// Mode 12h: 640x480, 16 colors VGA
+    fn render_12h(&self, frame: &mut [u8]) {
+        for y in 0..480 {
+            for x in 0..640 {
+                frame[y * 640 + x] = self.planar_pixel(x, y);
+            }
+        }
+    }
+
+    fn is_mode_12h(&self) -> bool {
+        let graphics_6_0 = self.graphics_registers[6] & 0x1;
+        let graphics_5_56 = self.graphics_registers[5] & 0x60;
+        let sequencer_1_0 = self.sequencer_registers[1] & 0x1;
+        let crtc_1 = self.crtc_registers[1];
+
+        graphics_6_0 != 0
+            && graphics_5_56 == 0
+            && sequencer_1_0 != 0
+            && crtc_1 == 79
+            && self.vertical_display_lines() == 480
+    }
+
+    fn vertical_display_lines(&self) -> usize {
+        let crtc_12 = self.crtc_registers[0x12] as usize;
+        let crtc_7_1 = usize::from(self.crtc_registers[7] & 0x2) << 7;
+        let crtc_7_6 = usize::from(self.crtc_registers[7] & 0x40) << 3;
+        (crtc_12 | crtc_7_1 | crtc_7_6) + 1
+    }
+
+    pub(super) fn dimensions(&self) -> (usize, usize) {
+        if self.is_mode_12h() {
+            (640, 480)
+        } else {
+            (640, 200)
+        }
+    }
+
+    /// Mode 13h: 320x200, 256 colors VGA
+    fn render_13h(&self, frame: &mut [u8]) {
+        for y in 0..200 {
+            for x in 0..640 {
+                let offset = y * 320 + x / 2;
+                let plane = offset & 3;
+                let plane_offset = offset & 0xFFFC;
+                frame[y * 640 + x] = self.planes[plane][plane_offset];
+            }
+        }
+    }
+
+    fn text_cell(&self, cell: usize) -> (u8, u8) {
+        let offset = cell * 2;
+        (self.planes[0][offset], self.planes[1][offset])
+    }
+
+    fn render_text(&self, frame: &mut [u8]) {
         for row in 0..NUM_ROWS {
             for column in 0..NUM_COLUMNS {
-                let text_byte = memory[VIDEO_ADDR_BASE + 2 * (row * NUM_COLUMNS + column)];
-                let attributes = memory[VIDEO_ADDR_BASE + 2 * (row * NUM_COLUMNS + column) + 1];
+                let cell = row * NUM_COLUMNS + column;
+                let (text_byte, attributes) = self.text_cell(cell);
                 let offset = usize::from(text_byte) * 8;
                 let glyph = GLYPH_BYTES.get(offset..offset + 8).unwrap_or(&[0; 8]);
 
@@ -262,4 +490,8 @@ impl VgaVideo {
             }
         }
     }
+}
+
+fn expand_bit(bit: u8) -> u8 {
+    if bit == 0 { 0x00 } else { 0xFF }
 }

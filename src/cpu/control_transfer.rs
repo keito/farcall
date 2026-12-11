@@ -167,7 +167,7 @@ impl Cpu {
 
     pub(super) fn tss_candidate_stack_pointer(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         dpl: u8,
     ) -> Result<FarPointer, CpuError> {
         let Some(cache) = self.tr.cache.as_ref() else {

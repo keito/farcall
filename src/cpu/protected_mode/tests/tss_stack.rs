@@ -58,14 +58,14 @@ impl Fixture {
         }
     }
 
-    fn validate(&self) -> Result<SegmentDescriptor, CpuError> {
-        observe(&self.cpu, &self.memory, self.selector, self.level)
+    fn validate(&mut self) -> Result<SegmentDescriptor, CpuError> {
+        observe(&self.cpu, &mut self.memory, self.selector, self.level)
     }
 }
 
 fn observe(
     cpu: &Cpu,
-    memory: &[u8],
+    memory: &mut [u8],
     selector: u16,
     level: u8,
 ) -> Result<SegmentDescriptor, CpuError> {
@@ -100,7 +100,7 @@ fn tss_ss_accepts_writable_expand_up_and_down_segments_at_each_destination_level
         for level in 0..=2 {
             for kind in [0x92, 0x93, 0x96, 0x97] {
                 let access = kind | (level << 5);
-                let f = Fixture::new(table, level, access);
+                let mut f = Fixture::new(table, level, access);
                 let descriptor = f.validate().unwrap();
                 assert_eq!(
                     (descriptor.base, descriptor.limit, descriptor.access),
@@ -117,7 +117,7 @@ fn tss_ss_rejects_null_selectors_before_table_or_memory_access() {
     let mut f = Fixture::new(Table::Gdt, 0, 0x92);
     f.cpu.gdtr.base = 0xFFFFFF;
     for selector in 0..=3 {
-        check_fault(observe(&f.cpu, &[], selector, 0), (10, 0));
+        check_fault(observe(&f.cpu, &mut [], selector, 0), (10, 0));
     }
 }
 
@@ -134,7 +134,7 @@ fn tss_ss_rejects_rpl_and_dpl_mismatches_even_when_segment_is_absent() {
                     f.selector = (f.selector & !3) | u16::from(wrong_level);
                     check_fault(f.validate(), (10, f.selector & 0xFFFC));
 
-                    let f = Fixture::new(table, level, present | 0x12 | (wrong_level << 5));
+                    let mut f = Fixture::new(table, level, present | 0x12 | (wrong_level << 5));
                     check_fault(f.validate(), (10, f.selector & 0xFFFC));
                 }
             }
@@ -150,7 +150,7 @@ fn tss_ss_rejects_nonwritable_and_nondata_types_before_presence() {
                 if [0x12, 0x13, 0x16, 0x17].contains(&kind) {
                     continue;
                 }
-                let f = Fixture::new(table, 0, present | kind);
+                let mut f = Fixture::new(table, 0, present | kind);
                 check_fault(f.validate(), (10, f.selector & 0xFFFC));
             }
         }
@@ -162,7 +162,7 @@ fn tss_ss_reports_stack_fault_for_otherwise_valid_absent_segments() {
     for table in TABLES {
         for level in 0..=2 {
             for kind in [0x12, 0x13, 0x16, 0x17] {
-                let f = Fixture::new(table, level, kind | (level << 5));
+                let mut f = Fixture::new(table, level, kind | (level << 5));
                 check_fault(f.validate(), (12, f.selector & 0xFFFC));
             }
         }
@@ -179,7 +179,7 @@ fn tss_ss_converts_table_limit_and_unavailable_ldt_faults_to_invalid_tss() {
             _ => f.cpu.ldtr.cache.as_mut().unwrap().limit = short_limit,
         }
         check_fault(
-            observe(&f.cpu, &[], f.selector, f.level),
+            observe(&f.cpu, &mut [], f.selector, f.level),
             (10, f.selector & 0xFFFC),
         );
     }

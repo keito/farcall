@@ -657,7 +657,7 @@ impl Cpu {
 
     fn lookup_descriptor_for_query(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         let descriptor = match self.lookup_segment_descriptor(memory, selector) {

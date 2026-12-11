@@ -1568,7 +1568,7 @@ impl Cpu {
 
     pub(crate) fn read_far_pointer(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         segment_reg: SegmentReg,
         offset_addr: u16,
     ) -> Result<FarPointer, CpuError> {

@@ -9,8 +9,8 @@ use crate::cpu::{
 };
 use crate::machine::fdc::FdcRequest;
 use crate::memory::{
-    Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr, read_buffer,
-    validate_buffer, write_buffer,
+    DeviceId, Memory, MemoryBus, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr,
+    read_buffer, validate_buffer, write_buffer,
 };
 use crate::registers::{Reg8, Reg16, SegmentReg};
 use at_keyboard_controller::AtKeyboardController;
@@ -26,7 +26,6 @@ use pic::Pic;
 use pit::Pit;
 use ppi::Ppi;
 use rtc_cmos::RtcCmos;
-use vga_video::VgaVideo;
 use xt_cf::XtCf;
 
 #[cfg(feature = "terminal")]
@@ -34,9 +33,11 @@ pub(crate) use cga_video::text_terminal::TextScreen;
 #[cfg(all(test, feature = "terminal"))]
 pub(crate) use cga_video::text_terminal::{TextCell, TextCursor};
 
-pub(crate) use cga_video::{PALETTE, palette_color_to_rgb};
+#[cfg(feature = "terminal")]
+pub(crate) use cga_video::palette_color_to_rgb;
 pub(crate) use config::{MachineConfig, MachineModel};
 pub use disk::{DiskGeometry, DiskImageConfig, DiskType, parse_disk_geometry};
+pub(crate) use vga_video::VgaVideo;
 
 mod at_keyboard_controller;
 mod bios;
@@ -206,6 +207,10 @@ impl Machine {
             bios.initialize(machine.memory.ram_mut(), &mut machine.cga_video)?;
         }
 
+        if machine.load_mode == LoadMode::Rom && machine.vga_video.is_some() {
+            machine.memory.add_device(DeviceId::Vga, 0xA0000..0xC0000);
+        }
+
         match boot_mode {
             BootMode::Com { program } => {
                 let data = fs::read(program).context("Failed to read COM file")?;
@@ -287,20 +292,31 @@ impl Machine {
             // so that applications have a default handler to hook into.
             // TODO: Do this properly
             let iret_addr = RealModeAddr::new(0xF000, 0x0100).to_physical_20bit();
-            machine.memory.write_byte(iret_addr, 0xCF)?; // IRET
+            let mut bus = MemoryBus::new(&mut machine.memory, machine.vga_video.as_mut());
+            bus.write_byte(iret_addr, 0xCF)?; // IRET
             // Put that memory address into IVT
-            let buffer = validate_buffer(&mut machine.memory, PhysAddr::from_20bit(9 * 4), 4)?;
+            let buffer = validate_buffer(&mut bus, PhysAddr::from_20bit(9 * 4), 4)?;
             write_buffer(buffer, &[0x00, 0x01, 0x00, 0xF0])?; // Segment:Offset = F000:0100
         }
 
         Ok(machine)
     }
 
+    pub(crate) fn video_dimensions(&self) -> (usize, usize) {
+        if self.load_mode == LoadMode::Rom
+            && let Some(vga_video) = &self.vga_video
+        {
+            vga_video.dimensions()
+        } else {
+            self.cga_video.dimensions()
+        }
+    }
+
     pub(crate) fn render_video(&self, frame: &mut [u8]) {
         if self.load_mode == LoadMode::Rom
             && let Some(vga_video) = &self.vga_video
         {
-            vga_video.render(self.memory.ram(), frame);
+            vga_video.render(frame);
         } else {
             self.cga_video.render(self.memory.ram(), frame);
         }
@@ -328,7 +344,7 @@ impl Machine {
         restart_ip: u16,
     ) -> Result<InterruptResult, MachineError> {
         let a20_enabled = self.a20_enabled();
-        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+        let mut memory = MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
         self.cpu
             .enter_interrupt(&mut memory, interrupt, restart_ip, true)?;
         Ok(InterruptResult::ResumeExecution)
@@ -458,7 +474,8 @@ impl Machine {
             if !self.cpu.defer_interrupt_delivery {
                 let vector = self.pic.acknowledge()?;
                 let a20_enabled = self.a20_enabled();
-                let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+                let mut memory =
+                    MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
                 self.cpu
                     .enter_interrupt(&mut memory, vector, self.cpu.ip, false)?;
             }
@@ -472,19 +489,21 @@ impl Machine {
         {
             self.synthetic_int09_pending = false;
             let a20_enabled = self.a20_enabled();
-            let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+            let mut memory =
+                MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
             self.cpu
                 .enter_interrupt(&mut memory, 0x09, self.cpu.ip, false)?;
         }
 
         let a20_enabled = self.a20_enabled();
-        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+        let mut memory = MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
         let result = self.cpu.step(&mut memory)?;
         let outcome = match result {
             CpuStepResult::Continue => Ok(MachineStepResult::Continue),
             CpuStepResult::Fault { fault, restart_ip } => {
                 let a20_enabled = self.a20_enabled();
-                let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+                let mut memory =
+                    MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
                 self.cpu.enter_fault(&mut memory, fault, restart_ip)?;
                 Ok(MachineStepResult::Continue)
             }
@@ -505,7 +524,8 @@ impl Machine {
                     PortReadDest8::Al => self.cpu.set_reg(Reg8::Al, value),
                     PortReadDest8::Memory(addr) => {
                         let a20_enabled = self.a20_enabled();
-                        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+                        let mut memory =
+                            MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
                         memory.write_byte(addr, value)?
                     }
                 }
@@ -517,7 +537,8 @@ impl Machine {
                     PortReadDest16::Ax => self.cpu.set_reg(Reg16::Ax, value),
                     PortReadDest16::Memory(addr) => {
                         let a20_enabled = self.a20_enabled();
-                        let mut memory = MemoryView::new(&mut self.memory, a20_enabled);
+                        let mut memory =
+                            MemoryView::new(&mut self.memory, a20_enabled, self.vga_video.as_mut());
                         let buffer = validate_buffer(&mut memory, addr, 2)?;
                         write_buffer(buffer, &value.to_le_bytes())?;
                     }
@@ -765,6 +786,7 @@ impl Machine {
             }
         }
 
+        let mut bus = MemoryBus::new(&mut self.memory, self.vga_video.as_mut());
         match operation {
             FloppyOperation::Read => {
                 let mut buffer: Vec<u8> = Vec::with_capacity(count_bytes);
@@ -773,20 +795,13 @@ impl Machine {
                     buffer.extend_from_slice(bytes);
                 }
                 // Write buffer to DMA-requested memory address
-                let validated_buffer = validate_buffer(
-                    &mut self.memory,
-                    PhysAddr::from_20bit(dma_addr),
-                    count_bytes,
-                )?;
+                let validated_buffer =
+                    validate_buffer(&mut bus, PhysAddr::from_20bit(dma_addr), count_bytes)?;
                 write_buffer(validated_buffer, &buffer)?;
             }
             FloppyOperation::Write => {
                 // Read bytes to write
-                let bytes = read_buffer(
-                    &mut self.memory,
-                    PhysAddr::from_20bit(dma_addr),
-                    count_bytes,
-                )?;
+                let bytes = read_buffer(&mut bus, PhysAddr::from_20bit(dma_addr), count_bytes)?;
                 // Now actually perform the writes by sector
                 for (offset, chunk) in offsets.into_iter().zip(bytes.chunks_exact(512)) {
                     floppy_image.bytes[offset..offset + 512].copy_from_slice(chunk);
@@ -842,18 +857,16 @@ impl Machine {
         let segment = 0x1_000; // Segment where we're loading our program
         let segment_size = 0x10_000; // COM segment size (64 KiB)
 
+        let mut bus = MemoryBus::new(&mut self.memory, self.vga_video.as_mut());
+
         // Set up the program segment prefix (PSP) as DOS would
         // INT 20h at 0000h - 0001h
-        self.memory
-            .write_byte(RealModeAddr::new(segment, 0x0000).to_physical_20bit(), 0xCD)?;
-        self.memory
-            .write_byte(RealModeAddr::new(segment, 0x0001).to_physical_20bit(), 0x20)?;
+        bus.write_byte(RealModeAddr::new(segment, 0x0000).to_physical_20bit(), 0xCD)?;
+        bus.write_byte(RealModeAddr::new(segment, 0x0001).to_physical_20bit(), 0x20)?;
 
         // Zero word at FFFEh - FFFh
-        self.memory
-            .write_byte(RealModeAddr::new(segment, 0xFFFE).to_physical_20bit(), 0x00)?;
-        self.memory
-            .write_byte(RealModeAddr::new(segment, 0xFFFF).to_physical_20bit(), 0x00)?;
+        bus.write_byte(RealModeAddr::new(segment, 0xFFFE).to_physical_20bit(), 0x00)?;
+        bus.write_byte(RealModeAddr::new(segment, 0xFFFF).to_physical_20bit(), 0x00)?;
         let reserved_bytes = 2;
 
         // Initialize registers
@@ -873,7 +886,7 @@ impl Machine {
             .into());
         }
         let validated_buffer = validate_buffer(
-            &mut self.memory,
+            &mut bus,
             RealModeAddr::new(segment, prog_offset as u16).to_physical_20bit(),
             bytes.len(),
         )?;
@@ -894,8 +907,8 @@ impl Machine {
             ));
         }
         // Copy first 512 bytes of the boot sector to 0000:7C00h
-        let validated_buffer =
-            validate_buffer(&mut self.memory, PhysAddr::from_20bit(0x7C00), 512)?;
+        let mut bus = MemoryBus::new(&mut self.memory, self.vga_video.as_mut());
+        let validated_buffer = validate_buffer(&mut bus, PhysAddr::from_20bit(0x7C00), 512)?;
         write_buffer(validated_buffer, &bytes[0..512])?;
         self.cpu.cs = SegmentState::from_real_mode_value(0);
         self.cpu.ip = 0x7C00;

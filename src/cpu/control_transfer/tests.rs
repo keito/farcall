@@ -33,7 +33,7 @@ fn fixture(base: u32, limit: u16) -> (Cpu, Vec<u8>) {
     (cpu, memory)
 }
 
-fn check_pointer(cpu: &Cpu, memory: &[u8], level: u8, expected: (u16, u16)) {
+fn check_pointer(cpu: &Cpu, memory: &mut [u8], level: u8, expected: (u16, u16)) {
     let before = CpuSnapshot::new(cpu);
     let pointer = cpu.tss_candidate_stack_pointer(memory, level).unwrap();
     assert_eq!((pointer.segment, pointer.offset), expected, "level={level}");
@@ -44,7 +44,7 @@ fn check_pointer(cpu: &Cpu, memory: &[u8], level: u8, expected: (u16, u16)) {
     );
 }
 
-fn check_invalid_tss(cpu: &Cpu, memory: &[u8], level: u8) {
+fn check_invalid_tss(cpu: &Cpu, memory: &mut [u8], level: u8) {
     let before = CpuSnapshot::new(cpu);
     let result = cpu.tss_candidate_stack_pointer(memory, level);
     assert_eq!(
@@ -65,13 +65,13 @@ fn check_invalid_tss(cpu: &Cpu, memory: &[u8], level: u8) {
 fn tss_stack_pointer_reads_each_level_through_cached_tr_without_changing_state() {
     // The second base makes SP0 cross a physical 64-KiB boundary.
     for base in [TSS_BASE, 0x1FFFD] {
-        let (cpu, memory) = fixture(base, 0x002B);
+        let (cpu, mut memory) = fixture(base, 0x002B);
         for (level, expected) in [
             (0, (0x0070, 0x1234)),
             (1, (0x0081, 0x5678)),
             (2, (0x0092, 0x9ABC)),
         ] {
-            check_pointer(&cpu, &memory, level, expected);
+            check_pointer(&cpu, &mut memory, level, expected);
         }
     }
 }
@@ -83,8 +83,8 @@ fn tss_stack_pointer_accepts_exact_inclusive_limit_for_each_pair() {
         (1, 9, (0x0081, 0x5678)),
         (2, 13, (0x0092, 0x9ABC)),
     ] {
-        let (cpu, memory) = fixture(TSS_BASE, limit);
-        check_pointer(&cpu, &memory, level, expected);
+        let (cpu, mut memory) = fixture(TSS_BASE, limit);
+        check_pointer(&cpu, &mut memory, level, expected);
     }
 }
 
@@ -94,8 +94,8 @@ fn tss_stack_pointer_rejects_every_limit_before_the_pairs_last_byte() {
     // architectural TSS limit check.
     for (level, last_byte) in [(0, 5), (1, 9), (2, 13)] {
         for limit in (0..last_byte).rev() {
-            let (cpu, memory) = fixture(TSS_BASE, limit);
-            check_invalid_tss(&cpu, &memory, level);
+            let (cpu, mut memory) = fixture(TSS_BASE, limit);
+            check_invalid_tss(&cpu, &mut memory, level);
         }
     }
 }
@@ -104,7 +104,7 @@ fn tss_stack_pointer_rejects_every_limit_before_the_pairs_last_byte() {
 fn tss_stack_pointer_checks_tss_limit_before_reading_host_memory() {
     for (level, limit) in [(0, 4), (1, 8), (2, 12)] {
         let (cpu, _) = fixture(TSS_BASE, limit);
-        check_invalid_tss(&cpu, &[], level);
+        check_invalid_tss(&cpu, &mut [], level);
     }
 }
 
@@ -116,7 +116,7 @@ fn tss_stack_pointer_reports_host_error_when_valid_pair_is_not_fully_backed() {
             memory.truncate(TSS_BASE as usize + start + available);
             let before = CpuSnapshot::new(&cpu);
             assert!(matches!(
-                cpu.tss_candidate_stack_pointer(memory.as_slice(), level),
+                cpu.tss_candidate_stack_pointer(memory.as_mut_slice(), level),
                 Err(CpuError::MemoryError(_))
             ));
             assert_eq!(CpuSnapshot::new(&cpu), before);

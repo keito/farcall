@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::{range::Range, sync::Arc};
+
+use crate::machine::VgaVideo;
 
 use super::{Memory, MemoryError, PhysAddr};
 
@@ -7,6 +9,7 @@ const REGION_COUNT: usize = 2048;
 const REGION_SIZE: usize = 8 * 1024;
 
 pub(crate) struct PhysicalMemory {
+    device_ranges: Vec<DeviceMapping>,
     /// Stores the span of the high end of (i.e., ~extended) RAM for quick access
     high_ram_start: usize,
     high_ram_length: usize,
@@ -17,18 +20,27 @@ pub(crate) struct PhysicalMemory {
     roms: Vec<Rom>,
 }
 
+struct DeviceMapping {
+    range: Range<usize>,
+    device: DeviceId,
+}
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+pub(crate) enum DeviceId {
+    Vga,
+}
+
 struct Rom {
     bytes: Arc<[u8]>,
     base_addresses: Vec<PhysAddr>,
 }
 
 /// Stores the type of region of memory
-#[allow(dead_code)]
 #[derive(PartialEq, Eq)]
 enum Region {
     Ram,
     Rom { bytes: Arc<[u8]>, base: usize },
-    Device,
+    Device(DeviceId),
     Mixed,
     Unmapped,
 }
@@ -36,6 +48,7 @@ enum Region {
 impl PhysicalMemory {
     pub(crate) fn new(ram_size: usize) -> Self {
         let mut instance = Self {
+            device_ranges: Vec::new(),
             high_ram_start: 0,
             high_ram_length: 0,
             low_ram_end: 0,
@@ -107,6 +120,26 @@ impl PhysicalMemory {
         self.rebuild_region_map();
     }
 
+    pub(crate) fn add_device(&mut self, device: DeviceId, range: impl Into<Range<usize>>) {
+        self.device_ranges.push(DeviceMapping {
+            range: range.into(),
+            device,
+        });
+        self.rebuild_region_map();
+    }
+
+    pub(crate) fn device_at(&self, address: PhysAddr) -> Option<DeviceId> {
+        let phys_address = address.as_usize();
+        for device_range in &self.device_ranges {
+            let base = device_range.range.start;
+            let limit = device_range.range.end;
+            if base <= phys_address && phys_address < limit {
+                return Some(device_range.device);
+            }
+        }
+        None
+    }
+
     fn rom_byte(&self, address: PhysAddr) -> Option<u8> {
         let phys_address = address.as_usize();
         for rom in &self.roms {
@@ -146,6 +179,25 @@ impl PhysicalMemory {
             }
         }
 
+        for device_range in &self.device_ranges {
+            // Ignore empty device ranges
+            if device_range.range.is_empty() {
+                continue;
+            }
+            let base = device_range.range.start;
+            let limit = device_range.range.end;
+            if base <= start && end <= limit {
+                // Complete intersection
+                if candidate.is_some() {
+                    return Region::Mixed;
+                }
+                candidate = Some(Region::Device(device_range.device));
+            } else if end > base && start < limit {
+                // Partial intersection
+                return Region::Mixed;
+            }
+        }
+
         if let Some(candidate) = candidate {
             candidate
         } else {
@@ -165,29 +217,66 @@ impl PhysicalMemory {
     }
 }
 
-impl Memory for PhysicalMemory {
+pub(crate) struct MemoryBus<'a> {
+    memory: &'a mut PhysicalMemory,
+    vga_video: Option<&'a mut VgaVideo>,
+}
+
+impl<'a> MemoryBus<'a> {
+    pub(crate) fn new(memory: &'a mut PhysicalMemory, vga_video: Option<&'a mut VgaVideo>) -> Self {
+        Self { memory, vga_video }
+    }
+
+    fn read_device(&mut self, device: DeviceId, address: usize) -> u8 {
+        match device {
+            DeviceId::Vga => match self.vga_video.as_deref_mut() {
+                None => 0xFF,
+                Some(vga) => vga.read_memory(address),
+            },
+        }
+    }
+
+    fn write_device(&mut self, device: DeviceId, address: usize, value: u8) {
+        match device {
+            DeviceId::Vga => {
+                if let Some(vga) = self.vga_video.as_deref_mut() {
+                    vga.write_memory(address, value);
+                }
+            }
+        }
+    }
+}
+
+impl<'a> Memory for MemoryBus<'a> {
     #[inline(always)]
-    fn read_byte(&self, address: PhysAddr) -> Result<u8, MemoryError> {
+    fn read_byte(&mut self, address: PhysAddr) -> Result<u8, MemoryError> {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end
-            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        if address_us < self.memory.low_ram_end
+            || address_us.wrapping_sub(self.memory.high_ram_start) < self.memory.high_ram_length
         {
-            return self.ram.read_byte(address);
+            return self.memory.ram.read_byte(address);
         }
 
-        let region = &self.regions[address_us / REGION_SIZE];
+        let region = &self.memory.regions[address_us / REGION_SIZE];
         let byte = match region {
             Region::Ram | Region::Unmapped => None,
             Region::Rom { bytes, base } => address_us
                 .checked_sub(*base)
                 .and_then(|offset| bytes.get(offset))
                 .copied(),
-            Region::Mixed => self.rom_byte(address),
-            Region::Device => unimplemented!(),
+            Region::Mixed => {
+                if let Some(device) = self.memory.device_at(address) {
+                    Some(self.read_device(device, address_us))
+                } else {
+                    self.memory.rom_byte(address)
+                }
+            }
+            Region::Device(device_id) => Some(self.read_device(*device_id, address_us)),
         };
-        byte.map(Ok).unwrap_or_else(|| self.ram.read_byte(address))
+        byte.map(Ok)
+            .unwrap_or_else(|| self.memory.ram.read_byte(address))
     }
 
     #[inline(always)]
@@ -195,26 +284,28 @@ impl Memory for PhysicalMemory {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end
-            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        if address_us < self.memory.low_ram_end
+            || address_us.wrapping_sub(self.memory.high_ram_start) < self.memory.high_ram_length
         {
-            return self.ram.validate_write(address);
+            return self.memory.ram.validate_write(address);
         }
 
-        let region = &self.regions[address_us / REGION_SIZE];
-        let is_rom = match region {
+        let region = &self.memory.regions[address_us / REGION_SIZE];
+        let is_mapped = match region {
             Region::Rom { bytes, base } => address_us
                 .checked_sub(*base)
                 .is_some_and(|offset| offset < bytes.len()),
-            Region::Mixed => self.rom_byte(address).is_some(),
+            Region::Mixed => {
+                self.memory.device_at(address).is_some() || self.memory.rom_byte(address).is_some()
+            }
             Region::Ram | Region::Unmapped => false,
-            Region::Device => unimplemented!(),
+            Region::Device(_) => true,
         };
 
-        if is_rom {
+        if is_mapped {
             Ok(())
         } else {
-            self.ram.validate_write(address)
+            self.memory.ram.validate_write(address)
         }
     }
 
@@ -223,26 +314,36 @@ impl Memory for PhysicalMemory {
         let address_us = address.as_usize();
 
         // Performance shortcut for low part of RAM
-        if address_us < self.low_ram_end
-            || address_us.wrapping_sub(self.high_ram_start) < self.high_ram_length
+        if address_us < self.memory.low_ram_end
+            || address_us.wrapping_sub(self.memory.high_ram_start) < self.memory.high_ram_length
         {
-            return self.ram.write_byte(address, value);
+            return self.memory.ram.write_byte(address, value);
         }
 
-        let region = &self.regions[address_us / REGION_SIZE];
+        let region = &self.memory.regions[address_us / REGION_SIZE];
         let is_rom = match region {
             Region::Rom { bytes, base } => address_us
                 .checked_sub(*base)
                 .is_some_and(|offset| offset < bytes.len()),
-            Region::Mixed => self.rom_byte(address).is_some(),
+            Region::Mixed => {
+                if let Some(device) = self.memory.device_at(address) {
+                    self.write_device(device, address_us, value);
+                    return Ok(());
+                } else {
+                    self.memory.rom_byte(address).is_some()
+                }
+            }
             Region::Ram | Region::Unmapped => false,
-            Region::Device => unimplemented!(),
+            Region::Device(device_id) => {
+                self.write_device(*device_id, address_us, value);
+                return Ok(());
+            }
         };
 
         if is_rom {
             Ok(())
         } else {
-            self.ram.write_byte(address, value)
+            self.memory.ram.write_byte(address, value)
         }
     }
 }

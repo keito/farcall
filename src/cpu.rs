@@ -355,7 +355,7 @@ impl Cpu {
 
     fn read_operand<R: GeneralReg + Copy>(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         operand: &RegisterOrMemoryOperand<R>,
     ) -> Result<R::Value, CpuError> {
         let value = match operand {
@@ -499,7 +499,7 @@ impl Cpu {
         Ok(())
     }
 
-    fn pop_from_stack(&mut self, memory: &(impl Memory + ?Sized)) -> Result<u16, CpuError> {
+    fn pop_from_stack(&mut self, memory: &mut (impl Memory + ?Sized)) -> Result<u16, CpuError> {
         let value = self.read_memory(memory, MemoryAccess::Read, SegmentReg::Ss, self.sp)?;
         self.sp = self.sp.wrapping_add(2);
         Ok(value)
@@ -558,7 +558,7 @@ impl Cpu {
 
     fn read_memory<T: CpuValue>(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         access: MemoryAccess,
         segment: SegmentReg,
         offset: u16,
@@ -602,7 +602,7 @@ impl Cpu {
 
     fn fetch_next_byte_and_advance_ip(
         &mut self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
     ) -> Result<u8, CpuError> {
         // If the instruction fetch previously wrapped, we generate a fault on the 286
         if self.model == CpuModel::I80286 && self.instruction_fetch_wrapped {
@@ -624,7 +624,7 @@ impl Cpu {
 
     fn fetch_next_word_and_advance_ip(
         &mut self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
     ) -> Result<u16, CpuError> {
         // The next byte is the low-order byte (little endian)
         let lob = self.fetch_next_byte_and_advance_ip(memory)?;

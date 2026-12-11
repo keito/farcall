@@ -127,7 +127,7 @@ impl InterruptGateDescriptor {
 impl Cpu {
     pub(crate) fn lookup_descriptor_bytes(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<[u8; 8]>, CpuError> {
         // 0000h..0003h are null (ignore RPL = last 2 bits)
@@ -163,7 +163,7 @@ impl Cpu {
 
     pub(crate) fn lookup_segment_descriptor(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         Ok(self
@@ -177,7 +177,7 @@ impl Cpu {
 
     pub(crate) fn validate_direct_code_segment(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
@@ -211,7 +211,7 @@ impl Cpu {
 
     pub(crate) fn validate_far_jump_target(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
         offset: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -227,7 +227,7 @@ impl Cpu {
 
     pub(crate) fn validate_iret_cs_load(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -261,7 +261,7 @@ impl Cpu {
 
     pub(crate) fn validate_ds_es_load(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         let Some(descriptor) = self.lookup_segment_descriptor(memory, selector)? else {
@@ -292,7 +292,7 @@ impl Cpu {
 
     pub(crate) fn validate_ss_load(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -326,7 +326,7 @@ impl Cpu {
 
     pub(crate) fn validate_ss_load_for_tss(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
         target_level: u8,
     ) -> Result<SegmentDescriptor, CpuError> {
@@ -370,7 +370,7 @@ impl Cpu {
 
     pub(crate) fn validate_ldt_load(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<Option<SegmentDescriptor>, CpuError> {
         if (selector & 0x4) != 0 {
@@ -396,7 +396,7 @@ impl Cpu {
 
     pub(crate) fn validate_tss_return(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         if selector & 0x4 != 0 {
@@ -425,7 +425,7 @@ impl Cpu {
 
     pub(crate) fn validate_tss_load(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         if (selector & 0x4) != 0 {
@@ -514,7 +514,7 @@ impl Cpu {
 
     pub(crate) fn read_idt_descriptor_bytes(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         vector: u8,
     ) -> Result<[u8; 8], CpuError> {
         let offset = vector as u16 * 8;
@@ -533,7 +533,7 @@ impl Cpu {
 
     pub(crate) fn validate_interrupt_gate(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         vector: u8,
         is_software_interrupt: bool,
     ) -> Result<InterruptGateDescriptor, CpuError> {
@@ -563,7 +563,7 @@ impl Cpu {
 
     pub(super) fn validate_gate_code_segment(
         &self,
-        memory: &(impl Memory + ?Sized),
+        memory: &mut (impl Memory + ?Sized),
         selector: u16,
     ) -> Result<SegmentDescriptor, CpuError> {
         let Some(dest_descriptor) = self.lookup_segment_descriptor(memory, selector)? else {

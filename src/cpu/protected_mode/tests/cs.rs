@@ -82,11 +82,11 @@ fn cs_nonconforming_code_requires_equal_dpl_cpl_and_rpl_no_greater_than_cpl() {
     for kind in [0x18, 0x19, 0x1A, 0x1B] {
         for dpl in 0..=3u8 {
             let access = 0x80 | (dpl << 5) | kind;
-            let (mut cpu, memory) = setup(access);
+            let (mut cpu, mut memory) = setup(access);
             for cpl in 0..=3 {
                 cpu.cpl = cpl;
                 for rpl in 0..=3u16 {
-                    let result = cpu.validate_far_jump_target(memory.as_slice(), 0x0008 | rpl, 0);
+                    let result = cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008 | rpl, 0);
                     if dpl == cpl && rpl <= u16::from(cpl) {
                         assert_candidate(result, access);
                     } else {
@@ -103,11 +103,11 @@ fn cs_conforming_code_requires_dpl_no_greater_than_cpl_and_ignores_rpl() {
     for kind in [0x1C, 0x1D, 0x1E, 0x1F] {
         for dpl in 0..=3u8 {
             let access = 0x80 | (dpl << 5) | kind;
-            let (mut cpu, memory) = setup(access);
+            let (mut cpu, mut memory) = setup(access);
             for cpl in 0..=3 {
                 cpu.cpl = cpl;
                 for rpl in 0..=3u16 {
-                    let result = cpu.validate_far_jump_target(memory.as_slice(), 0x0008 | rpl, 0);
+                    let result = cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008 | rpl, 0);
                     if dpl <= cpl {
                         assert_candidate(result, access);
                     } else {
@@ -124,7 +124,7 @@ fn cs_null_selectors_raise_gp_zero_without_descriptor_memory_access() {
     let (mut cpu, _) = setup(0x9A);
     cpu.gdtr.base = 0xFFFFFF;
     for selector in 0..=3 {
-        assert_gp(cpu.validate_far_jump_target(&[][..], selector, 0), 0);
+        assert_gp(cpu.validate_far_jump_target(&mut [][..], selector, 0), 0);
     }
 }
 
@@ -132,11 +132,11 @@ fn cs_null_selectors_raise_gp_zero_without_descriptor_memory_access() {
 fn cs_data_descriptors_raise_gp_with_rpl_cleared_before_presence_check() {
     for present in [0, 0x80] {
         for kind in 0x10..=0x17 {
-            let (mut cpu, memory) = setup(present | 0x60 | kind);
+            let (mut cpu, mut memory) = setup(present | 0x60 | kind);
             cpu.cpl = 3;
             for rpl in 0..=3 {
                 assert_gp(
-                    cpu.validate_far_jump_target(memory.as_slice(), 0x0008 | rpl, 0),
+                    cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008 | rpl, 0),
                     0x0008,
                 );
             }
@@ -147,18 +147,18 @@ fn cs_data_descriptors_raise_gp_with_rpl_cleared_before_presence_check() {
 #[test]
 fn cs_not_present_code_raises_np_with_rpl_cleared_after_privilege_checks() {
     // CPL=DPL=3, and all selector RPLs permitted for nonconforming code.
-    let (mut cpu, memory) = setup(0x7A);
+    let (mut cpu, mut memory) = setup(0x7A);
     cpu.cpl = 3;
     for rpl in 0..=3 {
         assert!(matches!(
-            cpu.validate_far_jump_target(memory.as_slice(), 0x0008 | rpl, 0),
+            cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008 | rpl, 0),
             Err(CpuError::Fault(CpuFault::SegmentNotPresent(0x0008)))
         ));
     }
-    let (mut cpu, memory) = setup(0x1A); // DPL=0 and P=0; CPL=3 must fail privilege first.
+    let (mut cpu, mut memory) = setup(0x1A); // DPL=0 and P=0; CPL=3 must fail privilege first.
     cpu.cpl = 3;
     assert_gp(
-        cpu.validate_far_jump_target(memory.as_slice(), 0x000B, 0),
+        cpu.validate_far_jump_target(memory.as_mut_slice(), 0x000B, 0),
         0x0008,
     );
 }
@@ -169,7 +169,7 @@ fn cs_table_limit_failure_becomes_gp_with_rpl_cleared_before_memory_access() {
     cpu.gdtr.base = 0xFFFFFF;
     cpu.gdtr.limit = 0x000E; // Entry 1 requires bytes 8 through 15 inclusive.
     for selector in 0x0008..=0x000B {
-        assert_gp(cpu.validate_far_jump_target(&[][..], selector, 0), 0x0008);
+        assert_gp(cpu.validate_far_jump_target(&mut [][..], selector, 0), 0x0008);
     }
 }
 
@@ -179,7 +179,7 @@ fn cs_truncated_descriptor_remains_a_host_memory_error() {
         let (cpu, mut memory) = setup(0x9A);
         memory.truncate(0x20008 + available);
         assert!(matches!(
-            cpu.validate_far_jump_target(memory.as_slice(), 0x0008, 0),
+            cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008, 0),
             Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
         ));
     }
@@ -192,7 +192,7 @@ fn cs_destination_offset_accepts_the_inclusive_limit_and_rejects_the_next_byte()
         memory[0x20008..0x2000A].copy_from_slice(&limit.to_le_bytes());
         for offset in [0, limit] {
             let descriptor = cpu
-                .validate_far_jump_target(memory.as_slice(), 0x0008, offset)
+                .validate_far_jump_target(memory.as_mut_slice(), 0x0008, offset)
                 .unwrap_or_else(|error| panic!("limit={limit:04X}, offset={offset:04X}: {error}"));
             assert_eq!(
                 (descriptor.base, descriptor.limit, descriptor.access),
@@ -201,7 +201,7 @@ fn cs_destination_offset_accepts_the_inclusive_limit_and_rejects_the_next_byte()
         }
         if let Some(offset) = limit.checked_add(1) {
             assert_gp(
-                cpu.validate_far_jump_target(memory.as_slice(), 0x0008, offset),
+                cpu.validate_far_jump_target(memory.as_mut_slice(), 0x0008, offset),
                 0,
             );
         }

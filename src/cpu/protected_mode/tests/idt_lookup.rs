@@ -21,7 +21,7 @@ fn fixture(base: u32, limit: u16) -> Cpu {
     cpu
 }
 
-fn check_gp(cpu: &Cpu, memory: &[u8], vector: u8, code: u16) {
+fn check_gp(cpu: &Cpu, memory: &mut [u8], vector: u8, code: u16) {
     let before = CpuSnapshot::new(cpu);
     let result = cpu.read_idt_descriptor_bytes(memory, vector);
     assert_eq!(CpuSnapshot::new(cpu), before);
@@ -48,7 +48,7 @@ fn idt_lookup_reads_relocated_entries_at_exact_inclusive_limits_without_changing
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
         let before = CpuSnapshot::new(&cpu);
         assert_eq!(
-            cpu.read_idt_descriptor_bytes(memory.as_slice(), vector)
+            cpu.read_idt_descriptor_bytes(memory.as_mut_slice(), vector)
                 .unwrap(),
             DESCRIPTOR
         );
@@ -65,7 +65,7 @@ fn idt_lookup_rejects_incomplete_or_outside_entries_with_idt_codes_before_readin
         (13, 0, 0x006A),       // Entry starts completely outside the table.
     ] {
         let cpu = fixture(0x10003, limit);
-        check_gp(&cpu, &[], vector, code);
+        check_gp(&cpu, &mut [], vector, code);
     }
 }
 
@@ -73,9 +73,9 @@ fn idt_lookup_rejects_incomplete_or_outside_entries_with_idt_codes_before_readin
 fn idt_lookup_reports_host_memory_error_when_the_last_valid_entry_byte_is_unbacked() {
     let cpu = fixture(0x10003, 0x6F);
     let before = CpuSnapshot::new(&cpu);
-    let memory = vec![0xCC; 0x10072]; // Entry ends at physical 10072h inclusive.
+    let mut memory = vec![0xCC; 0x10072]; // Entry ends at physical 10072h inclusive.
     assert!(matches!(
-        cpu.read_idt_descriptor_bytes(memory.as_slice(), 13),
+        cpu.read_idt_descriptor_bytes(memory.as_mut_slice(), 13),
         Err(CpuError::MemoryError(_))
     ));
     assert_eq!(CpuSnapshot::new(&cpu), before);

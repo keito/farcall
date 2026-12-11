@@ -82,6 +82,10 @@ impl CgaVideo {
         }
     }
 
+    pub(super) fn dimensions(&self) -> (usize, usize) {
+        (640, 200)
+    }
+
     pub(super) fn write(&mut self, port: u16, value: u8) {
         match port {
             0x3D4 => match value {

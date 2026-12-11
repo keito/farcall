@@ -30,7 +30,7 @@ fn setup(base: u32, limit: u16) -> Cpu {
     cpu
 }
 
-fn check_lookup(cpu: &Cpu, memory: &[u8], selector: u16, expected: (u32, u16, u8)) {
+fn check_lookup(cpu: &Cpu, memory: &mut [u8], selector: u16, expected: (u32, u16, u8)) {
     let descriptor = cpu
         .lookup_segment_descriptor(memory, selector)
         .unwrap_or_else(|error| panic!("selector={selector:04X}: {error}"))
@@ -51,7 +51,7 @@ fn gdt_lookup_all_null_selectors_return_none_without_table_or_memory_access() {
             // A null selector must not attempt this out-of-bounds memory read.
             let cpu = setup(0xFFFFFF, limit);
             assert!(matches!(
-                cpu.lookup_segment_descriptor(&[][..], selector),
+                cpu.lookup_segment_descriptor(&mut [][..], selector),
                 Ok(None)
             ));
         }
@@ -71,7 +71,7 @@ fn gdt_lookup_uses_relocated_physical_base_including_unaligned_and_high_addresse
         let address = base as usize + 8;
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
 
-        check_lookup(&cpu, &memory, 0x0008, (0xABCDEF, 0x1234, 0x92));
+        check_lookup(&cpu, &mut memory, 0x0008, (0xABCDEF, 0x1234, 0x92));
     }
 }
 
@@ -88,7 +88,7 @@ fn gdt_lookup_rpl_does_not_change_the_selected_entry_including_highest_index() {
         let address = 0x20000 + usize::from(offset);
         memory[address..address + 8].copy_from_slice(&DESCRIPTOR);
         for rpl in 0..=3 {
-            check_lookup(&cpu, &memory, offset | rpl, (0xABCDEF, 0x1234, 0x92));
+            check_lookup(&cpu, &mut memory, offset | rpl, (0xABCDEF, 0x1234, 0x92));
         }
     }
 }
@@ -103,10 +103,10 @@ fn gdt_lookup_inclusive_limit_requires_all_eight_descriptor_bytes() {
         for rpl in 0..=3 {
             let selector = offset | rpl;
             let cpu = setup(0x20000, last_byte);
-            check_lookup(&cpu, &memory, selector, (0xABCDEF, 0x1234, 0x92));
+            check_lookup(&cpu, &mut memory, selector, (0xABCDEF, 0x1234, 0x92));
             for missing in 1..=8 {
                 let cpu = setup(0x20000, last_byte - missing);
-                match cpu.lookup_segment_descriptor(memory.as_slice(), selector) {
+                match cpu.lookup_segment_descriptor(memory.as_mut_slice(), selector) {
                     Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
                         assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
                     }
@@ -128,7 +128,7 @@ fn gdt_lookup_table_limit_error_precedes_physical_address_and_host_memory_checks
         (0xFFFB, 0xFFFE),
     ] {
         let cpu = setup(0xFFFFFF, limit);
-        match cpu.lookup_segment_descriptor(&[][..], selector) {
+        match cpu.lookup_segment_descriptor(&mut [][..], selector) {
             Err(CpuError::Fault(CpuFault::GeneralProtection(error_code))) => {
                 assert_eq!(error_code, selector & 0xFFFC, "clear RPL in the error code")
             }
@@ -149,7 +149,7 @@ fn gdt_lookup_truncated_valid_entry_returns_host_memory_error() {
         memory[0x20008..].copy_from_slice(&DESCRIPTOR[..available]);
         assert!(
             matches!(
-                cpu.lookup_segment_descriptor(memory.as_slice(), 0x000B),
+                cpu.lookup_segment_descriptor(memory.as_mut_slice(), 0x000B),
                 Err(CpuError::MemoryError(MemoryError::OutOfBoundsAccess(_)))
             ),
             "available={available}: require a complete eight-byte source"
@@ -163,7 +163,7 @@ fn gdt_lookup_exactly_eight_backed_bytes_suffice_without_reading_the_target_segm
     let mut memory = vec![0xCC; 0x20011];
     memory[0x20009..0x20011].copy_from_slice(&[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x9A, 0, 0]);
     // The descriptor is backed; its described segment at FFFFFFh is not.
-    check_lookup(&cpu, &memory, 0x0008, (0xFFFFFF, 0xFFFF, 0x9A));
+    check_lookup(&cpu, &mut memory, 0x0008, (0xFFFFFF, 0xFFFF, 0x9A));
 }
 
 #[test]
@@ -184,14 +184,14 @@ fn gdt_lookup_after_lgdt_uses_the_new_base_and_limit() {
         (cpu.gdtr.base, cpu.gdtr.limit, cpu.ip),
         (0x23457, 0x000F, 0x0105)
     );
-    check_lookup(&cpu, &memory, 0x000B, (0xABCDEF, 0x1234, 0x92));
+    check_lookup(&cpu, &mut memory, 0x000B, (0xABCDEF, 0x1234, 0x92));
     assert_eq!((cpu.msw, cpu.flags), (old_msw, old_flags));
     assert_eq!(
         (cpu.segment_reg(SegmentReg::Cs), cpu.ip, cpu.sp),
         (0x1000, 0x0105, 0x0800)
     );
     assert!(matches!(
-        cpu.lookup_segment_descriptor(memory.as_slice(), 0x0010),
+        cpu.lookup_segment_descriptor(memory.as_mut_slice(), 0x0010),
         Err(CpuError::Fault(CpuFault::GeneralProtection(0x0010)))
     ));
 }

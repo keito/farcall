@@ -1,6 +1,6 @@
 use crate::memory::{read_buffer, validate_buffer, write_buffer};
 
-use super::{Memory, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr};
+use super::{Memory, MemoryBus, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr};
 
 #[test]
 fn mixed_region_reads_preserve_rom_priority_and_ram_gaps() {
@@ -15,10 +15,12 @@ fn mixed_region_reads_preserve_rom_priority_and_ram_gaps() {
         vec![PhysAddr::from_24bit(0x1002)],
     );
 
+    let mut bus = MemoryBus::new(&mut memory, None);
+
     // The first ROM wins where the images overlap. The second image extends
     // beyond it, and RAM remains readable on both sides in the same block.
     assert_eq!(
-        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 8).unwrap(),
+        read_buffer(&mut bus, PhysAddr::from_24bit(0x0FFF), 8).unwrap(),
         [0xCC, 0x11, 0x22, 0x33, 0x44, 0xA3, 0xA4, 0xCC]
     );
 }
@@ -36,50 +38,53 @@ fn rom_aliases_use_relative_offsets_and_ignore_writes() {
         bases.into_iter().map(PhysAddr::from_24bit).collect(),
     );
 
+    let mut bus = MemoryBus::new(&mut memory, None);
+
     // The low alias overrides RAM; the high alias works beyond installed RAM.
     for base in bases {
         let address = PhysAddr::from_24bit(base);
         assert_eq!(
-            read_buffer(&memory, address, bytes.len()).unwrap(),
+            read_buffer(&mut bus, address, bytes.len()).unwrap(),
             bytes,
             "ROM alias at {base:06X}"
         );
-        memory.write_byte(address, 0x99).unwrap();
-        let destination = validate_buffer(&mut memory, address, bytes.len()).unwrap();
+        bus.write_byte(address, 0x99).unwrap();
+        let destination = validate_buffer(&mut bus, address, bytes.len()).unwrap();
         write_buffer(destination, &[0x55, 0x66, 0x77, 0x88]).unwrap();
     }
     for base in bases {
         assert_eq!(
-            read_buffer(&memory, PhysAddr::from_24bit(base), bytes.len()).unwrap(),
+            read_buffer(&mut bus, PhysAddr::from_24bit(base), bytes.len()).unwrap(),
             bytes,
             "writes through either alias must leave the shared ROM image unchanged"
         );
     }
     assert_eq!(
-        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
+        read_buffer(&mut bus, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
         [0xCC, 0x11, 0x22, 0x33, 0x44, 0xCC]
     );
     for address in [0xFEFFFF, 0xFF0004] {
         assert!(matches!(
-            memory.read_byte(PhysAddr::from_24bit(address)),
+            bus.read_byte(PhysAddr::from_24bit(address)),
             Err(MemoryError::OutOfBoundsAccess(_))
         ));
         assert!(matches!(
-            memory.validate_write(PhysAddr::from_24bit(address)),
+            bus.validate_write(PhysAddr::from_24bit(address)),
             Err(MemoryError::OutOfBoundsAccess(_))
         ));
         assert!(matches!(
-            memory.write_byte(PhysAddr::from_24bit(address), 0x99),
+            bus.write_byte(PhysAddr::from_24bit(address), 0x99),
             Err(MemoryError::OutOfBoundsAccess(_))
         ));
     }
     assert!(memory.ram().iter().all(|&byte| byte == 0xCC));
 
     // A single buffer may contain writable RAM on both sides of the ROM.
-    let destination = validate_buffer(&mut memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap();
+    let mut bus = MemoryBus::new(&mut memory, None);
+    let destination = validate_buffer(&mut bus, PhysAddr::from_24bit(0x0FFF), 6).unwrap();
     write_buffer(destination, &[0xA5; 6]).unwrap();
     assert_eq!(
-        read_buffer(&memory, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
+        read_buffer(&mut bus, PhysAddr::from_24bit(0x0FFF), 6).unwrap(),
         [0xA5, 0x11, 0x22, 0x33, 0x44, 0xA5]
     );
     let mut expected_ram = vec![0xCC; 0x4000];
@@ -97,10 +102,11 @@ fn installing_rom_inside_cached_ram_updates_reads_and_ignores_writes() {
     // The first ROM leaves this address inside the cached high-RAM range.
     let address = PhysAddr::from_24bit(0x3000);
     let ram_bytes = [0x55, 0x66, 0x77, 0x88];
-    let destination = validate_buffer(&mut memory, address, ram_bytes.len()).unwrap();
+    let mut bus = MemoryBus::new(&mut memory, None);
+    let destination = validate_buffer(&mut bus, address, ram_bytes.len()).unwrap();
     write_buffer(destination, &ram_bytes).unwrap();
     assert_eq!(
-        read_buffer(&memory, address, ram_bytes.len()).unwrap(),
+        read_buffer(&mut bus, address, ram_bytes.len()).unwrap(),
         ram_bytes
     );
     let expected_ram = memory.ram().to_vec();
@@ -108,15 +114,16 @@ fn installing_rom_inside_cached_ram_updates_reads_and_ignores_writes() {
     // Installing ROM must exclude its region from the previously cached range.
     let rom_bytes = [0xA1, 0xA2, 0xA3, 0xA4];
     memory.install_rom(rom_bytes.to_vec(), vec![address]);
+    let mut bus = MemoryBus::new(&mut memory, None);
     assert_eq!(
-        read_buffer(&memory, address, rom_bytes.len()).unwrap(),
+        read_buffer(&mut bus, address, rom_bytes.len()).unwrap(),
         rom_bytes
     );
 
-    let destination = validate_buffer(&mut memory, address, rom_bytes.len()).unwrap();
+    let destination = validate_buffer(&mut bus, address, rom_bytes.len()).unwrap();
     write_buffer(destination, &[0x99; 4]).unwrap();
     assert_eq!(
-        read_buffer(&memory, address, rom_bytes.len()).unwrap(),
+        read_buffer(&mut bus, address, rom_bytes.len()).unwrap(),
         rom_bytes
     );
     assert_eq!(memory.ram(), expected_ram);
@@ -169,7 +176,7 @@ fn read_buffer_wraps_at_the_20_bit_boundary() {
         (0x0010, 2, &[0x33, 0x44][..]), // Starting address itself wraps.
     ] {
         let bytes = read_buffer(
-            memory.as_slice(),
+            memory.as_mut_slice(),
             RealModeAddr::new(0xFFFF, offset).to_physical_20bit(),
             length,
         )
@@ -230,9 +237,9 @@ fn buffers_preserve_physical_wrapping_and_apply_a20_per_byte() {
         for (position, value) in positions.into_iter().zip([0x55, 0x66, 0x77, 0x88]) {
             expected[position] = value;
         }
-        let mut view = MemoryView::new(&mut memory, a20_enabled);
+        let mut view = MemoryView::new(&mut memory, a20_enabled, None);
         assert_eq!(
-            read_buffer(&view, address, 4).unwrap(),
+            read_buffer(&mut view, address, 4).unwrap(),
             [0x11, 0x22, 0x33, 0x44],
             "A20 enabled={a20_enabled}, address={address:X}"
         );
@@ -257,7 +264,7 @@ fn buffer_write_validation_uses_a20_mapping_before_checking_ram_bounds() {
     for a20_enabled in [false, true] {
         let mut memory = PhysicalMemory::new(0x100000);
         memory.ram_mut().fill(0xCC);
-        let mut view = MemoryView::new(&mut memory, a20_enabled);
+        let mut view = MemoryView::new(&mut memory, a20_enabled, None);
         let address = PhysAddr::from_24bit(0xFFFFF);
         if a20_enabled {
             assert!(matches!(
@@ -279,7 +286,7 @@ fn buffer_write_validation_uses_a20_mapping_before_checking_ram_bounds() {
 
 #[test]
 fn read_buffer_with_zero_length_does_not_access_memory() {
-    for memory in [&[][..], &[0xAA][..]] {
+    for memory in [&mut [][..], &mut [0xAA][..]] {
         for address in [RealModeAddr::new(0, 0), RealModeAddr::new(0xFFFF, 0x000F)] {
             assert!(
                 read_buffer(memory, address.to_physical_20bit(), 0)
@@ -293,11 +300,11 @@ fn read_buffer_with_zero_length_does_not_access_memory() {
 #[test]
 fn read_buffer_returns_a_bounds_error_instead_of_wrapping_at_the_slice_end() {
     for (memory, segment, offset, length) in [
-        (&[][..], 0, 0, 1),
-        (&[0xAA, 0xBB][..], 0, 2, 1), // First byte is already outside memory.
-        (&[0xAA, 0xBB][..], 0, 1, 2), // Failure after reading one valid byte.
-        (&[0xAA, 0xBB][..], 0, 0, 3),
-        (&[0xAA, 0xBB][..], 0x1000, 0, 1), // Offset fits, physical address doesn't.
+        (&mut [][..], 0, 0, 1),
+        (&mut [0xAA, 0xBB][..], 0, 2, 1), // First byte is already outside memory.
+        (&mut [0xAA, 0xBB][..], 0, 1, 2), // Failure after reading one valid byte.
+        (&mut [0xAA, 0xBB][..], 0, 0, 3),
+        (&mut [0xAA, 0xBB][..], 0x1000, 0, 1), // Offset fits, physical address doesn't.
     ] {
         let result = read_buffer(
             memory,

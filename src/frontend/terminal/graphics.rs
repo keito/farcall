@@ -3,7 +3,7 @@ use std::io::Write;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rustix::termios::Winsize;
 
-use crate::machine::{Machine, PALETTE};
+use crate::machine::Machine;
 
 #[cfg(test)]
 mod tests;
@@ -12,17 +12,21 @@ const MAX_DISPLAY_WIDTH: usize = 1280;
 const PADDING: usize = 8;
 
 pub(crate) struct Renderer {
-    current_frame: [u8; 640 * 200],
-    previous_frame: [u8; 640 * 200],
+    current_frame: Vec<u8>,
+    previous_frame: Vec<u8>,
+    previous_palette: Option<[[u8; 3]; 256]>,
     previous_size: (usize, usize),
+    last_rendered_dims: (usize, usize),
 }
 
 impl Renderer {
     pub(crate) fn new() -> Self {
         Self {
-            current_frame: [0u8; 640 * 200],
-            previous_frame: [0u8; 640 * 200],
+            current_frame: Vec::new(),
+            previous_frame: Vec::new(),
+            previous_palette: None,
             previous_size: (0, 0),
+            last_rendered_dims: (0, 0),
         }
     }
 
@@ -32,12 +36,19 @@ impl Renderer {
         winsize: Winsize,
         stdout: &mut impl Write,
     ) -> anyhow::Result<()> {
+        let (width, height) = machine.video_dimensions();
+        self.current_frame.resize(width * height, 0);
+
         machine.render_video(&mut self.current_frame);
         let (display_width, display_height) = calc_display_size(winsize);
+
+        let palette = machine.video_palette();
 
         // Skip output if frame and size are unchanged
         if self.current_frame == self.previous_frame
             && self.previous_size == (display_width, display_height)
+            && self.last_rendered_dims == (width, height)
+            && self.previous_palette.as_ref() == Some(&palette)
         {
             return Ok(());
         }
@@ -46,7 +57,14 @@ impl Renderer {
             anyhow::bail!("Terminal is too small");
         }
 
-        let data = encode_image(&self.current_frame, 640, 200, display_width, display_height)?;
+        let data = encode_image(
+            &self.current_frame,
+            width,
+            height,
+            display_width,
+            display_height,
+            &palette,
+        )?;
         stdout.write_all(b"\x1b[?2026h")?; // Begin synchronized update
         for line in data {
             stdout.write_all(&line.as_bytes())?;
@@ -56,6 +74,8 @@ impl Renderer {
 
         std::mem::swap(&mut self.current_frame, &mut self.previous_frame);
         self.previous_size = (display_width, display_height);
+        self.last_rendered_dims = (width, height);
+        self.previous_palette = Some(palette);
 
         Ok(())
     }
@@ -68,10 +88,12 @@ fn encode_image(
     height: usize,
     display_width: usize,
     display_height: usize,
+    palette: &[[u8; 3]; 256],
 ) -> anyhow::Result<Vec<String>> {
+    let eight_bit = pixels.iter().any(|&index| index > 15);
     let out_w = display_width + PADDING * 2;
     let out_h = display_height + PADDING * 2;
-    let row_bytes = out_w.div_ceil(2);
+    let row_bytes = if eight_bit { out_w } else { out_w.div_ceil(2) };
     let mut out_pixels = vec![0; row_bytes * out_h];
 
     // Optimization: precompute lookup
@@ -89,19 +111,26 @@ fn encode_image(
             out_pixels.copy_within((start - row_bytes)..start, start);
         } else {
             // Copy the row
-            let content_start = start + PADDING / 2;
+            let content_start = start + if eight_bit { PADDING } else { PADDING / 2 };
             let source_row = &pixels[source_y * width..(source_y + 1) * width];
-            for (out, pair) in out_pixels[content_start..content_start + display_width / 2]
-                .iter_mut()
-                .zip(xmap.chunks_exact(2))
-            {
-                *out = (source_row[pair[0]] << 4) | source_row[pair[1]];
-            }
 
-            // Handle the one remaining pixel for odd display widths
-            if display_width % 2 != 0 {
-                out_pixels[content_start + display_width / 2] =
-                    source_row[xmap[display_width - 1]] << 4;
+            if eight_bit {
+                for (x, &source_x) in xmap.iter().enumerate() {
+                    out_pixels[content_start + x] = source_row[source_x];
+                }
+            } else {
+                for (out, pair) in out_pixels[content_start..content_start + display_width / 2]
+                    .iter_mut()
+                    .zip(xmap.chunks_exact(2))
+                {
+                    *out = (source_row[pair[0]] << 4) | source_row[pair[1]];
+                }
+
+                // Handle the one remaining pixel for odd display widths
+                if display_width % 2 != 0 {
+                    out_pixels[content_start + display_width / 2] =
+                        source_row[xmap[display_width - 1]] << 4;
+                }
             }
 
             prev_source_y = Some(source_y);
@@ -112,8 +141,16 @@ fn encode_image(
 
     let mut encoder = png::Encoder::new(&mut png_bytes, out_w as u32, out_h as u32);
     encoder.set_color(png::ColorType::Indexed);
-    encoder.set_palette(PALETTE.as_flattened());
-    encoder.set_depth(png::BitDepth::Four);
+    encoder.set_palette(if eight_bit {
+        palette.as_flattened()
+    } else {
+        palette[..16].as_flattened()
+    });
+    encoder.set_depth(if eight_bit {
+        png::BitDepth::Eight
+    } else {
+        png::BitDepth::Four
+    });
     encoder.set_compression(png::Compression::Fast);
 
     let mut writer = encoder.write_header()?;

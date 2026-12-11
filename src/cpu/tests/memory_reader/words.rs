@@ -34,7 +34,7 @@ fn word_reads_use_each_cached_base_and_decode_both_bytes_little_endian() {
                 memory[address..address + 2].copy_from_slice(&bytes);
 
                 assert_eq!(
-                    cpu.read_memory::<u16>(memory.as_slice(), MemoryAccess::Read, segment, offset)
+                    cpu.read_memory::<u16>(memory.as_mut_slice(), MemoryAccess::Read, segment, offset)
                         .unwrap(),
                     expected,
                     "cached base={base:06X}, offset={offset:04X}, bytes={bytes:02X?}"
@@ -65,7 +65,7 @@ fn i8088_word_reads_wrap_segment_offsets_and_the_physical_bus_independently() {
 
         assert_eq!(
             cpu.read_memory::<u16>(
-                memory.as_slice(),
+                memory.as_mut_slice(),
                 MemoryAccess::Read,
                 SegmentReg::Ds,
                 offset
@@ -79,7 +79,7 @@ fn i8088_word_reads_wrap_segment_offsets_and_the_physical_bus_independently() {
 
 #[test]
 fn i286_expand_up_word_reads_require_both_bytes_within_the_inclusive_limit() {
-    let memory = vec![0xA5; 0x20000];
+    let mut memory = vec![0xA5; 0x20000];
     for (segment, access) in [
         (SegmentReg::Ds, 0x90), // Read-only data permits reads.
         (SegmentReg::Ss, 0x92),
@@ -100,7 +100,7 @@ fn i286_expand_up_word_reads_require_both_bytes_within_the_inclusive_limit() {
             let mut cpu = Cpu::new(CpuModel::I80286, 0);
             install(&mut cpu, segment, 0x10000, limit, access);
             let result =
-                cpu.read_memory::<u16>(memory.as_slice(), MemoryAccess::Read, segment, offset);
+                cpu.read_memory::<u16>(memory.as_mut_slice(), MemoryAccess::Read, segment, offset);
 
             if allowed {
                 assert_eq!(
@@ -117,7 +117,7 @@ fn i286_expand_up_word_reads_require_both_bytes_within_the_inclusive_limit() {
 
 #[test]
 fn i286_expand_down_word_reads_stay_above_the_limit_and_below_10000() {
-    let memory = vec![0xA5; 0x20000];
+    let mut memory = vec![0xA5; 0x20000];
     for (segment, access) in [
         (SegmentReg::Ds, 0x94),
         (SegmentReg::Es, 0x95),
@@ -143,7 +143,7 @@ fn i286_expand_down_word_reads_stay_above_the_limit_and_below_10000() {
             let mut cpu = Cpu::new(CpuModel::I80286, 0);
             install(&mut cpu, segment, 0x10000, limit, access);
             let result =
-                cpu.read_memory::<u16>(memory.as_slice(), MemoryAccess::Read, segment, offset);
+                cpu.read_memory::<u16>(memory.as_mut_slice(), MemoryAccess::Read, segment, offset);
 
             if allowed {
                 assert_eq!(
@@ -174,7 +174,7 @@ fn i286_word_reads_validate_the_entire_operand_before_touching_backing_memory() 
         // Empty RAM distinguishes a segment fault from a backing-memory error,
         // even when the first byte's offset is inside the segment.
         assert_access_fault(cpu.read_memory::<u16>(
-            &[][..],
+            &mut [][..],
             MemoryAccess::Read,
             SegmentReg::Ds,
             offset,
@@ -185,7 +185,7 @@ fn i286_word_reads_validate_the_entire_operand_before_touching_backing_memory() 
         cpu.ds = SegmentState::from_null_segment(selector);
         cpu.es = SegmentState::from_null_segment(selector);
         for segment in [SegmentReg::Ds, SegmentReg::Es] {
-            assert_access_fault(cpu.read_memory::<u16>(&[][..], MemoryAccess::Read, segment, 0));
+            assert_access_fault(cpu.read_memory::<u16>(&mut [][..], MemoryAccess::Read, segment, 0));
         }
     }
 }
@@ -200,7 +200,7 @@ fn word_reads_require_two_backing_bytes_but_do_not_read_a_third() {
         for available in [0x20, 0x21] {
             assert!(matches!(
                 cpu.read_memory::<u16>(
-                    &memory[..available],
+                    &mut memory[..available],
                     MemoryAccess::Read,
                     SegmentReg::Ds,
                     0x10
@@ -210,7 +210,7 @@ fn word_reads_require_two_backing_bytes_but_do_not_read_a_third() {
         }
 
         assert_eq!(
-            cpu.read_memory::<u16>(memory.as_slice(), MemoryAccess::Read, SegmentReg::Ds, 0x10)
+            cpu.read_memory::<u16>(memory.as_mut_slice(), MemoryAccess::Read, SegmentReg::Ds, 0x10)
                 .unwrap(),
             0x1234,
             "the high byte is the last available byte in RAM"

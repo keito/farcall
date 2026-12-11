@@ -28,14 +28,13 @@ pub struct App<'a> {
     modifier_state: ModifierState,
     next_frame: Instant,
     pixels: Option<Pixels<'static>>,
-    indexed_frame: Box<[u8]>,
+    indexed_frame: Vec<u8>,
     window: Option<Arc<Window>>,
     pacing_start: Instant,
     starting_cycles: u64,
 }
 
 const WIDTH: u32 = 640;
-const HEIGHT: u32 = 200;
 const CORRECTED_HEIGHT: u32 = 480;
 const WINDOW_TITLE: &str = "Farcall";
 
@@ -66,7 +65,8 @@ impl ApplicationHandler for App<'_> {
             );
             let size = window.inner_size();
             let surface = SurfaceTexture::new(size.width, size.height, window.clone());
-            let pixels = Pixels::new(WIDTH, HEIGHT, surface)?;
+            let dimensions = self.machine.video_dimensions();
+            let pixels = Pixels::new(dimensions.0 as u32, dimensions.1 as u32, surface)?;
             self.cga_renderer = Some(CgaRenderer::new(&pixels));
             Ok((window, pixels))
         })();
@@ -139,6 +139,20 @@ impl ApplicationHandler for App<'_> {
                 }
                 window.pre_present_notify();
                 let pixels = self.pixels.as_mut().unwrap();
+
+                // Check and resize dimensions, if they have changed
+                let dimensions = self.machine.video_dimensions();
+                let width = dimensions.0 as u32;
+                let height = dimensions.1 as u32;
+                self.indexed_frame.resize((width * height) as usize, 0);
+                let texture_size = pixels.texture().size();
+                if (texture_size.width, texture_size.height) != (width, height) {
+                    if let Err(e) = pixels.resize_buffer(width, height) {
+                        self.fail(event_loop, e.into());
+                        return;
+                    }
+                    self.cga_renderer = Some(CgaRenderer::new(pixels));
+                }
 
                 // Render temporarily into memory and convert indexed colors to RGBA
                 self.machine.render_video(&mut self.indexed_frame);
@@ -232,7 +246,7 @@ pub(crate) fn run(machine: &mut Machine) -> anyhow::Result<u8> {
             alt: false,
         },
         cga_renderer: None,
-        indexed_frame: vec![0; 640 * 200].into_boxed_slice(),
+        indexed_frame: Vec::new(),
         pacing_start: Instant::now(),
         starting_cycles: 0,
     };
