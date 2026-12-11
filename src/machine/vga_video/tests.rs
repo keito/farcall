@@ -31,6 +31,22 @@ fn mode_12h_cpu_write_renders_the_bottom_right_pixel() {
         vga.write(0x3D5, value);
     }
 
+    // Enable all display color planes and map pixel color 5 to DAC entry 5.
+    vga.read(0x3DA); // Reset the Attribute Controller to expect an index.
+    for (index, value) in [(0x12, 0x0F), (0x05, 0x05)] {
+        vga.write(0x3C0, index);
+        vga.write(0x3C0, value);
+    }
+    vga.write(0x3C0, 0x20); // Select normal palette operation.
+
+    // Program magenta at entry 5 and green at entry 1, using six-bit components.
+    for (index, rgb) in [(5, [63, 0, 63]), (1, [0, 63, 0])] {
+        vga.write(0x3C8, index);
+        for component in rgb {
+            vga.write(0x3C9, component);
+        }
+    }
+
     // The last visible byte is at A0000h + 479 * 80 + 79.
     // Its least significant bit is pixel (639, 479).
     vga.write_memory(0xA95FF, 0x01);
@@ -46,4 +62,21 @@ fn mode_12h_cpu_write_renders_the_bottom_right_pixel() {
         frame[..last_pixel].iter().all(|&pixel| pixel == 0),
         "only the bottom-right pixel should be colored"
     );
+
+    assert_eq!(vga.read(0x3C6), 0xFF);
+    assert_eq!(vga.palette_color_to_rgb(frame[last_pixel]), [255, 0, 255]);
+
+    // Masking changes the displayed color, while preserving the pixel index
+    // and the programmed DAC entries for when the mask is restored.
+    for (mask, expected_rgb) in [(0x01, [0, 255, 0]), (0xFF, [255, 0, 255])] {
+        vga.write(0x3C6, mask);
+        assert_eq!(vga.read(0x3C6), mask);
+        vga.render(&mut frame);
+        assert_eq!(frame[last_pixel], 5);
+        assert_eq!(
+            vga.palette_color_to_rgb(frame[last_pixel]),
+            expected_rgb,
+            "PEL mask {mask:02X}"
+        );
+    }
 }

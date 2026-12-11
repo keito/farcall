@@ -18,7 +18,9 @@ pub(crate) struct VgaVideo {
     crtc_registers: [u8; 25],
     dac_palette: [[u8; 3]; 256],
     dac_component_pos: u8,
+    dac_mask: u8,
     dac_pending_triplet: [u8; 3],
+    dac_read_index: u8,
     dac_write_index: u8,
     graphics_index: u8,
     graphics_registers: [u8; 9],
@@ -44,9 +46,11 @@ impl VgaVideo {
             attribute_controller_state: AttributeControllerState::ExpectIndex,
             crtc_index: 0,
             crtc_registers: [0; 25],
+            dac_mask: 0xFF,
             dac_palette: [[0; 3]; 256],
             dac_component_pos: 0,
             dac_pending_triplet: [0; 3],
+            dac_read_index: 0,
             dac_write_index: 0,
             graphics_index: 0,
             graphics_registers: [0; 9],
@@ -86,6 +90,18 @@ impl VgaVideo {
                 .get(self.selected_sequence_register as usize)
                 .copied()
                 .unwrap_or(0xFF),
+            0x3C6 => self.dac_mask,
+            0x3C8 => self.dac_write_index,
+            0x3C9 => {
+                let component =
+                    self.dac_palette[self.dac_read_index as usize][self.dac_component_pos as usize];
+                self.dac_component_pos += 1;
+                if self.dac_component_pos == 3 {
+                    self.dac_component_pos = 0;
+                    self.dac_read_index = self.dac_read_index.wrapping_add(1);
+                }
+                component
+            }
             0x3CC => self.misc_output,
             0x3CE => self.graphics_index,
             0x3CF => {
@@ -152,6 +168,11 @@ impl VgaVideo {
                     *register = value;
                 }
             }
+            0x3C6 => self.dac_mask = value,
+            0x3C7 => {
+                self.dac_read_index = value;
+                self.dac_component_pos = 0;
+            }
             0x3C8 => {
                 // Select the palette entry and restart at red
                 self.dac_write_index = value;
@@ -216,6 +237,7 @@ impl VgaVideo {
         } else {
             self.attribute_dac_index(index)
         };
+        let dac_index = dac_index & self.dac_mask;
 
         let colors = self.dac_palette[dac_index as usize];
         let expand = |component| (component << 2) | (component >> 4);
