@@ -572,6 +572,14 @@ impl Cpu {
                 self.print_instruction(&format_args!("call far {:04X}h:{:04X}h", segment, offset));
                 self.call_far(memory, FarPointer { segment, offset })?;
             }
+            0x9B => {
+                // WAIT
+                self.print_instruction(&format_args!("wait"));
+                // We don't have a math coprocessor
+                if self.model == CpuModel::I80286 && self.msw & 0x000A == 0x000A {
+                    return Err(CpuFault::ProcessorExtensionNotPresent.into());
+                }
+            }
             0x9C => {
                 // PUSHF
                 self.print_instruction(&format_args!("pushf"));

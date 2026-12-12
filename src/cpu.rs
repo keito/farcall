@@ -91,6 +91,8 @@ pub(crate) enum CpuFault {
     InvalidTSS(u16),
     #[error("Segmented access fault (error code: {0:#06X})")]
     GeneralProtection(u16),
+    #[error("Processor extension not present")]
+    ProcessorExtensionNotPresent,
     #[error("Segment not present (error code: {0:#06X})")]
     SegmentNotPresent(u16),
     #[error("Stack Segment Fault (error code: {0:#06X})")]
@@ -105,6 +107,7 @@ impl CpuFault {
             Self::DivideError => 0,
             Self::BoundRangeExceeded => 5,
             Self::UndefinedOpcode => 6,
+            Self::ProcessorExtensionNotPresent => 7,
             Self::InvalidTSS(_) => 10,
             Self::SegmentNotPresent(_) => 11,
             Self::StackSegment(_) => 12,
