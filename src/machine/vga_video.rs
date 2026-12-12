@@ -19,6 +19,7 @@ pub(crate) struct VgaVideo {
     dac_palette: [[u8; 3]; 256],
     dac_component_pos: u8,
     dac_mask: u8,
+    dac_mode: DacMode,
     dac_pending_triplet: [u8; 3],
     dac_read_index: u8,
     dac_write_index: u8,
@@ -38,6 +39,11 @@ enum AttributeControllerState {
     ExpectValue,
 }
 
+enum DacMode {
+    Read,
+    Write,
+}
+
 impl VgaVideo {
     pub(super) fn new() -> Self {
         Self {
@@ -49,6 +55,7 @@ impl VgaVideo {
             dac_mask: 0xFF,
             dac_palette: [[0; 3]; 256],
             dac_component_pos: 0,
+            dac_mode: DacMode::Write,
             dac_pending_triplet: [0; 3],
             dac_read_index: 0,
             dac_write_index: 0,
@@ -91,6 +98,10 @@ impl VgaVideo {
                 .copied()
                 .unwrap_or(0xFF),
             0x3C6 => self.dac_mask,
+            0x3C7 => match self.dac_mode {
+                DacMode::Read => 0x03,
+                DacMode::Write => 0x00,
+            },
             0x3C8 => self.dac_write_index,
             0x3C9 => {
                 let component =
@@ -172,12 +183,14 @@ impl VgaVideo {
             0x3C7 => {
                 self.dac_read_index = value;
                 self.dac_component_pos = 0;
+                self.dac_mode = DacMode::Read;
             }
             0x3C8 => {
                 // Select the palette entry and restart at red
                 self.dac_write_index = value;
                 self.dac_component_pos = 0;
                 self.dac_pending_triplet = [0, 0, 0];
+                self.dac_mode = DacMode::Write;
             }
             0x3C9 => {
                 // Collect red, green, then blue, masking each value with 0x3F
@@ -423,7 +436,8 @@ impl VgaVideo {
     }
 
     fn planar_pixel(&self, x: usize, y: usize) -> u8 {
-        let offset = y * 80 + x / 8;
+        let offset = y * self.crtc_stride() + x / 8;
+        let offset = (offset as u16).wrapping_add(self.start_address()) as usize;
         let mask = 0x80 >> (x & 7);
         let mut color_index = 0;
         for plane in 0..4 {
@@ -463,6 +477,14 @@ impl VgaVideo {
         (crtc_12 | crtc_7_1 | crtc_7_6) + 1
     }
 
+    fn start_address(&self) -> u16 {
+        u16::from_le_bytes([self.crtc_registers[0x0D], self.crtc_registers[0x0C]])
+    }
+
+    fn crtc_stride(&self) -> usize {
+        self.crtc_registers[0x13] as usize * 2
+    }
+
     pub(super) fn dimensions(&self) -> (usize, usize) {
         if self.is_mode_12h() {
             (640, 480)
@@ -475,7 +497,7 @@ impl VgaVideo {
     fn render_13h(&self, frame: &mut [u8]) {
         for y in 0..200 {
             for x in 0..640 {
-                let offset = y * 320 + x / 2;
+                let offset = (self.start_address() as usize + y * self.crtc_stride()) * 4 + x / 2;
                 let plane = offset & 3;
                 let plane_offset = offset & 0xFFFC;
                 frame[y * 640 + x] = self.planes[plane][plane_offset];
@@ -483,15 +505,19 @@ impl VgaVideo {
         }
     }
 
+    /// Translates a cell into an absolute plane offset, including wrapping
     fn text_cell(&self, cell: usize) -> (u8, u8) {
-        let offset = cell * 2;
+        let offset = self
+            .start_address()
+            .wrapping_add(cell as u16)
+            .wrapping_mul(2) as usize;
         (self.planes[0][offset], self.planes[1][offset])
     }
 
     fn render_text(&self, frame: &mut [u8]) {
         for row in 0..NUM_ROWS {
             for column in 0..NUM_COLUMNS {
-                let cell = row * NUM_COLUMNS + column;
+                let cell = row * self.crtc_stride() + column;
                 let (text_byte, attributes) = self.text_cell(cell);
                 let offset = usize::from(text_byte) * 8;
                 let glyph = GLYPH_BYTES.get(offset..offset + 8).unwrap_or(&[0; 8]);
