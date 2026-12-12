@@ -274,6 +274,22 @@ fn interrupt_callers_save_current_ip_without_an_error_word_for_software_and_hard
 }
 
 #[test]
+fn general_protection_outside_idt_enters_double_fault_with_zero_error_code() {
+    let (mut cpu, mut memory) = setup(0x86, 0xFA, 0x7FD7, 0x0100, 0xFFFF);
+    // Vector 8 fits exactly, but the original #GP handler at vector 13 cannot be read.
+    memory.copy_within(IDT_BASE + 0x0118..IDT_BASE + 0x0120, IDT_BASE + 8 * 8);
+    cpu.idtr.limit = 0x0047;
+
+    cpu.enter_fault(
+        &mut memory[..],
+        CpuFault::GeneralProtection(0x001A),
+        RETURN_IP,
+    )
+    .unwrap();
+    assert_routed_frame(&cpu, &memory, RETURN_IP, Some(0));
+}
+
+#[test]
 fn fault_callers_save_restart_ip_and_each_faults_actual_error_word() {
     // Independent expected vectors and frame words; do not use the production
     // error_code() accessor to construct expected results.
@@ -281,6 +297,8 @@ fn fault_callers_save_restart_ip_and_each_faults_actual_error_word() {
         (CpuFault::DivideError, 0u8, None),
         (CpuFault::BoundRangeExceeded, 5, None),
         (CpuFault::UndefinedOpcode, 6, None),
+        (CpuFault::ProcessorExtensionNotPresent, 7, None),
+        (CpuFault::DoubleFault, 8, Some(0)),
         (CpuFault::InvalidTSS(0), 10, Some(0)),
         (CpuFault::SegmentNotPresent(0), 11, Some(0)),
         (CpuFault::StackSegment(0), 12, Some(0)),

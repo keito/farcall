@@ -70,6 +70,8 @@ pub(crate) enum CpuError {
     UnsupportedShiftOp(u8),
     #[error(transparent)]
     Fault(#[from] CpuFault),
+    #[error("Processor shutdown")]
+    Shutdown,
 }
 
 impl CpuError {
@@ -87,6 +89,8 @@ pub(crate) enum CpuFault {
     BoundRangeExceeded,
     #[error("Divide Error")]
     DivideError,
+    #[error("Double Fault")]
+    DoubleFault,
     #[error("Invalid Task State Segment (error code: {0:#06X})")]
     InvalidTSS(u16),
     #[error("Segmented access fault (error code: {0:#06X})")]
@@ -108,6 +112,7 @@ impl CpuFault {
             Self::BoundRangeExceeded => 5,
             Self::UndefinedOpcode => 6,
             Self::ProcessorExtensionNotPresent => 7,
+            Self::DoubleFault => 8,
             Self::InvalidTSS(_) => 10,
             Self::SegmentNotPresent(_) => 11,
             Self::StackSegment(_) => 12,
@@ -117,11 +122,26 @@ impl CpuFault {
 
     pub(crate) fn error_code(&self) -> Option<u16> {
         match self {
+            Self::DoubleFault => Some(0),
             Self::GeneralProtection(error_code) => Some(*error_code),
             Self::StackSegment(error_code) => Some(*error_code),
             Self::SegmentNotPresent(error_code) => Some(*error_code),
             Self::InvalidTSS(error_code) => Some(*error_code),
             _ => None,
+        }
+    }
+
+    pub(crate) fn can_cause_double_fault(&self) -> bool {
+        match self {
+            Self::DivideError => true,
+            Self::BoundRangeExceeded => false,
+            Self::UndefinedOpcode => false,
+            Self::ProcessorExtensionNotPresent => false,
+            Self::DoubleFault => false,
+            Self::InvalidTSS(_) => true,
+            Self::SegmentNotPresent(_) => true,
+            Self::StackSegment(_) => true,
+            Self::GeneralProtection(_) => true,
         }
     }
 }

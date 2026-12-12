@@ -486,17 +486,27 @@ impl Cpu {
         restart_ip: u16,
     ) -> Result<(), CpuError> {
         if self.is_protected_mode() {
-            self.enter_protected_mode_interrupt(
+            match self.enter_protected_mode_interrupt(
                 memory,
                 fault.vector(),
                 restart_ip,
                 false,
                 fault.error_code(),
-            )?;
+            ) {
+                Ok(()) => Ok(()),
+                // Check for triple fault
+                Err(CpuError::Fault(_)) if matches!(fault, CpuFault::DoubleFault) => {
+                    Err(CpuError::Shutdown)
+                }
+                // Check for a double fault, if original fault can cause double fault
+                Err(CpuError::Fault(_)) if fault.can_cause_double_fault() => {
+                    self.enter_fault(memory, CpuFault::DoubleFault, restart_ip)
+                }
+                Err(err) => Err(err),
+            }
         } else {
-            self.enter_interrupt(memory, fault.vector(), restart_ip, false)?;
+            self.enter_interrupt(memory, fault.vector(), restart_ip, false)
         }
-        Ok(())
     }
 
     /// On 286, `restart_ip` defines the IP to return to when the provided

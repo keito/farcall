@@ -270,19 +270,16 @@ fn same_level_interrupt_expand_down_stacks_reject_a_frame_starting_at_the_limit(
 }
 
 #[test]
-fn protected_fault_entry_bypasses_gate_dpl_and_preserves_state_on_validation_failure() {
-    // CPL 3, DPL 0, interrupt gate, P=0: #GP delivery must ignore gate DPL
-    // and fail with #NP identifying IDT entry 13 (EXT remains zero).
+fn absent_fault_gate_reports_np_before_double_fault_escalation() {
+    // Check one delivery attempt. At CPL 3 the absent DPL 0 gate must
+    // produce #NP for IDT entry 13, before enter_fault handles that failure.
     let (mut cpu, mut memory) = fixture(13, 0x06);
     cpu.gdtr.base = 0xFFFFFF;
     cpu.gdtr.limit = 0xFFFF;
     let before = CpuSnapshot::new(&cpu);
     let original_memory = memory.clone();
-    let result = cpu.enter_fault(
-        memory.as_mut_slice(),
-        CpuFault::GeneralProtection(0),
-        0x4567,
-    );
+    let result =
+        cpu.enter_protected_mode_interrupt(memory.as_mut_slice(), 13, 0x4567, false, Some(0));
     assert!(matches!(
         result,
         Err(CpuError::Fault(CpuFault::SegmentNotPresent(0x006A)))

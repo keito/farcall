@@ -418,6 +418,17 @@ impl Machine {
     }
 
     pub fn step(&mut self) -> Result<MachineStepResult, MachineError> {
+        match self.step_inner() {
+            // Reset the CPU on triple fault / CPU shutdown
+            Err(MachineError::CpuError(CpuError::Shutdown)) => {
+                self.cpu.reset();
+                Ok(MachineStepResult::Continue)
+            }
+            result => result,
+        }
+    }
+
+    fn step_inner(&mut self) -> Result<MachineStepResult, MachineError> {
         if let Some(bios) = self.bios.as_mut()
             && bios.pending_keyboard_read()
         {
