@@ -94,6 +94,9 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
         machine.write_port8(0x64, 0xD1).unwrap();
         machine.write_port8(0x60, output_port).unwrap();
         machine.pic.write(0x21, 0xA5);
+        // The AT BIOS reads back its block transfer status after CPU reset.
+        assert_eq!(machine.read_port8(0x80).unwrap(), 0xFF);
+        machine.write_port8(0x80, 0x37).unwrap();
 
         // Supply the next instruction directly in RAM until ROM mapping is
         // implemented. Disabled A20 maps CPU address FFFFF0h to EFFFF0h.
@@ -114,6 +117,7 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
         assert_eq!(machine.a20_enabled(), output_port & 2 != 0);
         assert!(machine.memory.ram() == expected_memory);
         assert_eq!(machine.read_port8(0x21).unwrap(), 0xA5);
+        assert_eq!(machine.read_port8(0x80).unwrap(), 0x37);
 
         // Execute MOV BX,1234h from the reset address. A later controller
         // command must not consume the same reset request a second time.

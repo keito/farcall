@@ -94,6 +94,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
         fdc: Fdc::new(),
         floppy_images: [image.map(floppy_360kib), None],
         pit_cycle_remainder: 0,
+        post_code: 0xFF,
         total_elapsed_cycles: 0,
         verbosity: 0,
         load_mode: LoadMode::Boot,

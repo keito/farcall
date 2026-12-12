@@ -38,6 +38,7 @@ fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
         pic: Pic::new(),
         pit: Pit::new(),
         pit_cycle_remainder: 0,
+        post_code: 0xFF,
         ppi: Ppi::new(),
         synthetic_int09_pending: false,
         xt_cf: None,

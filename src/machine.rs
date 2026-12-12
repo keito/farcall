@@ -77,6 +77,7 @@ pub struct Machine {
     pit: Pit,
     /// Fraction of a PIT tick remaining after a step
     pit_cycle_remainder: u64,
+    post_code: u8,
     ppi: Ppi,
     rtc_cmos: Option<RtcCmos>,
     /// Used to directly raise INT 09h when emulating a BIOS
@@ -185,6 +186,7 @@ impl Machine {
             pic: Pic::new(),
             pit: Pit::new(),
             pit_cycle_remainder: 0,
+            post_code: 0xFF,
             ppi: Ppi::new(),
             rtc_cmos: (config.model == MachineModel::IbmAt).then(|| RtcCmos::new()),
             synthetic_int09_pending: false,
@@ -604,6 +606,7 @@ impl Machine {
             }
             0x60..=0x63 => Ok(self.ppi.read(port)),
             0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => Ok(rtc_cmos.read(port)),
+            0x80 => Ok(self.post_code),
             0x300 | 0x302 | 0x30E if let Some(xt_cf) = self.xt_cf.as_mut() => Ok(xt_cf.read(port)),
             _ => Ok(0xFF),
         }
@@ -641,6 +644,7 @@ impl Machine {
             0x70 | 0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => {
                 rtc_cmos.write(port, value);
             }
+            0x80 => self.post_code = value,
             0x300 | 0x302 | 0x304 | 0x306 | 0x308 | 0x30A | 0x30C | 0x30E => {
                 if let Some(xt_cf) = self.xt_cf.as_mut() {
                     if self.verbosity > 0 {
