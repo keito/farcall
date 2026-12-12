@@ -1085,7 +1085,11 @@ impl Cpu {
                 self.set_reg(Reg8::Al, result);
             }
             0xD8..=0xDF => {
-                // ESC: 8087 instruction
+                // ESC: Math coprocessor instruction
+                self.print_instruction(&format_args!("ESC"));
+                if self.model == CpuModel::I80286 && self.msw & 0x000C != 0 {
+                    return Err(CpuFault::ProcessorExtensionNotPresent.into());
+                }
                 let parsed = parse_mod_rm(self.fetch_next_byte_and_advance_ip(memory)?);
                 let rm = self.decode_rm_operand::<Reg16>(memory, &parsed, segment_override)?;
                 if let RegisterOrMemoryOperand::Memory(_, _) = rm {

@@ -8,6 +8,7 @@ mod bound;
 mod cli_sti;
 mod cmp;
 mod cmps;
+mod coprocessor;
 mod daa;
 mod descriptor_table_memory;
 mod descriptor_tables;
