@@ -195,7 +195,9 @@ impl Machine {
         };
 
         if let Some(rtc_cmos) = machine.rtc_cmos.as_mut() {
-            rtc_cmos.initialize();
+            // Exclude the first MiB and the 64 KiB BIOS ROM mirror
+            let extended_memory_kib = memory_size / 1024 - 1024 - 64;
+            rtc_cmos.initialize(extended_memory_kib as u16);
         }
 
         if let Some(bios) = machine.bios.as_mut() {

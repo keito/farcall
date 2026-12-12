@@ -12,10 +12,19 @@ impl RtcCmos {
         }
     }
 
-    pub(crate) fn initialize(&mut self) {
+    pub(crate) fn initialize(&mut self, extended_memory_kib: u16) {
         // Set base memory size to 640 KiB
         self.set_register(0x15, 0x80);
         self.set_register(0x16, 0x02);
+
+        let [ext_low, ext_high] = extended_memory_kib.to_le_bytes();
+        // Configured extended memory
+        self.set_register(0x17, ext_low);
+        self.set_register(0x18, ext_high);
+
+        // Detected extended memory
+        self.set_register(0x30, ext_low);
+        self.set_register(0x31, ext_high);
     }
 
     pub(crate) fn set_register(&mut self, register: usize, value: u8) {
