@@ -187,7 +187,7 @@ fn check_gate_fault(cpu: &mut Cpu, memory: &mut [u8], expected: (u8, u16)) {
             };
             assert_eq!((vector, code), expected);
         }
-        _ => panic!("expected a fault before the unfinished gate transfer"),
+        _ => panic!("expected the call gate to reject the transfer"),
     }
 }
 
@@ -209,13 +209,52 @@ fn call_gate_rejects_candidate_stacks_without_room_for_the_whole_frame() {
 
 #[test]
 fn call_gate_rejects_gate_offsets_beyond_the_destination_code_limit() {
-    for (gate_offset, code_limit) in [(0x0500u16, 0x04FF), (1, 0), (0xFFFF, 0xFFFE)] {
+    for (gate_offset, code_limit, access) in [
+        (0x0500u16, 0x04FF, 0xFA), // Same privilege, current stack.
+        (0x0500, 0x04FF, 0x9A),    // Inner privilege, new stack.
+        (1, 0, 0x9A),
+        (0xFFFF, 0xFFFE, 0x9A),
+    ] {
         let (mut cpu, mut memory) = gate_fixture(0x0028, 0x0100, 0xFFFF);
-        write_descriptor(&mut memory, 0x30020, 0x10000, code_limit, 0x9A);
+        write_descriptor(&mut memory, 0x30020, 0x10000, code_limit, access);
         memory[0x30018..0x3001A].copy_from_slice(&gate_offset.to_le_bytes());
         // The operand offset is zero and is within the destination limit.
         // The gate's offset must be checked instead.
         check_gate_fault(&mut cpu, &mut memory, (13, 0));
+    }
+}
+
+#[test]
+fn same_privilege_call_gate_uses_only_the_callers_stack_and_returns_with_retf() {
+    // Both destinations retain CPL 3, even the conforming DPL 0 segment.
+    for access in [0xFA, 0x9E] {
+        let (mut cpu, mut memory) = gate_fixture(0, 0, 0);
+        write_descriptor(&mut memory, 0x30020, 0x24000, 0x0500, access);
+        memory[0x3001C] = 3; // Ignore the parameter count without a stack switch.
+        memory[0x10101..0x10103].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        memory[0x24500] = 0xCB; // RETF at the gate offset, not the operand offset.
+
+        let mut caller = CpuSnapshot::new(&cpu);
+        let mut expected_memory = memory.clone();
+        // SS base 18000h, SP 7FFEh. Only return IP and CS are pushed.
+        expected_memory[0x1FFFA..0x1FFFE].copy_from_slice(&[0x05, 0x01, 0x33, 0]);
+        expected_memory[0x30025] |= 1; // Destination code descriptor accessed.
+
+        assert!(matches!(
+            cpu.step(memory.as_mut_slice()).unwrap(),
+            CpuStepResult::Continue
+        ));
+        assert_eq!((cpu.cpl, cpu.cs.value, cpu.ip), (3, 0x0023, 0x0500));
+        assert_eq!((cpu.ss.value, cpu.sp), (0x0013, 0x7FFA));
+        assert_eq!(memory, expected_memory);
+
+        assert!(matches!(
+            cpu.step(memory.as_mut_slice()).unwrap(),
+            CpuStepResult::Continue
+        ));
+        caller.ip = 0x0105;
+        assert_eq!(CpuSnapshot::new(&cpu), caller);
+        assert_eq!(memory, expected_memory);
     }
 }
 

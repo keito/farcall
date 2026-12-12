@@ -1,6 +1,7 @@
 use std::iter::zip;
 
 use crate::{
+    cpu::protected_mode::SegmentDescriptor,
     memory::{Memory, read_buffer, validate_buffer, write_buffer},
     registers::SegmentReg,
 };
@@ -162,7 +163,12 @@ impl Cpu {
             return Ok(());
         }
 
-        unimplemented!()
+        // Same-privilege call
+        let destination = FarPointer {
+            segment: gate.destination_selector,
+            offset: gate.destination_offset,
+        };
+        self.call_same_privilege(memory, destination, dest_descriptor)
     }
 
     pub(super) fn tss_candidate_stack_pointer(
@@ -217,37 +223,48 @@ impl Cpu {
             // Is a direct code segment
             let descriptor = self.validate_direct_code_segment(memory, target.segment)?;
 
-            // Make sure there's enough space for CS and IP to be pushed
-            let new_sp = self.sp.wrapping_sub(4);
-            self.validate_stack_span(new_sp, 4)?;
-
-            if target.offset > descriptor.limit {
-                return Err(CpuFault::GeneralProtection(0).into());
-            }
-
-            // Save caller CS:IP
-            let cs = self.cs.value;
-            let ip = self.ip;
-
-            self.mark_descriptor_accessed(memory, target.segment)?;
-
-            self.push_onto_stack(memory, cs)?;
-            self.push_onto_stack(memory, ip)?;
-
-            self.set_segment_state(
-                SegmentReg::Cs,
-                SegmentState::from_descriptor(
-                    (target.segment & 0xFFFC) | u16::from(self.cpl),
-                    descriptor,
-                ),
-            );
-            self.ip = target.offset;
+            self.call_same_privilege(memory, target, descriptor)?;
         } else {
             self.push_onto_stack(memory, self.segment_reg(SegmentReg::Cs))?;
             self.push_onto_stack(memory, self.ip)?;
             self.set_real_mode_segment(SegmentReg::Cs, target.segment);
             self.ip = target.offset;
         }
+        Ok(())
+    }
+
+    fn call_same_privilege(
+        &mut self,
+        memory: &mut (impl Memory + ?Sized),
+        target: FarPointer,
+        descriptor: SegmentDescriptor,
+    ) -> Result<(), CpuError> {
+        // Make sure there's enough space for CS and IP to be pushed
+        let new_sp = self.sp.wrapping_sub(4);
+        self.validate_stack_span(new_sp, 4)?;
+
+        if target.offset > descriptor.limit {
+            return Err(CpuFault::GeneralProtection(0).into());
+        }
+
+        // Save caller CS:IP
+        let cs = self.cs.value;
+        let ip = self.ip;
+
+        self.mark_descriptor_accessed(memory, target.segment)?;
+
+        self.push_onto_stack(memory, cs)?;
+        self.push_onto_stack(memory, ip)?;
+
+        self.set_segment_state(
+            SegmentReg::Cs,
+            SegmentState::from_descriptor(
+                (target.segment & 0xFFFC) | u16::from(self.cpl),
+                descriptor,
+            ),
+        );
+        self.ip = target.offset;
+
         Ok(())
     }
 
