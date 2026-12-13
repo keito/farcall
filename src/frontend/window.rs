@@ -216,6 +216,18 @@ impl ApplicationHandler for App<'_> {
             WindowEvent::CloseRequested => {
                 event_loop.exit();
             }
+            WindowEvent::DroppedFile(path) => {
+                // Insert the dropped disk image into drive A
+                let Ok(bytes) = std::fs::read(&path) else {
+                    eprintln!("Unable to read disk image at path {}", path.display());
+                    return;
+                };
+                if let Err(err) = self.machine.replace_floppy(0, bytes) {
+                    eprintln!("Failed to insert disk image: {err}");
+                    return;
+                }
+                eprintln!("Inserted {} into drive A", path.display());
+            }
             _ => {}
         }
     }

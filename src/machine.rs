@@ -1097,6 +1097,19 @@ impl Machine {
             .map(|image| image.bytes.as_slice())
     }
 
+    pub(crate) fn replace_floppy(&mut self, drive: u8, bytes: Vec<u8>) -> anyhow::Result<()> {
+        let slot = self
+            .floppy_images
+            .get_mut(drive as usize)
+            .and_then(Option::as_mut)
+            .context("No floppy in drive")?;
+        if slot.bytes.len() != bytes.len() {
+            anyhow::bail!("New floppy image doesn't match length of current image");
+        }
+        slot.bytes = bytes;
+        Ok(())
+    }
+
     /// Generate indexed video palette based on the current video device
     pub(crate) fn video_palette(&self) -> [[u8; 3]; 256] {
         if self.load_mode == LoadMode::Rom
