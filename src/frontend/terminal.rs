@@ -15,7 +15,7 @@ use crate::{
     },
     machine::{
         KeyboardInputMode::{BiosKeystrokes, PcHardware},
-        Machine, MachineStepResult,
+        Machine, MachineStepResult, ScanCode,
     },
 };
 use guard::TerminalGuard;
@@ -109,7 +109,7 @@ fn handle_basic_key_event(machine: &mut Machine, key_event: KeyEvent) -> bool {
                 // Simulate modifier key key press
                 for &(modifier, code) in &modifiers {
                     if key_event.modifiers.contains(modifier) {
-                        machine.enqueue_pc_keyboard_event(code, true);
+                        machine.enqueue_pc_keyboard_event(ScanCode::Standard(code), true);
                     }
                 }
 
@@ -120,7 +120,7 @@ fn handle_basic_key_event(machine: &mut Machine, key_event: KeyEvent) -> bool {
                 // Simulate modifier key release
                 for &(modifier, code) in modifiers.iter().rev() {
                     if key_event.modifiers.contains(modifier) {
-                        machine.enqueue_pc_keyboard_event(code, false);
+                        machine.enqueue_pc_keyboard_event(ScanCode::Standard(code), false);
                     }
                 }
             }

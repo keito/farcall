@@ -1,7 +1,8 @@
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
 
 use super::{
-    crossterm_to_bios_keystroke, crossterm_to_pc_scan_code, normalize_basic_crossterm_key_event,
+    Standard, crossterm_to_bios_keystroke, crossterm_to_pc_scan_code,
+    normalize_basic_crossterm_key_event,
 };
 
 #[test]
@@ -13,7 +14,7 @@ fn plain_minus_stays_unshifted_and_reaches_both_keyboard_paths() {
     assert_eq!(event.modifiers, KeyModifiers::NONE);
     let keystroke = crossterm_to_bios_keystroke(&event).expect("minus should be mapped");
     assert_eq!((keystroke.scan_code, keystroke.ascii), (0x0C, Some(b'-')));
-    assert_eq!(crossterm_to_pc_scan_code(&event), Some(0x0C));
+    assert_eq!(crossterm_to_pc_scan_code(&event), Some(Standard(0x0C)));
 }
 
 #[test]
@@ -25,7 +26,7 @@ fn underscore_becomes_shift_minus_and_reaches_both_keyboard_paths() {
     assert_eq!(event.modifiers, KeyModifiers::SHIFT);
     let keystroke = crossterm_to_bios_keystroke(&event).expect("underscore should be mapped");
     assert_eq!((keystroke.scan_code, keystroke.ascii), (0x0C, Some(b'_')));
-    assert_eq!(crossterm_to_pc_scan_code(&event), Some(0x0C));
+    assert_eq!(crossterm_to_pc_scan_code(&event), Some(Standard(0x0C)));
 }
 
 #[test]

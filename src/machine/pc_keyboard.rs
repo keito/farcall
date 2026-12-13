@@ -7,6 +7,12 @@ pub(super) struct PcKeyboard {
     transfer_steps_remaining: Option<usize>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ScanCode {
+    Standard(u8),
+    Extended(u8),
+}
+
 impl PcKeyboard {
     pub(super) fn new() -> Self {
         Self {
@@ -15,8 +21,15 @@ impl PcKeyboard {
         }
     }
 
-    pub(super) fn enqueue(&mut self, scan_code: u8, pressed: bool) {
-        let code = if pressed { scan_code } else { scan_code | 0x80 };
+    pub(super) fn enqueue(&mut self, scan_code: ScanCode, pressed: bool) {
+        let code = match scan_code {
+            ScanCode::Standard(code) => code,
+            ScanCode::Extended(code) => {
+                self.scan_code_queue.push_back(0xE0);
+                code
+            }
+        };
+        let code = if pressed { code } else { code | 0x80 };
         self.scan_code_queue.push_back(code);
     }
 

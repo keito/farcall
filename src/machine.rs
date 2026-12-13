@@ -7,7 +7,6 @@ use thiserror::Error;
 use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
-use crate::machine::fdc::FdcRequest;
 use crate::memory::{
     DeviceId, Memory, MemoryBus, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr,
     read_buffer, validate_buffer, write_buffer,
@@ -20,6 +19,7 @@ use cga_video::CgaVideo;
 use disk::FloppyDisk;
 use dma::Dma;
 use dos::{Dos, DosError};
+use fdc::FdcRequest;
 use fdc::{Fdc, FdcDataRequest};
 use pc_keyboard::PcKeyboard;
 use pic::Pic;
@@ -37,6 +37,7 @@ pub(crate) use cga_video::text_terminal::{TextCell, TextCursor};
 pub(crate) use cga_video::palette_color_to_rgb;
 pub(crate) use config::{MachineConfig, MachineModel};
 pub use disk::{DiskGeometry, DiskImageConfig, DiskType, parse_disk_geometry};
+pub(crate) use pc_keyboard::ScanCode;
 pub(crate) use vga_video::VgaVideo;
 
 mod at_keyboard_controller;
@@ -338,7 +339,7 @@ impl Machine {
     }
 
     /// Used for ROM mode
-    pub fn enqueue_pc_keyboard_event(&mut self, scan_code: u8, pressed: bool) {
+    pub fn enqueue_pc_keyboard_event(&mut self, scan_code: ScanCode, pressed: bool) {
         self.pc_keyboard.enqueue(scan_code, pressed);
     }
 

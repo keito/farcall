@@ -1,6 +1,6 @@
 use super::machine_for_program;
 use crate::cpu::Flag;
-use crate::machine::{KeyboardInputMode, Machine, MachineModel, MachineStepResult};
+use crate::machine::{KeyboardInputMode, Machine, MachineModel, MachineStepResult, ScanCode};
 use crate::registers::SegmentReg;
 
 fn at_keyboard_machine() -> Machine {
@@ -29,10 +29,13 @@ fn receive_keyboard_irq(machine: &mut Machine, expected: u8) {
 fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() {
     let mut machine = at_keyboard_machine();
     machine.write_port8(0x64, 0xAD).unwrap();
-    machine.enqueue_pc_keyboard_event(0x1E, true);
-    machine.enqueue_pc_keyboard_event(0x1E, false);
+    // Numpad 8 and dedicated Up share the same base scan code.
+    for key in [ScanCode::Standard(0x48), ScanCode::Extended(0x48)] {
+        machine.enqueue_pc_keyboard_event(key, true);
+        machine.enqueue_pc_keyboard_event(key, false);
+    }
 
-    // Allow enough time for both bytes. Only one may be visible at a time.
+    // Allow time for multiple transfers. Only one byte may be visible at a time.
     let advance = |machine: &mut Machine| {
         for _ in 0..3000 {
             machine.step().unwrap();
@@ -43,7 +46,7 @@ fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() 
     assert_eq!(machine.read_port8(0x64).unwrap() & 1, 0);
 
     machine.write_port8(0x64, 0xAE).unwrap();
-    for expected in [0x1E, 0x9E] {
+    for expected in [0x48, 0xC8, 0xE0, 0x48, 0xE0, 0xC8] {
         advance(&mut machine);
         receive_keyboard_irq(&mut machine, expected);
     }
