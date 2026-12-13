@@ -1003,6 +1003,11 @@ impl Machine {
                 heads: 2,
                 sectors_per_track: 9,
             },
+            DiskType::Floppy1440 => DiskGeometry {
+                cylinders: 80,
+                heads: 2,
+                sectors_per_track: 18,
+            },
         };
         self.floppy_images[drive as usize] = Some(FloppyDisk {
             bytes: bytes,

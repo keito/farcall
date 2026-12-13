@@ -11,6 +11,8 @@ pub enum DiskType {
     Floppy360,
     #[value(name = "720k")]
     Floppy720,
+    #[value(name = "1440k")]
+    Floppy1440,
 }
 
 impl DiskType {
@@ -21,6 +23,7 @@ impl DiskType {
             DiskType::Floppy180 => 0x1,
             DiskType::Floppy360 => 0x1,
             DiskType::Floppy720 => 0x3,
+            DiskType::Floppy1440 => 0x4,
         }
     }
 }
