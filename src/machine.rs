@@ -775,7 +775,7 @@ impl Machine {
         let mut offsets: Vec<usize> = vec![];
         let mut bytes_written = 0;
         for _ in 0..count_bytes / 512 {
-            let offset = floppy_image
+            let Some(offset) = floppy_image
                 .geometry
                 .byte_offset(
                     cylinder as usize,
@@ -783,7 +783,20 @@ impl Machine {
                     current_sector as usize,
                 )
                 .and_then(|offset| usize::try_from(offset).ok())
-                .ok_or_else(|| MachineError::DiskError("Invalid disk geometry".to_string()))?;
+            else {
+                let st0 = 0x40 | (current_head << 2) | drive;
+                let results = [
+                    st0,
+                    0x04,
+                    0x00,
+                    cylinder,
+                    current_head,
+                    current_sector,
+                    size_code,
+                ];
+                self.fdc.complete_transfer(results);
+                return Ok(());
+            };
             floppy_image
                 .bytes
                 .get(offset..offset + 512)

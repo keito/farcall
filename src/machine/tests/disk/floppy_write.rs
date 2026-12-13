@@ -72,14 +72,17 @@ fn expect_write(
     machine
 }
 
-fn expect_rejected_write(machine: &mut Machine, request: FdcDataRequest) {
+fn write_without_changes(
+    machine: &mut Machine,
+    request: FdcDataRequest,
+) -> Result<(), crate::machine::MachineError> {
     let disks = disk_snapshot(machine);
     let memory = machine.memory.ram().to_vec();
     let address = machine.dma.physical_address();
     let count = machine.dma.count_bytes();
     let masked = machine.dma.is_masked();
 
-    assert!(machine.handle_floppy_operation(request).is_err());
+    let result = machine.handle_floppy_operation(request);
 
     assert!(
         disk_snapshot(machine) == disks,
@@ -92,6 +95,11 @@ fn expect_rejected_write(machine: &mut Machine, request: FdcDataRequest) {
     assert_eq!(machine.dma.physical_address(), address);
     assert_eq!(machine.dma.count_bytes(), count);
     assert_eq!(machine.dma.is_masked(), masked);
+    result
+}
+
+fn expect_rejected_write(machine: &mut Machine, request: FdcDataRequest) {
+    assert!(write_without_changes(machine, request).is_err());
 }
 
 #[test]
@@ -189,25 +197,41 @@ fn truncated_first_or_later_sector_is_rejected_before_any_write() {
 }
 
 #[test]
-fn invalid_geometry_or_track_progression_is_rejected_before_any_write() {
-    for (command, start, sector_count) in [
-        (0x45, [0, 0, 0], 1),
-        (0x45, [0, 0, 10], 1),
-        (0x45, [40, 0, 1], 1),
-        (0x45, [0, 0, 9], 2), // Requires going past EOT without MT.
-        (0xC5, [0, 1, 9], 2), // Cannot continue beyond the last head.
-    ] {
+fn invalid_geometry_reports_no_data_before_any_write() {
+    for [c, h, r] in [[0, 0, 0], [0, 0, 10], [40, 0, 1]] {
         let mut machine = machine_with_two_disks();
-        setup_dma(&mut machine, SOURCE, sector_count * SECTOR_BYTES, 0x4A);
-        let request = data_request(&mut machine, command, 1, start, 9);
-        expect_rejected_write(&mut machine, request);
+        setup_dma(&mut machine, SOURCE, SECTOR_BYTES, 0x4A);
+        let request = data_request(&mut machine, 0x45, 1, [c, h, r], 9);
+        write_without_changes(&mut machine, request).unwrap();
+        assert_eq!(
+            completion_results(&mut machine),
+            [0x41, 0x04, 0, c, h, r, 2]
+        );
     }
     // A valid first sector followed by an absent second head must not be written.
     let mut machine = machine_with_two_disks();
     machine.floppy_images[1].as_mut().unwrap().geometry.heads = 1;
     setup_dma(&mut machine, SOURCE, 2 * SECTOR_BYTES, 0x4A);
     let request = data_request(&mut machine, 0xC5, 1, [0, 0, 9], 9);
-    expect_rejected_write(&mut machine, request);
+    write_without_changes(&mut machine, request).unwrap();
+    // Report head 1, sector 1 where the transfer failed, not the starting sector.
+    assert_eq!(
+        completion_results(&mut machine),
+        [0x45, 0x04, 0, 0, 1, 1, 2]
+    );
+}
+
+#[test]
+fn unsupported_track_progression_is_rejected_before_any_write() {
+    for (command, start) in [
+        (0x45, [0, 0, 9]), // Requires going past EOT without MT.
+        (0xC5, [0, 1, 9]), // Cannot continue beyond the last head.
+    ] {
+        let mut machine = machine_with_two_disks();
+        setup_dma(&mut machine, SOURCE, 2 * SECTOR_BYTES, 0x4A);
+        let request = data_request(&mut machine, command, 1, start, 9);
+        expect_rejected_write(&mut machine, request);
+    }
 }
 
 #[test]
