@@ -26,8 +26,49 @@ fn text_mode_wraps_the_start_cell_and_skips_row_padding() {
     let mut frame = vec![0xFF; width * height];
     vga.render(&mut frame);
     assert_eq!(frame[0], 0);
-    assert_eq!(frame[8], 3);
-    assert_eq!(frame[8 * width], 5);
+    assert_eq!(frame[super::CELL_WIDTH], 3);
+    assert_eq!(frame[super::GLYPH_HEIGHT * width], 5);
+}
+
+#[test]
+fn text_mode_duplicates_the_eighth_pixel_only_for_enabled_line_graphics() {
+    let mut vga = VgaVideo::new();
+    vga.write(0x3C2, 0x03);
+    let characters = [0xBF, 0xC0, 0xC4, 0xDF, 0xE0];
+
+    // Upload two rows to each plane 2 glyph. Only the first ends in a lit pixel.
+    write_registers(&mut vga, 0x3C4, &[(2, 0x04), (4, 0x06)]);
+    write_registers(&mut vga, 0x3CE, &[(6, 0x04), (8, 0xFF)]);
+    for character in characters {
+        let glyph = 0xA0000 + usize::from(character) * 32;
+        vga.write_memory(glyph + 14, 0x01);
+        vga.write_memory(glyph + 15, 0xFE);
+    }
+
+    // Restore odd/even text access and display the glyphs in yellow on blue.
+    write_registers(&mut vga, 0x3C4, &[(2, 0x03), (4, 0x02)]);
+    write_registers(&mut vga, 0x3CE, &[(5, 0x10), (6, 0x0E)]);
+    write_registers(&mut vga, 0x3D4, &[(9, 15), (0x13, 40)]);
+    for (column, character) in characters.into_iter().enumerate() {
+        vga.write_memory(0xB8000 + column * 2, character);
+        vga.write_memory(0xB8001 + column * 2, 0x1E);
+    }
+
+    let (width, height) = vga.dimensions();
+    assert_eq!((width, height), (720, 400));
+    let mut frame = vec![0xFF; width * height];
+    for (mode, ninth_pixels) in [(0x04, [1, 14, 14, 14, 1]), (0x00, [1; 5])] {
+        vga.read(0x3DA);
+        vga.write(0x3C0, 0x30); // Attribute Mode Control, display enabled.
+        vga.write(0x3C0, mode);
+        vga.render(&mut frame);
+        for (column, ninth) in ninth_pixels.into_iter().enumerate() {
+            let start = 14 * width + column * 9;
+            assert_eq!(&frame[start + 6..start + 9], &[1, 14, ninth]);
+            let start = start + width;
+            assert_eq!(&frame[start + 6..start + 9], &[14, 1, 1]);
+        }
+    }
 }
 
 #[test]

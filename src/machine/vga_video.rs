@@ -6,9 +6,9 @@ mod tests;
 const NUM_COLUMNS: usize = 80;
 const NUM_ROWS: usize = 25;
 const GLYPH_WIDTH: usize = 8;
-const GLYPH_HEIGHT: usize = 8;
-
-const GLYPH_BYTES: &[u8; 2048] = include_bytes!("cga_8x8.dat");
+const GLYPH_HEIGHT: usize = 16;
+/// The width of each text cell; cf. GLYPH_WIDTH (the width of the glyph only)
+const CELL_WIDTH: usize = 9;
 
 pub(crate) struct VgaVideo {
     attribute_controller_index: u8,
@@ -488,8 +488,11 @@ impl VgaVideo {
     pub(super) fn dimensions(&self) -> (usize, usize) {
         if self.is_mode_12h() {
             (640, 480)
-        } else {
+        } else if self.is_256_color_mode() {
             (640, 200)
+        } else {
+            // Text
+            (NUM_COLUMNS * CELL_WIDTH, NUM_ROWS * GLYPH_HEIGHT)
         }
     }
 
@@ -514,24 +517,35 @@ impl VgaVideo {
         (self.planes[0][offset], self.planes[1][offset])
     }
 
+    fn text_glyph(&self, character: u8) -> &[u8] {
+        let offset = usize::from(character) * 32;
+        &self.planes[2][offset..offset + 32]
+    }
+
     fn render_text(&self, frame: &mut [u8]) {
         for row in 0..NUM_ROWS {
             for column in 0..NUM_COLUMNS {
                 let cell = row * self.crtc_stride() + column;
                 let (text_byte, attributes) = self.text_cell(cell);
-                let offset = usize::from(text_byte) * 8;
-                let glyph = GLYPH_BYTES.get(offset..offset + 8).unwrap_or(&[0; 8]);
+                let glyph = self.text_glyph(text_byte);
+                let duplicate_ninth = self.attribute_controller_registers[0x10] & 0x04 != 0
+                    && (0xC0..=0xDF).contains(&text_byte);
 
                 let foreground = attributes & 0x0F;
                 let background = (attributes >> 4) & 0x07;
 
                 for gy in 0..GLYPH_HEIGHT {
-                    for gx in 0..GLYPH_WIDTH {
-                        let glyph_pixel = glyph[gy] & (0x80u8 >> gx) != 0;
-                        let lit = glyph_pixel;
-                        let x = column * GLYPH_WIDTH + gx;
+                    for gx in 0..CELL_WIDTH {
+                        let lit = if gx < GLYPH_WIDTH {
+                            glyph[gy] & (0x80u8 >> gx) != 0
+                        } else if duplicate_ninth {
+                            glyph[gy] & 0x1 != 0
+                        } else {
+                            false
+                        };
+                        let x = column * CELL_WIDTH + gx;
                         let y = row * GLYPH_HEIGHT + gy;
-                        let offset = y * NUM_COLUMNS * GLYPH_WIDTH + x;
+                        let offset = y * NUM_COLUMNS * CELL_WIDTH + x;
                         frame[offset] = if lit { foreground } else { background };
                     }
                 }
