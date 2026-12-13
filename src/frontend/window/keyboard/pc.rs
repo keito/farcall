@@ -91,7 +91,9 @@ pub(crate) fn winit_to_pc_scan_code(key: KeyCode) -> Option<ScanCode> {
         KeyCode::Numpad0 => Standard(0x52),
         KeyCode::NumpadDecimal => Standard(0x53),
         KeyCode::NumpadMultiply => Standard(0x37),
-        // Numpad keys
+        KeyCode::NumpadEnter => Extended(0x1C),
+        KeyCode::NumpadDivide => Extended(0x35),
+        // Navigation keys
         KeyCode::ArrowUp => Extended(0x48),
         KeyCode::ArrowDown => Extended(0x50),
         KeyCode::ArrowLeft => Extended(0x4B),
