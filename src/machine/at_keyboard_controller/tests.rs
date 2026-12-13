@@ -1,6 +1,42 @@
 use super::AtKeyboardController;
 
 #[test]
+fn set_leds_consumes_one_data_byte_without_changing_scanning() {
+    let mut controller = AtKeyboardController::new();
+    // F5h would disable scanning if interpreted as a command.
+    for (data, expected) in [(0x06, 0x06), (0xF5, 0x05), (0x00, 0x00)] {
+        let previous = controller.led_state;
+        controller.write(0x60, 0xED);
+        assert_eq!(controller.led_state, previous);
+        assert_eq!(controller.read(0x60), 0xFA);
+        controller.write(0x60, data);
+        assert_eq!(controller.read(0x60), 0xFA);
+        assert_eq!(controller.led_state, expected);
+        assert!(controller.scan_enabled);
+    }
+    controller.write(0x60, 0xF5);
+    assert_eq!(controller.read(0x60), 0xFA);
+    assert!(!controller.try_receive_scan_code(0x1E));
+}
+
+#[test]
+fn interface_commands_preserve_other_command_bits_and_allow_polling_without_irq1() {
+    let mut controller = AtKeyboardController::new();
+    controller.write(0x64, 0x60);
+    controller.write(0x60, 0x44); // Translation and system flag, IRQ1 disabled.
+    for (command, expected) in [(0xAD, 0x54), (0xAE, 0x44)] {
+        controller.write(0x64, command);
+        controller.write(0x64, 0x20);
+        assert!(!controller.try_receive_scan_code(0x1E));
+        assert_eq!(controller.read(0x60), expected);
+    }
+    assert!(controller.try_receive_scan_code(0x1E));
+    assert!(!controller.irq_output());
+    assert_eq!(controller.read(0x64) & 1, 1);
+    assert_eq!(controller.read(0x60), 0x1E);
+}
+
+#[test]
 fn successful_self_test_sets_system_flag_and_buffers_its_reply() {
     // IBM AT Technical Reference, March 1986, PDF pages 69 and 71:
     // System Flag starts clear and remains set after a successful self-test;

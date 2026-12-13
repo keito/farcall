@@ -1,7 +1,62 @@
 use super::machine_for_program;
 use crate::cpu::Flag;
-use crate::machine::{MachineModel, MachineStepResult};
+use crate::machine::{KeyboardInputMode, Machine, MachineModel, MachineStepResult};
 use crate::registers::SegmentReg;
+
+fn at_keyboard_machine() -> Machine {
+    let mut machine = machine_for_program(MachineModel::IbmAt, &[0xEB, 0xFE]); // JMP $
+    machine.keyboard_input_mode = KeyboardInputMode::PcHardware;
+    // Observe the PIC directly, without the CPU dispatching the interrupt.
+    machine.cpu.set_flag(Flag::InterruptEnable, false);
+    machine.write_port8(0x21, 0xFD).unwrap(); // Unmask only IRQ1.
+    machine.write_port8(0x64, 0x60).unwrap();
+    machine.write_port8(0x60, 0x45).unwrap(); // Translation, system flag, IRQ1.
+    machine
+}
+
+fn receive_keyboard_irq(machine: &mut Machine, expected: u8) {
+    // Check before polling. Reading status must not be what raises IRQ1.
+    assert!(machine.pic.interrupt_pending());
+    assert_eq!(machine.pic.acknowledge().unwrap(), 0x09);
+    assert_eq!(machine.read_port8(0x64).unwrap() & 1, 1);
+    assert_eq!(machine.read_port8(0x60).unwrap(), expected);
+    machine.write_port8(0x20, 0x20).unwrap(); // End of interrupt.
+    assert!(!machine.pic.interrupt_pending());
+    assert_eq!(machine.read_port8(0x64).unwrap() & 1, 0);
+}
+
+#[test]
+fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() {
+    let mut machine = at_keyboard_machine();
+    machine.write_port8(0x64, 0xAD).unwrap();
+    machine.enqueue_pc_keyboard_event(0x1E, true);
+    machine.enqueue_pc_keyboard_event(0x1E, false);
+
+    // Allow enough time for both bytes. Only one may be visible at a time.
+    let advance = |machine: &mut Machine| {
+        for _ in 0..3000 {
+            machine.step().unwrap();
+        }
+    };
+    advance(&mut machine);
+    assert!(!machine.pic.interrupt_pending());
+    assert_eq!(machine.read_port8(0x64).unwrap() & 1, 0);
+
+    machine.write_port8(0x64, 0xAE).unwrap();
+    for expected in [0x1E, 0x9E] {
+        advance(&mut machine);
+        receive_keyboard_irq(&mut machine, expected);
+    }
+}
+
+#[test]
+fn at_led_command_and_data_each_raise_irq1_without_polling() {
+    let mut machine = at_keyboard_machine();
+    for byte in [0xED, 0x04] {
+        machine.write_port8(0x60, byte).unwrap();
+        receive_keyboard_irq(&mut machine, 0xFA);
+    }
+}
 
 #[test]
 fn guest_keyboard_port_io_uses_the_at_controller_only_on_at_machines() {

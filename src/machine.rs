@@ -419,6 +419,14 @@ impl Machine {
             .unwrap_or(true)
     }
 
+    fn sync_keyboard_irq(&mut self) {
+        let irq_output = match self.at_keyboard_controller.as_ref() {
+            Some(at_keyb_con) => at_keyb_con.irq_output(),
+            None => self.ppi.irq_output(),
+        };
+        self.pic.set_irq_line(1, irq_output);
+    }
+
     pub fn step(&mut self) -> Result<MachineStepResult, MachineError> {
         match self.step_inner() {
             // Reset the CPU on triple fault / CPU shutdown
@@ -452,15 +460,18 @@ impl Machine {
         self.advance_devices(APPROXIMATE_CYCLES_PER_STEP);
 
         if self.keyboard_input_mode == KeyboardInputMode::PcHardware {
-            let ppi_ready = self.ppi.can_receive_scan_code();
+            let controller_ready = match self.at_keyboard_controller.as_ref() {
+                Some(controller) => controller.can_receive_scan_code(),
+                None => self.ppi.can_receive_scan_code(),
+            };
             let scan_code = self.pc_keyboard.peek();
 
             // Very roughly models transfer speed for the keyboard
-            if !ppi_ready {
-                // PPI is not ready; reset any transfer countdown in progress
+            if !controller_ready {
+                // Controller is not ready; reset any transfer countdown in progress
                 self.pc_keyboard.reset_transfer_countdown();
             } else {
-                // PPI is ready; could accept a transfer.
+                // Controller is ready; could accept a transfer.
                 // Do we already have a transfer to go?
                 if let Some(scan_code) = scan_code {
                     // Advance the countdown
@@ -468,12 +479,16 @@ impl Machine {
 
                     // Is the transfer ready?
                     if self.pc_keyboard.is_transfer_ready() {
-                        if self.ppi.try_receive_scan_code(scan_code) {
+                        let accepted = match self.at_keyboard_controller.as_mut() {
+                            Some(controller) => controller.try_receive_scan_code(scan_code),
+                            None => self.ppi.try_receive_scan_code(scan_code),
+                        };
+                        if accepted {
                             self.pc_keyboard.pop_front();
                             self.pc_keyboard.reset_transfer_countdown();
                         }
-                        // Synchronize PIC with PPI
-                        self.pic.set_irq_line(1, self.ppi.irq_output());
+                        // Synchronize PIC with controller
+                        self.sync_keyboard_irq();
                     }
                 } else {
                     // There is no transfer to go, so reset the transfer countdown
@@ -602,7 +617,9 @@ impl Machine {
                 Ok(result)
             }
             0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
-                Ok(keyb_con.read(port))
+                let value = keyb_con.read(port);
+                self.sync_keyboard_irq();
+                Ok(value)
             }
             0x60..=0x63 => Ok(self.ppi.read(port)),
             0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => Ok(rtc_cmos.read(port)),
@@ -636,10 +653,11 @@ impl Machine {
                 if keyb_con.take_reset_request() {
                     self.cpu.reset();
                 }
+                self.sync_keyboard_irq();
             }
             0x60..=0x63 => {
                 self.ppi.write(port, value);
-                self.pic.set_irq_line(1, self.ppi.irq_output());
+                self.sync_keyboard_irq();
             }
             0x70 | 0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => {
                 rtc_cmos.write(port, value);
