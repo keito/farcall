@@ -1,6 +1,21 @@
 use super::AtKeyboardController;
 
 #[test]
+fn read_keyboard_id_reflects_the_current_controller_translation_bit() {
+    let mut controller = AtKeyboardController::new();
+    // The controller translates the second ID byte like the Set 2 code for F7.
+    for (command_byte, last_byte) in [(0x45, 0x41), (0x05, 0x83)] {
+        controller.write(0x64, 0x60);
+        controller.write(0x60, command_byte);
+        controller.write(0x60, 0xF2);
+        for expected in [0xFA, 0xAB, last_byte] {
+            assert_eq!(controller.read(0x60), expected);
+        }
+        assert_eq!(controller.read(0x64) & 1, 0);
+    }
+}
+
+#[test]
 fn set_leds_consumes_one_data_byte_without_changing_scanning() {
     let mut controller = AtKeyboardController::new();
     // F5h would disable scanning if interpreted as a command.
@@ -59,13 +74,20 @@ fn keyboard_reset_replies_in_order_without_resetting_the_cpu_or_a20() {
     controller.write(0x64, 0xD1);
     controller.write(0x60, 0xCD); // Keep reset inactive and disable A20.
 
+    controller.write(0x60, 0xF5); // Disable scanning before reset.
+    assert_eq!(controller.read(0x60), 0xFA);
+    assert!(!controller.try_receive_scan_code(0x1E));
+
     controller.write(0x60, 0xFF);
     assert_eq!(controller.read(0x64) & 0x05, 0x05);
-    assert_eq!(controller.read(0x64) & 0x05, 0x05);
+    assert!(!controller.try_receive_scan_code(0x1E));
     assert_eq!(controller.read(0x60), 0xFA);
     assert_eq!(controller.read(0x64) & 0x05, 0x05);
+    assert!(!controller.try_receive_scan_code(0x1E));
     assert_eq!(controller.read(0x60), 0xAA);
     assert_eq!(controller.read(0x64) & 0x05, 0x04);
+    assert!(controller.try_receive_scan_code(0x1E));
+    assert_eq!(controller.read(0x60), 0x1E);
     assert_eq!(controller.output_port, 0xCD);
     assert!(!controller.a20_enabled());
     assert!(!controller.take_reset_request());

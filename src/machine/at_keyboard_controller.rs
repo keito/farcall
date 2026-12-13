@@ -11,6 +11,7 @@ pub(super) struct AtKeyboardController {
     reset_requested: bool,
     scan_enabled: bool,
     state: AtKeyboardState,
+    typematic: u8,
 }
 
 #[derive(PartialEq, Eq)]
@@ -19,9 +20,12 @@ enum AtKeyboardState {
     CommandByteExpected,
     LedDataExpected,
     OutputDataExpected,
+    TypematicDataExpected,
 }
 
 impl AtKeyboardController {
+    const DEFAULT_TYPEMATIC: u8 = 0x2B; // 500ms delay, ~10.9 repetitions per second
+
     pub(super) fn new() -> Self {
         Self {
             command_byte: 0,
@@ -31,6 +35,7 @@ impl AtKeyboardController {
             reset_requested: false,
             scan_enabled: true,
             state: AtKeyboardState::Idle,
+            typematic: Self::DEFAULT_TYPEMATIC,
         }
     }
 
@@ -44,7 +49,13 @@ impl AtKeyboardController {
 
     pub(super) fn can_receive_scan_code(&self) -> bool {
         let interface_enabled = self.command_byte & 0x10 == 0;
-        self.scan_enabled && self.output_buffer.is_empty() && interface_enabled
+        self.scan_enabled
+            && self.output_buffer.is_empty()
+            && interface_enabled
+            && !matches!(
+                self.state,
+                AtKeyboardState::TypematicDataExpected | AtKeyboardState::LedDataExpected
+            )
     }
 
     pub(super) fn try_receive_scan_code(&mut self, scan_code: u8) -> bool {
@@ -93,9 +104,33 @@ impl AtKeyboardController {
                         self.output_buffer.push_back(0xFA);
                         self.state = AtKeyboardState::Idle;
                     }
+                    _ if self.state == AtKeyboardState::TypematicDataExpected => {
+                        self.typematic = value & 0x7F;
+                        self.output_buffer.push_back(0xFA);
+                        self.state = AtKeyboardState::Idle;
+                    }
                     0xED => {
                         self.output_buffer.push_back(0xFA);
                         self.state = AtKeyboardState::LedDataExpected;
+                    }
+                    0xEE => {
+                        // Echo
+                        self.output_buffer.push_back(0xEE);
+                    }
+                    0xF2 => {
+                        // Read Keyboard ID
+                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(0xAB);
+                        self.output_buffer.push_back(if self.translation_enabled() {
+                            0x41
+                        } else {
+                            0x83
+                        });
+                    }
+                    0xF3 => {
+                        // Expect Typematic data
+                        self.output_buffer.push_back(0xFA);
+                        self.state = AtKeyboardState::TypematicDataExpected;
                     }
                     0xF4 => {
                         // Enable
@@ -105,12 +140,21 @@ impl AtKeyboardController {
                     0xF5 => {
                         // Default Disable
                         self.scan_enabled = false;
+                        self.typematic = Self::DEFAULT_TYPEMATIC;
                         self.output_buffer.push_back(0xFA);
+                    }
+                    0xF6 => {
+                        // Set Defaults
+                        self.typematic = Self::DEFAULT_TYPEMATIC;
+                        self.output_buffer.push_back(0xFA);
+                        self.scan_enabled = true;
                     }
                     0xFF => {
                         // Keyboard reset
+                        self.typematic = Self::DEFAULT_TYPEMATIC;
                         self.output_buffer.push_back(0xFA);
                         self.output_buffer.push_back(0xAA);
+                        self.scan_enabled = true;
                     }
                     _ => {}
                 }
@@ -152,5 +196,10 @@ impl AtKeyboardController {
             },
             _ => (),
         }
+    }
+
+    /// Whether we're doing the 8042 translation from Scan Code Set 2 to Set 1
+    fn translation_enabled(&self) -> bool {
+        self.command_byte & 0x40 != 0
     }
 }
