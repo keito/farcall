@@ -4,9 +4,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
-use crate::machine::{
-    BootMode, DiskImageConfig, DiskType, Machine, MachineConfig, MachineModel, MachineStepResult,
-};
+use crate::machine::{BootMode, Machine, MachineConfig, MachineModel, MachineStepResult};
 use crate::memory::{Memory, MemoryBus, PhysAddr, read_buffer};
 use crate::registers::SegmentReg;
 
@@ -39,24 +37,18 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
         let target = 0xFE100 - base;
         bytes[target..target + 3].copy_from_slice(&[0xB8, 0x34, 0x12]); // MOV AX,1234h.
         let rom = files.0.join("bios.rom");
-        let floppy = files.0.join("floppy.img");
         fs::write(&rom, &bytes).unwrap();
-        fs::write(&floppy, [0u8; 512]).unwrap();
 
         // Exercise Machine::new so model forwarding, initial A20 and reset
         // state are checked together with the installed ROM mappings.
         let mut machine = Machine::new(
             MachineConfig { model },
-            BootMode::Floppy {
-                drive_a: DiskImageConfig {
-                    path: floppy,
-                    disk_type: DiskType::Floppy360,
-                    write_protected: true,
-                },
+            BootMode::Rom {
+                drive_a: None,
                 drive_b: None,
                 hdd: None,
                 hdd_geometry: None,
-                rom: Some(rom),
+                rom,
                 rom_fixed_disk: None,
                 rom_vga: None,
             },

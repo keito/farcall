@@ -37,8 +37,8 @@ enum FrontendChoice {
 #[command(group(
     clap::ArgGroup::new("input")
         .required(true)
-        .multiple(false)
-        .args(["com", "floppy_a"])
+        .multiple(true)
+        .args(["com", "floppy_a", "rom"])
 ))]
 struct Cli {
     /// COM file to run with DOS + BIOS emulation
@@ -46,7 +46,7 @@ struct Cli {
     com: Option<PathBuf>,
 
     /// Image for floppy drive A to boot from; turns off DOS emulation
-    #[arg(long)]
+    #[arg(long, conflicts_with = "com")]
     floppy_a: Option<PathBuf>,
 
     /// Floppy A image type; defaults to 180k
@@ -77,8 +77,8 @@ struct Cli {
     #[arg(long, value_enum, default_value_t)]
     machine: MachineModel,
 
-    /// Load a BIOS ROM image; turns off BIOS emulation. Requires --floppy-a
-    #[arg(long, requires = "floppy_a", conflicts_with = "com")]
+    /// Load a BIOS ROM image; turns off BIOS emulation
+    #[arg(long, conflicts_with = "com")]
     rom: Option<PathBuf>,
 
     /// Load a fixed-disk option ROM. Requires --rom
@@ -110,24 +110,29 @@ struct Cli {
 fn main() -> anyhow::Result<process::ExitCode> {
     let cli = Cli::parse();
 
-    let boot_mode = if let Some(floppy_a) = cli.floppy_a {
-        BootMode::Floppy {
-            drive_a: DiskImageConfig {
-                path: floppy_a,
-                disk_type: cli.floppy_a_type.unwrap_or(DiskType::Floppy180),
-                write_protected: cli.floppy_a_read_only,
-            },
-            drive_b: cli.floppy_b.map(|floppy_b| DiskImageConfig {
-                path: floppy_b,
-                disk_type: cli.floppy_b_type.unwrap_or(DiskType::Floppy180),
-                write_protected: false,
-            }),
+    let drive_a = cli.floppy_a.map(|path| DiskImageConfig {
+        path,
+        disk_type: cli.floppy_a_type.unwrap_or(DiskType::Floppy180),
+        write_protected: cli.floppy_a_read_only,
+    });
+    let drive_b = cli.floppy_b.map(|path| DiskImageConfig {
+        path,
+        disk_type: cli.floppy_b_type.unwrap_or(DiskType::Floppy180),
+        write_protected: false,
+    });
+
+    let boot_mode = if let Some(rom) = cli.rom {
+        BootMode::Rom {
+            drive_a,
+            drive_b,
             hdd: cli.hdd,
             hdd_geometry: cli.hdd_geometry,
-            rom: cli.rom,
+            rom,
             rom_fixed_disk: cli.rom_fixed_disk,
             rom_vga: cli.rom_vga,
         }
+    } else if let Some(drive_a) = drive_a {
+        BootMode::Floppy { drive_a, drive_b }
     } else {
         BootMode::Com {
             program: cli.com.expect("clap requires --com or --floppy-a"),

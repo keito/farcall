@@ -6,10 +6,7 @@ use std::{
 };
 
 use super::Machine;
-use crate::machine::{
-    BootMode, DiskGeometry, MachineConfig,
-    disk::{DiskImageConfig, DiskType},
-};
+use crate::machine::{BootMode, DiskGeometry, MachineConfig};
 
 const IMAGE_SIZE: u64 = 32 * 16 * 63 * 512;
 const DATA: u16 = 0x300;
@@ -35,7 +32,6 @@ impl TestDisk {
         let mut file = File::create(disk.directory.join("hdd.img")).unwrap();
         file.set_len(IMAGE_SIZE).unwrap();
         file.write_all(&[0xA5; 512]).unwrap();
-        fs::write(disk.directory.join("floppy.img"), [0u8; 512]).unwrap();
         fs::write(disk.directory.join("bios.rom"), [0u8; 8192]).unwrap();
         let mut option_rom = [0u8; 512];
         option_rom[..4].copy_from_slice(&[0x55, 0xAA, 1, 0xCB]); // RETF entry.
@@ -56,16 +52,12 @@ impl TestDisk {
     ) -> anyhow::Result<Machine> {
         Machine::new(
             MachineConfig::default(),
-            BootMode::Floppy {
-                drive_a: DiskImageConfig {
-                    path: self.directory.join("floppy.img"),
-                    disk_type: DiskType::Floppy720,
-                    write_protected: true,
-                },
+            BootMode::Rom {
+                drive_a: None,
                 drive_b: None,
                 hdd: image,
                 hdd_geometry: geometry,
-                rom: Some(self.directory.join("bios.rom")),
+                rom: self.directory.join("bios.rom"),
                 rom_fixed_disk: Some(self.directory.join("option.rom")),
                 rom_vga: None,
             },

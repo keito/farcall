@@ -223,7 +223,17 @@ impl Machine {
                 let data = fs::read(program).context("Failed to read COM file")?;
                 machine.load_com(&data)?;
             }
-            BootMode::Floppy {
+            BootMode::Floppy { drive_a, drive_b } => {
+                let data = fs::read(drive_a.path).context("Failed to read Floppy A image")?;
+                machine.load_boot_sector(&data)?;
+                machine.load_floppy_image(0, data, drive_a.disk_type, drive_a.write_protected);
+
+                if let Some(drive_b) = drive_b {
+                    let data = fs::read(drive_b.path).context("Failed to read Floppy B image")?;
+                    machine.load_floppy_image(1, data, drive_b.disk_type, drive_b.write_protected);
+                }
+            }
+            BootMode::Rom {
                 drive_a,
                 drive_b,
                 hdd,
@@ -235,61 +245,67 @@ impl Machine {
                 // Initialize CMOS with floppy settings
                 if let Some(rtc_cmos) = machine.rtc_cmos.as_mut() {
                     // Set installed floppy drive types
-                    let floppy_types = (drive_a.disk_type.cmos_drive_type_code() << 4)
-                        | drive_b
-                            .as_ref()
-                            .map(|d| d.disk_type.cmos_drive_type_code())
-                            .unwrap_or(0);
+                    let drive_a_type_code = drive_a
+                        .as_ref()
+                        .map(|d| d.disk_type.cmos_drive_type_code())
+                        .unwrap_or(0);
+                    let drive_b_type_code = drive_b
+                        .as_ref()
+                        .map(|d| d.disk_type.cmos_drive_type_code())
+                        .unwrap_or(0);
+                    let floppy_types = (drive_a_type_code << 4) | drive_b_type_code;
                     rtc_cmos.set_register(0x10, floppy_types);
-                    // (VirtualBox BIOS) Set first floppy as first boot device
-                    rtc_cmos.set_register(0x3D, 0x01);
+                    // (VirtualBox BIOS) Set first boot device to floppy A or HDD
+                    let boot_device = if drive_a.is_some() { 0x01 } else { 0x02 };
+                    rtc_cmos.set_register(0x3D, boot_device);
                 }
 
-                let data = fs::read(drive_a.path).context("Failed to read Floppy A image")?;
-                machine.load_boot_sector(data, drive_a.disk_type, drive_a.write_protected)?;
-
-                if let Some(rom_path) = rom {
-                    machine
-                        .load_rom(&rom_path, config.model)
-                        .context("Failed to load ROM")?;
-
-                    if config.model == MachineModel::IbmPc {
-                        machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
-                        machine.cpu.ip = 0x0000;
-                    } else {
-                        machine.cpu.reset();
-                    }
-
-                    if let Some(rom_fixed_disk) = rom_fixed_disk {
-                        machine
-                            .load_option_rom(&rom_fixed_disk, PhysAddr::from_20bit(0xC8000))
-                            .context("Failed to load fixed disk option ROM")?;
-
-                        // Load hard disk image
-                        let image = hdd
-                            .map(|hdd_path| {
-                                let file = OpenOptions::new()
-                                    .read(true)
-                                    .write(true)
-                                    .open(hdd_path)
-                                    .context("Failed to open hard disk image")?;
-                                Ok::<_, anyhow::Error>(file)
-                            })
-                            .transpose()?;
-
-                        machine.xt_cf = Some(XtCf::new(image, hdd_geometry)?);
-                    }
-
-                    if let Some(rom_vga) = rom_vga {
-                        machine
-                            .load_option_rom(&rom_vga, PhysAddr::from_20bit(0xC0000))
-                            .context("Failed to load VGA option ROM")?;
-                    }
+                if let Some(drive_a) = drive_a {
+                    let data = fs::read(drive_a.path).context("Failed to read Floppy A image")?;
+                    machine.load_floppy_image(0, data, drive_a.disk_type, drive_a.write_protected);
                 }
 
                 if let Some(drive_b) = drive_b {
                     let data = fs::read(drive_b.path).context("Failed to read Floppy B image")?;
                     machine.load_floppy_image(1, data, drive_b.disk_type, drive_b.write_protected);
+                }
+
+                machine
+                    .load_rom(&rom, config.model)
+                    .context("Failed to load ROM")?;
+
+                if let Some(rom_fixed_disk) = rom_fixed_disk {
+                    machine
+                        .load_option_rom(&rom_fixed_disk, PhysAddr::from_20bit(0xC8000))
+                        .context("Failed to load fixed disk option ROM")?;
+
+                    // Load hard disk image
+                    let image = hdd
+                        .map(|hdd_path| {
+                            let file = OpenOptions::new()
+                                .read(true)
+                                .write(true)
+                                .open(hdd_path)
+                                .context("Failed to open hard disk image")?;
+                            Ok::<_, anyhow::Error>(file)
+                        })
+                        .transpose()?;
+
+                    machine.xt_cf = Some(XtCf::new(image, hdd_geometry)?);
+                }
+
+                if let Some(rom_vga) = rom_vga {
+                    machine
+                        .load_option_rom(&rom_vga, PhysAddr::from_20bit(0xC0000))
+                        .context("Failed to load VGA option ROM")?;
+                }
+
+                // Reset CPU
+                if config.model == MachineModel::IbmPc {
+                    machine.cpu.cs = SegmentState::from_real_mode_value(0xFFFF);
+                    machine.cpu.ip = 0x0000;
+                } else {
+                    machine.cpu.reset();
                 }
             }
         }
@@ -967,12 +983,7 @@ impl Machine {
         Ok(())
     }
 
-    fn load_boot_sector(
-        &mut self,
-        bytes: Vec<u8>,
-        image_type: DiskType,
-        write_protected: bool,
-    ) -> Result<(), MachineError> {
+    fn load_boot_sector(&mut self, bytes: &[u8]) -> Result<(), MachineError> {
         if bytes.len() < 512 {
             return Err(MachineError::BootSectorError(
                 "Boot sector must be at least 512 bytes long".to_string(),
@@ -986,9 +997,6 @@ impl Machine {
         self.cpu.ip = 0x7C00;
         // Pretend we loaded the boot sector from the first floppy drive
         self.cpu.set_reg(Reg8::Dl, 0);
-
-        // Keep the floppy image in machine
-        self.load_floppy_image(0, bytes, image_type, write_protected);
 
         Ok(())
     }
@@ -1136,11 +1144,15 @@ pub(crate) enum BootMode {
     Floppy {
         drive_a: DiskImageConfig,
         drive_b: Option<DiskImageConfig>,
-        hdd: Option<PathBuf>,
-        hdd_geometry: Option<DiskGeometry>,
-        rom: Option<PathBuf>,
+    },
+    Rom {
+        rom: PathBuf,
         rom_fixed_disk: Option<PathBuf>,
         rom_vga: Option<PathBuf>,
+        drive_a: Option<DiskImageConfig>,
+        drive_b: Option<DiskImageConfig>,
+        hdd: Option<PathBuf>,
+        hdd_geometry: Option<DiskGeometry>,
     },
 }
 
@@ -1150,17 +1162,6 @@ impl BootMode {
     }
 
     pub fn is_rom(&self) -> bool {
-        match self {
-            BootMode::Com { .. } => false,
-            BootMode::Floppy {
-                drive_a: _,
-                drive_b: _,
-                hdd: _,
-                hdd_geometry: _,
-                rom,
-                rom_fixed_disk: _,
-                rom_vga: _,
-            } => rom.is_some(),
-        }
+        matches!(self, BootMode::Rom { .. })
     }
 }
