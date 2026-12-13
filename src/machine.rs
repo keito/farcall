@@ -621,6 +621,10 @@ impl Machine {
             }
             0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
                 let value = keyb_con.read(port);
+                if port == 0x60 {
+                    // Deassert IRQ after each byte is read
+                    self.pic.set_irq_line(1, false);
+                }
                 self.sync_keyboard_irq();
                 Ok(value)
             }

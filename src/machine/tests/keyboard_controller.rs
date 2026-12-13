@@ -16,13 +16,29 @@ fn at_keyboard_machine() -> Machine {
 
 fn receive_keyboard_irq(machine: &mut Machine, expected: u8) {
     // Check before polling. Reading status must not be what raises IRQ1.
-    assert!(machine.pic.interrupt_pending());
+    assert!(
+        machine.pic.interrupt_pending(),
+        "missing IRQ1 for {expected:02X}h"
+    );
     assert_eq!(machine.pic.acknowledge().unwrap(), 0x09);
     assert_eq!(machine.read_port8(0x64).unwrap() & 1, 1);
     assert_eq!(machine.read_port8(0x60).unwrap(), expected);
     machine.write_port8(0x20, 0x20).unwrap(); // End of interrupt.
+}
+
+fn assert_keyboard_idle(machine: &mut Machine) {
     assert!(!machine.pic.interrupt_pending());
     assert_eq!(machine.read_port8(0x64).unwrap() & 1, 0);
+}
+
+#[test]
+fn at_keyboard_id_raises_irq1_for_each_reply_byte() {
+    let mut machine = at_keyboard_machine();
+    machine.write_port8(0x60, 0xF2).unwrap();
+    for expected in [0xFA, 0xAB, 0x41] {
+        receive_keyboard_irq(&mut machine, expected);
+    }
+    assert_keyboard_idle(&mut machine);
 }
 
 #[test]
@@ -49,6 +65,7 @@ fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() 
     for expected in [0x48, 0xC8, 0xE0, 0x48, 0xE0, 0xC8] {
         advance(&mut machine);
         receive_keyboard_irq(&mut machine, expected);
+        assert_keyboard_idle(&mut machine);
     }
 }
 
@@ -58,6 +75,7 @@ fn at_led_command_and_data_each_raise_irq1_without_polling() {
     for byte in [0xED, 0x04] {
         machine.write_port8(0x60, byte).unwrap();
         receive_keyboard_irq(&mut machine, 0xFA);
+        assert_keyboard_idle(&mut machine);
     }
 }
 
