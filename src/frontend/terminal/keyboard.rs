@@ -433,6 +433,8 @@ pub(crate) fn crossterm_to_pc_scan_code(event: &CTKeyEvent) -> Option<ScanCode> 
         (CTKeyCode::F(8), _) => Standard(0x42),
         (CTKeyCode::F(9), _) => Standard(0x43),
         (CTKeyCode::F(10), _) => Standard(0x44),
+        (CTKeyCode::F(11), _) => Standard(0x57),
+        (CTKeyCode::F(12), _) => Standard(0x58),
         (CTKeyCode::Modifier(ModifierKeyCode::LeftShift), _) => Standard(0x2A),
         (CTKeyCode::Modifier(ModifierKeyCode::RightShift), _) => Standard(0x36),
         (CTKeyCode::Modifier(ModifierKeyCode::LeftControl), _) => Standard(0x1D),

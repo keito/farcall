@@ -68,6 +68,8 @@ pub(crate) fn winit_to_pc_scan_code(key: KeyCode) -> Option<ScanCode> {
         KeyCode::F8 => Standard(0x42),
         KeyCode::F9 => Standard(0x43),
         KeyCode::F10 => Standard(0x44),
+        KeyCode::F11 => Standard(0x57),
+        KeyCode::F12 => Standard(0x58),
         KeyCode::ShiftLeft => Standard(0x2A),
         KeyCode::ShiftRight => Standard(0x36),
         KeyCode::ControlLeft => Standard(0x1D),
