@@ -73,6 +73,7 @@ pub struct Machine {
     keyboard_input_mode: KeyboardInputMode,
     load_mode: LoadMode,
     memory: PhysicalMemory,
+    model: MachineModel,
     pc_keyboard: PcKeyboard,
     pic: Pic,
     pit: Pit,
@@ -183,6 +184,7 @@ impl Machine {
             },
             load_mode,
             memory: PhysicalMemory::new(memory_size),
+            model: config.model,
             pc_keyboard: PcKeyboard::new(),
             pic: Pic::new(),
             pit: Pit::new(),
@@ -622,7 +624,15 @@ impl Machine {
                 self.sync_keyboard_irq();
                 Ok(value)
             }
-            0x60..=0x63 => Ok(self.ppi.read(port)),
+            0x60..=0x63 => {
+                let mut value = self.ppi.read(port);
+                // TODO: Emulate DRAM refresh bit more correctly
+                if port == 0x61 && self.model == MachineModel::IbmAt {
+                    let refresh = ((self.total_elapsed_cycles() / 72) & 1) as u8;
+                    value = (value & !0x10) | (refresh << 4);
+                }
+                Ok(value)
+            }
             0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => Ok(rtc_cmos.read(port)),
             0x80 => Ok(self.post_code),
             0x300 | 0x302 | 0x30E if let Some(xt_cf) = self.xt_cf.as_mut() => Ok(xt_cf.read(port)),

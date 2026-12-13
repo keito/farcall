@@ -20,6 +20,7 @@ const PREFIXED_CASES: &[(&[u8], u16)] = &[
 
 fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
     let mut machine = Machine {
+        model: super::MachineModel::IbmAt,
         at_keyboard_controller: None,
         vga_video: None,
         rtc_cmos: None,

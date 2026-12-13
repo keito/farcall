@@ -82,6 +82,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
     cpu.bp = 0x9ABC;
     cpu.flags = 0xFFD7;
     Machine {
+        model: super::MachineModel::IbmPc,
         at_keyboard_controller: None,
         vga_video: None,
         rtc_cmos: None,
