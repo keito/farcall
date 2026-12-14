@@ -19,6 +19,7 @@ use cga_video::CgaVideo;
 use disk::FloppyDisk;
 use dma::Dma;
 use dos::{Dos, DosError};
+use dosbox_integration::DosBoxIntegration;
 use fdc::FdcRequest;
 use fdc::{Fdc, FdcDataRequest};
 use pc_keyboard::PcKeyboard;
@@ -48,6 +49,7 @@ mod config;
 mod disk;
 mod dma;
 mod dos;
+mod dosbox_integration;
 mod fdc;
 mod pc_keyboard;
 mod pic;
@@ -69,6 +71,7 @@ pub struct Machine {
     cpu: Cpu,
     dma: Dma,
     dos: Option<Dos>,
+    dosbox_integration: Option<DosBoxIntegration>,
     fdc: Fdc,
     floppy_images: [Option<FloppyDisk>; 2],
     keyboard_input_mode: KeyboardInputMode,
@@ -171,13 +174,14 @@ impl Machine {
 
         let mut machine = Machine {
             at_keyboard_controller: (config.model == MachineModel::IbmAt)
-                .then(|| AtKeyboardController::new()),
+                .then(AtKeyboardController::new),
             bios: (!boot_mode.is_rom()).then(|| Bios::new(config.model)),
             bios_keyboard: BiosKeyboard::new(),
             cga_video: CgaVideo::new(),
             cpu: Cpu::new(cpu_model, verbosity),
             dma: Dma::new(),
-            dos: boot_mode.is_com().then(|| Dos::new()),
+            dos: boot_mode.is_com().then(Dos::new),
+            dosbox_integration: (config.model == MachineModel::IbmAt).then(DosBoxIntegration::new),
             fdc: Fdc::new(),
             floppy_images: [None, None],
             keyboard_input_mode: if boot_mode.is_rom() {
@@ -194,11 +198,11 @@ impl Machine {
             pit_cycle_remainder: 0,
             post_code: 0xFF,
             ppi: Ppi::new(),
-            rtc_cmos: (config.model == MachineModel::IbmAt).then(|| RtcCmos::new()),
+            rtc_cmos: (config.model == MachineModel::IbmAt).then(RtcCmos::new),
             synthetic_int09_pending: false,
             total_elapsed_cycles: 0,
             verbosity,
-            vga_video: (config.model == MachineModel::IbmAt).then(|| VgaVideo::new()),
+            vga_video: (config.model == MachineModel::IbmAt).then(VgaVideo::new),
             xt_cf: None,
         };
 
@@ -375,6 +379,22 @@ impl Machine {
         if let Some(controller) = &mut self.at_keyboard_controller {
             controller.move_mouse_by(dx, dy);
         }
+    }
+
+    pub fn set_mouse_position(&mut self, x: u16, y: u16) {
+        if let Some(device) = &mut self.dosbox_integration {
+            if device.set_mouse_position(x, y)
+                && let Some(controller) = &mut self.at_keyboard_controller
+            {
+                controller.request_mouse_report();
+            }
+        }
+    }
+
+    pub fn absolute_mouse_enabled(&self) -> bool {
+        self.dosbox_integration
+            .as_ref()
+            .is_some_and(|d| d.mouse_notify_enabled())
     }
 
     pub fn set_mouse_buttons(&mut self, left: bool, right: bool, middle: bool) {
@@ -641,6 +661,9 @@ impl Machine {
     fn read_port8(&mut self, port: u16) -> Result<u8, MachineError> {
         match port {
             0x20 | 0x21 | 0xA0 | 0xA1 => Ok(self.pic.read(port)),
+            0x28..=0x2A if let Some(device) = &mut self.dosbox_integration => {
+                Ok(device.read8(port))
+            }
             0x40..=0x43 => Ok(self.pit.read(port)),
             0x3B0..=0x3BB | 0x3C0..=0x3DF if let Some(vga_video) = &mut self.vga_video => {
                 Ok(vga_video.read(port))
@@ -679,6 +702,11 @@ impl Machine {
     }
 
     fn read_port16(&mut self, port: u16) -> Result<u16, MachineError> {
+        if let Some(device) = &mut self.dosbox_integration
+            && matches!(port, 0x28..=0x29)
+        {
+            return Ok(device.read16(port));
+        };
         let low = self.read_port8(port)?;
         let high = self.read_port8(port.wrapping_add(1))?;
         Ok(u16::from_le_bytes([low, high]))
@@ -691,6 +719,9 @@ impl Machine {
             }
             0x20 | 0x21 | 0xA0 | 0xA1 => {
                 self.pic.write(port, value);
+            }
+            0x28..=0x2A if let Some(device) = &mut self.dosbox_integration => {
+                device.write8(port, value)
             }
             0x40..=0x43 => {
                 self.pit.write(port, value);
@@ -761,6 +792,11 @@ impl Machine {
     }
 
     fn write_port16(&mut self, port: u16, value: u16) -> Result<(), MachineError> {
+        if let Some(device) = &mut self.dosbox_integration
+            && matches!(port, 0x28..=0x29)
+        {
+            return Ok(device.write16(port, value));
+        };
         let [low, high] = value.to_le_bytes();
         self.write_port8(port, low)?;
         self.write_port8(port.wrapping_add(1), high)?;

@@ -20,6 +20,7 @@ pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
         cpu: Cpu::new(CpuModel::I80286, 0),
         dma: Dma::new(),
         dos: None,
+        dosbox_integration: None,
         fdc: Fdc::new(),
         floppy_images: [None, None],
         keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,

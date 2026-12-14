@@ -263,6 +263,10 @@ impl AtKeyboardController {
         self.mouse.move_by(dx, dy);
     }
 
+    pub(super) fn request_mouse_report(&mut self) {
+        self.mouse.request_report();
+    }
+
     pub(super) fn set_mouse_buttons(&mut self, left: bool, right: bool, middle: bool) {
         self.mouse.set_buttons(left, right, middle);
     }

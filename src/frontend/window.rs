@@ -174,6 +174,12 @@ impl ApplicationHandler for App<'_> {
                         }
                     }
                 }
+
+                // If absolute mouse support has been enabled, release the mouse
+                if self.mouse_captured && self.machine.absolute_mouse_enabled() {
+                    self.release_mouse(&window);
+                }
+
                 window.pre_present_notify();
                 let pixels = self.pixels.as_mut().unwrap();
 
@@ -253,6 +259,17 @@ impl ApplicationHandler for App<'_> {
                     }
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                let size = window.inner_size();
+                let margin = (12.0 * window.scale_factor()) as f32;
+                let (x, y, width, height) = cga_renderer::viewport(size.width, size.height, margin);
+                let normalized_x = ((position.x - x as f64) / width as f64).clamp(0.0, 1.0);
+                let normalized_y = ((position.y - y as f64) / height as f64).clamp(0.0, 1.0);
+                self.machine.set_mouse_position(
+                    (normalized_x * u16::MAX as f64).round() as u16,
+                    (normalized_y * u16::MAX as f64).round() as u16,
+                );
+            }
             WindowEvent::CursorLeft { .. } if self.mouse_captured => {
                 self.release_mouse(&window);
             }
@@ -260,7 +277,7 @@ impl ApplicationHandler for App<'_> {
                 let pressed = state == ElementState::Pressed;
 
                 // Capture mouse on left button click
-                if !self.mouse_captured {
+                if !self.mouse_captured && !self.machine.absolute_mouse_enabled() {
                     if pressed && button == MouseButton::Left {
                         self.capture_mouse(&window);
                     }

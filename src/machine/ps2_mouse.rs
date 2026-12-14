@@ -7,7 +7,7 @@ pub(super) struct Ps2Mouse {
     scaling_2_to_1: bool,
     state: Ps2MouseState,
     // Buttons
-    buttons_changed: bool,
+    report_requested: bool,
     left_pressed: bool,
     right_pressed: bool,
     middle_pressed: bool,
@@ -33,7 +33,7 @@ impl Ps2Mouse {
             sample_rate: 100,
             scaling_2_to_1: false,
             state: Ps2MouseState::Idle,
-            buttons_changed: false,
+            report_requested: false,
             left_pressed: false,
             right_pressed: false,
             middle_pressed: false,
@@ -122,18 +122,22 @@ impl Ps2Mouse {
     pub(super) fn set_buttons(&mut self, left: bool, right: bool, middle: bool) {
         if left != self.left_pressed || right != self.right_pressed || middle != self.middle_pressed
         {
-            self.buttons_changed = true;
+            self.report_requested = true;
             self.left_pressed = left;
             self.right_pressed = right;
             self.middle_pressed = middle;
         }
     }
 
+    pub(super) fn request_report(&mut self) {
+        self.report_requested = true;
+    }
+
     // Unsolicited report from mouse
     pub(super) fn take_report(&mut self) -> Option<[u8; 3]> {
         if !self.reporting_enabled
             || self.state != Ps2MouseState::Idle
-            || (self.movement_x == 0 && self.movement_y == 0 && !self.buttons_changed)
+            || (self.movement_x == 0 && self.movement_y == 0 && !self.report_requested)
         {
             return None;
         }
@@ -170,7 +174,7 @@ impl Ps2Mouse {
     fn clear_movement(&mut self) {
         self.movement_x = 0;
         self.movement_y = 0;
-        self.buttons_changed = false;
+        self.report_requested = false;
     }
 
     fn movement_packet(&self, dx: i16, dy: i16) -> [u8; 3] {

@@ -134,7 +134,7 @@ impl CgaRenderer {
     }
 }
 
-fn viewport(width: u32, height: u32, margin: f32) -> (f32, f32, f32, f32) {
+pub(super) fn viewport(width: u32, height: u32, margin: f32) -> (f32, f32, f32, f32) {
     let width = width as f32;
     let height = height as f32;
 

@@ -92,6 +92,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
         dma: Dma::new(),
         memory: memory_with_fill(0x40000, 0xCC),
         dos: None,
+        dosbox_integration: None,
         fdc: Fdc::new(),
         floppy_images: [image.map(floppy_360kib), None],
         pit_cycle_remainder: 0,

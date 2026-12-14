@@ -65,6 +65,82 @@ fn machine_for_program(model: super::MachineModel, program: &[u8]) -> Machine {
 }
 
 #[test]
+fn dosbox_reset_and_identification_probe_succeeds_only_on_at() {
+    let program = [
+        0xB8, 0x56, 0x4D, // MOV AX,4D56h
+        0xE7, 0x28, // OUT 28h,AX advances only the index by two bytes.
+        0xE4, 0x2A, // IN AL,2Ah reads the byte positions.
+        0xB0, 0xFF, // MOV AL,FFh
+        0xE6, 0x2A, // Reset interface.
+        0xB0, 0x00, 0xE6, 0x2A, // Reset latches.
+        0xE5, 0x29, 0x89, 0xC3, // IN AX,29h / MOV BX,AX
+        0xE5, 0x29, 0x89, 0xC1, // IN AX,29h / MOV CX,AX
+        0xB0, 0x00, 0xE6, 0x2A, // Reset latches.
+        0xE5, 0x28, 0x89, 0xC2, // IN AX,28h / MOV DX,AX
+        0xE5, 0x28, // IN AX,28h
+        0xB8, 0x00, 0x00, // MOV AX,0
+        0xE6, 0x2A, // Reset latches.
+        0xE7, 0x28, 0xE7, 0x28, // OUT 28h,AX twice selects register 0.
+        0xE6, 0x2A, // Reset latches.
+        0xE5, 0x29, 0x89, 0xC3, // IN AX,29h / MOV BX,AX
+        0xE5, 0x29, // IN AX,29h
+    ];
+    for (model, status, words) in [
+        (MachineModel::IbmAt, 0x80, [0xB0C5, 0x0D05, 0xBB66, 0xAA55]),
+        (MachineModel::IbmPc, 0xFF, [0xFFFF; 4]),
+    ] {
+        let mut machine = machine_for_program(model, &program);
+        for step in 1..=16 {
+            assert!(matches!(
+                machine.step().unwrap(),
+                MachineStepResult::Continue
+            ));
+            if step == 3 {
+                assert_eq!(machine.cpu.ax as u8, status);
+            }
+        }
+        let cpu = &machine.cpu;
+        assert_eq!([cpu.bx, cpu.cx, cpu.dx, cpu.ax], words);
+        for _ in 0..8 {
+            assert!(matches!(
+                machine.step().unwrap(),
+                MachineStepResult::Continue
+            ));
+        }
+        let id = (u32::from(machine.cpu.ax) << 16) | u32::from(machine.cpu.bx);
+        assert_eq!(
+            id,
+            match model {
+                MachineModel::IbmAt => 0xD05B_0740,
+                MachineModel::IbmPc => 0xFFFF_FFFF,
+            }
+        );
+    }
+}
+
+#[test]
+fn dosbox_mouse_position_stays_consistent_across_two_word_reads() {
+    let program = [
+        0xB8, 0x56, 0x4D, 0xE7, 0x28, // Select normalized mouse position, low word.
+        0xB8, 0x43, 0x00, 0xE7, 0x28, // High word.
+        0xE5, 0x29, 0xE5, 0x29, // Read X, then Y.
+        0xE5, 0x29, 0xE5, 0x29, // Read the next pair.
+    ];
+    let mut machine = machine_for_program(MachineModel::IbmAt, &program);
+    machine.set_mouse_position(0x1234, 0x5678);
+    for _ in 0..4 {
+        machine.step().unwrap();
+    }
+    machine.step().unwrap();
+    assert_eq!(machine.cpu.ax, 0x1234);
+    machine.set_mouse_position(0x9ABC, 0xDEF0);
+    for expected in [0x5678, 0x9ABC, 0xDEF0] {
+        machine.step().unwrap();
+        assert_eq!(machine.cpu.ax, expected);
+    }
+}
+
+#[test]
 fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
     // The 8086 saves the address after DIV, unlike later processors' restartable
     // divide faults. Test register and memory forms, including IP wrapping.
@@ -88,6 +164,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     memory: memory_with_fill(0x50000, 0xCC),
                     dma: Dma::new(),
                     dos: Some(Dos::new()),
+                    dosbox_integration: None,
                     fdc: Fdc::new(),
                     floppy_images: [None, None],
                     pit_cycle_remainder: 0,
@@ -233,6 +310,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         memory: memory_with_fill(0x40000, 0xCC),
         dma: Dma::new(),
         dos: Some(Dos::new()),
+        dosbox_integration: None,
         fdc: Fdc::new(),
         floppy_images: [None, None],
         pit_cycle_remainder: 0,
@@ -343,6 +421,7 @@ fn write_service_clears_only_carry() {
         dma: Dma::new(),
         memory: memory_with_fill(16, 0),
         dos: Some(Dos::new()),
+        dosbox_integration: None,
         fdc: Fdc::new(),
         floppy_images: [None, None],
         pit_cycle_remainder: 0,
@@ -396,6 +475,7 @@ fn dos_termination_returns_al_as_exit_code() {
             dma: Dma::new(),
             memory: memory_with_fill(0, 0),
             dos: Some(Dos::new()),
+            dosbox_integration: None,
             fdc: Fdc::new(),
             floppy_images: [None, None],
             pit_cycle_remainder: 0,
@@ -438,6 +518,7 @@ fn machine_for_pending_read(max_bytes: u16) -> Machine {
         dma: Dma::new(),
         memory: memory_with_fill(0x100000, 0xCC),
         dos: Some(Dos::new()),
+        dosbox_integration: None,
         fdc: Fdc::new(),
         floppy_images: [None, None],
         pit_cycle_remainder: 0,
