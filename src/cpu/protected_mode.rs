@@ -12,11 +12,19 @@ pub(crate) struct SegmentDescriptor {
 }
 
 impl SegmentDescriptor {
-    pub fn decode(bytes: [u8; 8]) -> Self {
+    pub(crate) fn decode(bytes: [u8; 8]) -> Self {
         Self {
             base: u32::from_le_bytes([bytes[2], bytes[3], bytes[4], 0]),
             limit: u16::from_le_bytes([bytes[0], bytes[1]]),
             access: bytes[5],
+        }
+    }
+
+    pub(crate) fn decode_loadall(bytes: [u8; 6]) -> Self {
+        Self {
+            base: u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]),
+            access: bytes[3],
+            limit: u16::from_le_bytes([bytes[4], bytes[5]]),
         }
     }
 

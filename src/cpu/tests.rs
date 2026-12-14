@@ -31,6 +31,7 @@ mod io_privilege;
 mod lds;
 mod leave;
 mod lmsw;
+mod loadall;
 mod logic_modrm;
 mod memory_access;
 mod memory_reader;

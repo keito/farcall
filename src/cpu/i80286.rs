@@ -1,6 +1,9 @@
 use crate::{
-    cpu::{CpuFault, MemoryAccess, SegmentState, protected_mode::SegmentDescriptor},
-    memory::{Memory, read_buffer, validate_buffer, write_buffer},
+    cpu::{
+        CpuFault, DescriptorTableRegister, MemoryAccess, SegmentState,
+        protected_mode::SegmentDescriptor,
+    },
+    memory::{Memory, PhysAddr, read_buffer, validate_buffer, write_buffer},
     registers::{Reg8, Reg16, SegmentReg},
 };
 
@@ -318,6 +321,60 @@ impl Cpu {
 
                 self.set_reg(reg, descriptor.limit);
                 self.set_flag(Flag::Zero, true);
+            }
+            0x05 => {
+                // LOADALL - Restore CPU state
+                self.print_instruction(&format_args!("loadall"));
+                if self.is_protected_mode() && self.cpl != 0 {
+                    return Err(CpuFault::GeneralProtection(0).into());
+                }
+                let address = PhysAddr::from_20bit(0x800);
+                let state = read_buffer(memory, address, 102)?;
+                let word = |offset: usize| u16::from_le_bytes([state[offset], state[offset + 1]]);
+                let descriptor = |offset: usize| {
+                    let bytes = state[offset..offset + 6].try_into().unwrap();
+                    SegmentDescriptor::decode_loadall(bytes)
+                };
+                let segment = |value_offset: usize, cache_offset: usize| {
+                    SegmentState::from_descriptor(word(value_offset), descriptor(cache_offset))
+                };
+                let table = |offset: usize| {
+                    let descriptor = descriptor(offset);
+                    DescriptorTableRegister {
+                        base: descriptor.base,
+                        limit: descriptor.limit,
+                    }
+                };
+
+                self.di = word(0x26);
+                self.si = word(0x28);
+                self.bp = word(0x2A);
+                self.sp = word(0x2C);
+                self.bx = word(0x2E);
+                self.dx = word(0x30);
+                self.cx = word(0x32);
+                self.ax = word(0x34);
+
+                self.es = segment(0x24, 0x36);
+                self.cs = segment(0x22, 0x3C);
+                self.ldtr = segment(0x1C, 0x54);
+                self.tr = segment(0x16, 0x60);
+                self.gdtr = table(0x4E);
+                self.idtr = table(0x5A);
+                self.ss = segment(0x20, 0x42);
+                self.ds = segment(0x1E, 0x48);
+
+                // Read MSW, while preserving PE bit
+                self.msw = (self.msw & 0xFFF1) | (word(0x06) & 0x000F);
+
+                self.flags = self.normalize_flags(word(0x18));
+                self.ip = word(0x1A);
+                // CPL in protected mode is derived from SS and CS's DPL
+                self.cpl = if self.is_protected_mode() {
+                    self.ss.cache.as_ref().unwrap().dpl()
+                } else {
+                    0
+                };
             }
             0x06 => {
                 // CLTS - Clear Task Switched
