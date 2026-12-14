@@ -630,8 +630,7 @@ impl Machine {
                 Ok(MachineStepResult::Continue)
             }
             CpuStepResult::PortWrite16 { port, value } => {
-                self.write_port8(port, (value & 0xFF) as u8)?;
-                self.write_port8(port.wrapping_add(1), (value >> 8) as u8)?;
+                self.write_port16(port, value)?;
                 Ok(MachineStepResult::Continue)
             }
         };
@@ -643,20 +642,7 @@ impl Machine {
         match port {
             0x20 | 0x21 | 0xA0 | 0xA1 => Ok(self.pic.read(port)),
             0x40..=0x43 => Ok(self.pit.read(port)),
-            0x3B4
-            | 0x3B5
-            | 0x3BA
-            | 0x3C0
-            | 0x3C1
-            | 0x3C4..=0x3C9
-            | 0x3CC
-            | 0x3CE
-            | 0x3CF
-            | 0x3D4
-            | 0x3D5
-            | 0x3DA
-                if let Some(vga_video) = &mut self.vga_video =>
-            {
+            0x3B0..=0x3BB | 0x3C0..=0x3DF if let Some(vga_video) = &mut self.vga_video => {
                 Ok(vga_video.read(port))
             }
             0x3DA => Ok(self.cga_video.read_status()),
@@ -734,9 +720,7 @@ impl Machine {
                     xt_cf.write(port, value);
                 }
             }
-            0x3B4 | 0x3B5 | 0x3C0 | 0x3C2 | 0x3C4..=0x3C9 | 0x3CE | 0x3CF | 0x3D4 | 0x3D5
-                if let Some(vga_video) = &mut self.vga_video =>
-            {
+            0x3B0..=0x3BB | 0x3C0..=0x3DF if let Some(vga_video) = &mut self.vga_video => {
                 vga_video.write(port, value)
             }
             0x3D4 | 0x3D5 | 0x3D8 | 0x3D9 => {
@@ -773,6 +757,13 @@ impl Machine {
             }
             _ => (),
         };
+        Ok(())
+    }
+
+    fn write_port16(&mut self, port: u16, value: u16) -> Result<(), MachineError> {
+        let [low, high] = value.to_le_bytes();
+        self.write_port8(port, low)?;
+        self.write_port8(port.wrapping_add(1), high)?;
         Ok(())
     }
 
