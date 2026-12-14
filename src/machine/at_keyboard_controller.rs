@@ -5,7 +5,7 @@ mod tests;
 
 pub(super) struct AtKeyboardController {
     command_byte: u8,
-    output_buffer: VecDeque<u8>,
+    output_buffer: VecDeque<OutputByte>,
     output_port: u8,
     led_state: u8,
     reset_requested: bool,
@@ -14,8 +14,23 @@ pub(super) struct AtKeyboardController {
     typematic: u8,
 }
 
+enum OutputByte {
+    Keyboard(u8),
+    Auxiliary(u8),
+    Controller(u8),
+}
+
+impl OutputByte {
+    fn value(self) -> u8 {
+        match self {
+            Self::Keyboard(byte) | Self::Auxiliary(byte) | Self::Controller(byte) => byte,
+        }
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum AtKeyboardState {
+    AuxiliaryDataExpected,
     Idle,
     CommandByteExpected,
     LedDataExpected,
@@ -62,26 +77,44 @@ impl AtKeyboardController {
         if !self.can_receive_scan_code() {
             return false;
         }
-        self.output_buffer.push_back(scan_code);
+        self.output_buffer
+            .push_back(OutputByte::Keyboard(scan_code));
         true
     }
 
     pub(super) fn irq_output(&self) -> bool {
-        self.command_byte & 0x1 != 0 && !self.output_buffer.is_empty()
+        self.command_byte & 0x1 != 0
+            && matches!(
+                self.output_buffer.front(),
+                Some(OutputByte::Keyboard(_)) | Some(OutputByte::Controller(_))
+            )
     }
 
     pub(super) fn read(&mut self, port: u16) -> u8 {
         match port {
-            0x60 => self.output_buffer.pop_front().unwrap_or(0),
+            0x60 => self
+                .output_buffer
+                .pop_front()
+                .map(OutputByte::value)
+                .unwrap_or(0),
             0x64 => {
                 // Read status register
+                // Output buffer full
                 let bit_0 = if self.output_buffer.is_empty() {
                     0x00
                 } else {
                     0x01
                 };
+                // System flag
                 let bit_2 = self.command_byte & 0x04;
-                bit_0 | bit_2
+                // Auxiliary device data available
+                let bit_5 = if matches!(self.output_buffer.front(), Some(OutputByte::Auxiliary(_)))
+                {
+                    0x20
+                } else {
+                    0x00
+                };
+                bit_0 | bit_2 | bit_5
             }
             _ => 0,
         }
@@ -101,59 +134,69 @@ impl AtKeyboardController {
                     }
                     _ if self.state == AtKeyboardState::LedDataExpected => {
                         self.led_state = value & 0x07;
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                         self.state = AtKeyboardState::Idle;
                     }
                     _ if self.state == AtKeyboardState::TypematicDataExpected => {
                         self.typematic = value & 0x7F;
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
+                        self.state = AtKeyboardState::Idle;
+                    }
+                    _ if self.state == AtKeyboardState::AuxiliaryDataExpected => {
+                        // TODO: Temporary workaround for VirtualBox BIOS mouse
+                        // detection routine while we don't have a mouse
+                        if value == 0xFF {
+                            self.output_buffer.push_back(OutputByte::Auxiliary(0xFE));
+                        }
                         self.state = AtKeyboardState::Idle;
                     }
                     0xED => {
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                         self.state = AtKeyboardState::LedDataExpected;
                     }
                     0xEE => {
                         // Echo
-                        self.output_buffer.push_back(0xEE);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xEE));
                     }
                     0xF2 => {
-                        // Read Keyboard ID
-                        self.output_buffer.push_back(0xFA);
-                        self.output_buffer.push_back(0xAB);
-                        self.output_buffer.push_back(if self.translation_enabled() {
-                            0x41
-                        } else {
-                            0x83
-                        });
+                        // Read Keyboard ID0
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xAB));
+                        self.output_buffer.push_back(OutputByte::Keyboard(
+                            if self.translation_enabled() {
+                                0x41
+                            } else {
+                                0x83
+                            },
+                        ));
                     }
                     0xF3 => {
                         // Expect Typematic data
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                         self.state = AtKeyboardState::TypematicDataExpected;
                     }
                     0xF4 => {
                         // Enable
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                         self.scan_enabled = true;
                     }
                     0xF5 => {
                         // Default Disable
                         self.scan_enabled = false;
                         self.typematic = Self::DEFAULT_TYPEMATIC;
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                     }
                     0xF6 => {
                         // Set Defaults
                         self.typematic = Self::DEFAULT_TYPEMATIC;
-                        self.output_buffer.push_back(0xFA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
                         self.scan_enabled = true;
                     }
                     0xFF => {
                         // Keyboard reset
                         self.typematic = Self::DEFAULT_TYPEMATIC;
-                        self.output_buffer.push_back(0xFA);
-                        self.output_buffer.push_back(0xAA);
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xFA));
+                        self.output_buffer.push_back(OutputByte::Keyboard(0xAA));
                         self.scan_enabled = true;
                     }
                     _ => {}
@@ -162,18 +205,19 @@ impl AtKeyboardController {
             0x64 => match value {
                 // Commands
                 0x20 => {
-                    self.output_buffer.push_back(self.command_byte);
+                    self.output_buffer
+                        .push_back(OutputByte::Controller(self.command_byte));
                 }
                 0x60 => {
                     self.state = AtKeyboardState::CommandByteExpected;
                 }
                 0xAA => {
                     // Self test
-                    self.output_buffer.push_back(0x55);
+                    self.output_buffer.push_back(OutputByte::Controller(0x55));
                     self.command_byte |= 0x04; // set bit 2, system flag
                 }
                 0xAB => {
-                    self.output_buffer.push_back(0x00);
+                    self.output_buffer.push_back(OutputByte::Controller(0x00));
                 }
                 0xAD => {
                     // Disable keyboard interface
@@ -184,10 +228,14 @@ impl AtKeyboardController {
                     self.command_byte &= !0x10;
                 }
                 0xD0 => {
-                    self.output_buffer.push_back(self.output_port);
+                    self.output_buffer
+                        .push_back(OutputByte::Controller(self.output_port));
                 }
                 0xD1 => {
                     self.state = AtKeyboardState::OutputDataExpected;
+                }
+                0xD4 => {
+                    self.state = AtKeyboardState::AuxiliaryDataExpected;
                 }
                 0xFE => {
                     self.reset_requested = true;
