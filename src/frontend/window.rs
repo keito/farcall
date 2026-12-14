@@ -7,13 +7,13 @@ use pixels::{Pixels, SurfaceTexture};
 use winit::{
     application::ApplicationHandler,
     dpi::LogicalSize,
-    event::{ElementState, WindowEvent},
+    event::{DeviceEvent, DeviceId, ElementState, MouseButton, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    keyboard::PhysicalKey,
-    window::{Window, WindowId},
+    keyboard::{KeyCode, PhysicalKey},
+    window::{CursorGrabMode, Window, WindowId},
 };
 
-use crate::machine::{KeyboardInputMode, Machine, MachineStepResult};
+use crate::machine::{CPU_HZ, KeyboardInputMode, Machine, MachineStepResult};
 use cga_renderer::CgaRenderer;
 use keyboard::{ModifierState, winit_to_bios_key_stroke, winit_to_pc_scan_code};
 
@@ -26,6 +26,10 @@ pub struct App<'a> {
     exit_code: Option<u8>,
     machine: &'a mut Machine,
     modifier_state: ModifierState,
+    mouse_buttons: MouseButtons,
+    mouse_captured: bool,
+    mouse_remainder_x: f64,
+    mouse_remainder_y: f64,
     next_frame: Instant,
     pixels: Option<Pixels<'static>>,
     indexed_frame: Vec<u8>,
@@ -40,12 +44,44 @@ const WINDOW_TITLE: &str = "Farcall";
 
 const FRAME_INTERVAL: Duration = Duration::from_micros(16_700); // 60 Hz
 const EXECUTION_BUDGET: Duration = Duration::from_millis(10);
-const CPU_HZ: u64 = 4_772_727;
+
+const MOUSE_SENSITIVITY: f64 = 0.75;
+
+#[derive(Default)]
+struct MouseButtons {
+    left: bool,
+    right: bool,
+    middle: bool,
+}
 
 impl App<'_> {
     fn fail(&mut self, event_loop: &ActiveEventLoop, error: anyhow::Error) {
         self.error = Some(error);
         event_loop.exit();
+    }
+
+    fn capture_mouse(&mut self, window: &Window) {
+        if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
+            return;
+        }
+        window.set_cursor_visible(false);
+        self.mouse_captured = true;
+    }
+
+    fn release_mouse(&mut self, window: &Window) {
+        if self.mouse_captured {
+            let _ = window.set_cursor_grab(CursorGrabMode::None);
+            window.set_cursor_visible(true);
+            self.mouse_captured = false;
+        }
+
+        // Release all mouse buttons
+        self.mouse_buttons = MouseButtons::default();
+        self.machine.set_mouse_buttons(false, false, false);
+
+        // Clear remainders
+        self.mouse_remainder_x = 0.0;
+        self.mouse_remainder_y = 0.0;
     }
 }
 
@@ -184,6 +220,15 @@ impl ApplicationHandler for App<'_> {
                 event,
                 is_synthetic,
             } => {
+                // Check for mouse release shortcut
+                if event.physical_key == PhysicalKey::Code(KeyCode::SuperRight)
+                    && event.state == ElementState::Pressed
+                    && self.mouse_captured
+                {
+                    self.release_mouse(&window);
+                    return;
+                }
+
                 if self.machine.keyboard_input_mode() == KeyboardInputMode::PcHardware {
                     if let PhysicalKey::Code(code) = event.physical_key {
                         if let Some(scan_code) = winit_to_pc_scan_code(code) {
@@ -207,6 +252,33 @@ impl ApplicationHandler for App<'_> {
                     }
                 }
             }
+            WindowEvent::CursorLeft { .. } if self.mouse_captured => {
+                self.release_mouse(&window);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let pressed = state == ElementState::Pressed;
+
+                // Capture mouse on left button click
+                if !self.mouse_captured {
+                    if pressed && button == MouseButton::Left {
+                        self.capture_mouse(&window);
+                    }
+                    return;
+                }
+
+                match button {
+                    MouseButton::Left => self.mouse_buttons.left = pressed,
+                    MouseButton::Right => self.mouse_buttons.right = pressed,
+                    MouseButton::Middle => self.mouse_buttons.middle = pressed,
+                    _ => return,
+                }
+                self.machine.set_mouse_buttons(
+                    self.mouse_buttons.left,
+                    self.mouse_buttons.right,
+                    self.mouse_buttons.middle,
+                );
+            }
+            WindowEvent::Focused(false) => self.release_mouse(&window),
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
                 self.modifier_state.shift = state.shift_key();
@@ -229,6 +301,27 @@ impl ApplicationHandler for App<'_> {
                 eprintln!("Inserted {} into drive A", path.display());
             }
             _ => {}
+        }
+    }
+
+    fn device_event(
+        &mut self,
+        _event_loop: &ActiveEventLoop,
+        _device_id: DeviceId,
+        event: DeviceEvent,
+    ) {
+        if !self.mouse_captured {
+            return;
+        }
+        if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event {
+            self.mouse_remainder_x += dx * MOUSE_SENSITIVITY;
+            self.mouse_remainder_y += dy * MOUSE_SENSITIVITY;
+            self.machine.move_mouse_by(
+                self.mouse_remainder_x.trunc() as i16,
+                (-self.mouse_remainder_y).trunc() as i16,
+            );
+            self.mouse_remainder_x = self.mouse_remainder_x.fract();
+            self.mouse_remainder_y = self.mouse_remainder_y.fract();
         }
     }
 
@@ -257,6 +350,10 @@ pub(crate) fn run(machine: &mut Machine) -> anyhow::Result<u8> {
             ctrl: false,
             alt: false,
         },
+        mouse_buttons: MouseButtons::default(),
+        mouse_captured: false,
+        mouse_remainder_x: 0.0,
+        mouse_remainder_y: 0.0,
         cga_renderer: None,
         indexed_frame: Vec::new(),
         pacing_start: Instant::now(),

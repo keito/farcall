@@ -14,6 +14,7 @@ use crate::{
         crossterm_to_bios_keystroke, crossterm_to_pc_scan_code, normalize_basic_crossterm_key_event,
     },
     machine::{
+        CPU_HZ,
         KeyboardInputMode::{BiosKeystrokes, PcHardware},
         Machine, MachineStepResult, ScanCode,
     },
@@ -27,7 +28,6 @@ mod text;
 
 const FRAME_INTERVAL: Duration = Duration::from_micros(33_333); // 30 Hz
 const EXECUTION_BUDGET: Duration = Duration::from_millis(10);
-const CPU_HZ: u64 = 4_772_727;
 
 enum Renderer {
     Graphics(graphics::Renderer),

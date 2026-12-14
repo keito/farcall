@@ -41,6 +41,57 @@ fn at_keyboard_id_raises_irq1_for_each_reply_byte() {
     assert_keyboard_idle(&mut machine);
 }
 
+fn at_mouse_machine() -> Machine {
+    let mut machine = at_keyboard_machine();
+    machine.write_port8(0x21, 0xF9).unwrap(); // IRQ1 and cascade.
+    machine.write_port8(0xA0, 0x11).unwrap();
+    for value in [0x70, 0x02, 0x01, 0xEF] {
+        machine.write_port8(0xA1, value).unwrap(); // IRQ12 at vector 74h.
+    }
+    machine.write_port8(0x64, 0x60).unwrap();
+    machine.write_port8(0x60, 0x47).unwrap(); // Enable both interrupt outputs.
+    machine
+}
+
+fn receive_mouse_bytes(machine: &mut Machine, bytes: &[u8]) {
+    for &expected in bytes {
+        assert!(machine.pic.interrupt_pending());
+        assert_eq!(machine.pic.acknowledge().unwrap(), 0x74);
+        assert_eq!(machine.read_port8(0x64).unwrap() & 0x21, 0x21);
+        assert_eq!(machine.read_port8(0x60).unwrap(), expected);
+        machine.write_port8(0xA0, 0x20).unwrap();
+        machine.write_port8(0x20, 0x20).unwrap();
+    }
+    assert_keyboard_idle(machine);
+}
+
+#[test]
+fn at_mouse_reset_raises_irq12_for_each_reply_byte_then_returns_to_keyboard() {
+    let mut machine = at_mouse_machine();
+    machine.write_port8(0x64, 0xD4).unwrap();
+    machine.write_port8(0x60, 0xFF).unwrap();
+    receive_mouse_bytes(&mut machine, &[0xFA, 0xAA, 0x00]);
+    machine.write_port8(0x60, 0xEE).unwrap(); // Keyboard echo without D4h.
+    receive_keyboard_irq(&mut machine, 0xEE);
+    assert_keyboard_idle(&mut machine);
+}
+
+#[test]
+fn at_mouse_sample_raises_irq12_without_polling() {
+    let mut machine = at_mouse_machine();
+    machine.write_port8(0x64, 0xD4).unwrap();
+    machine.write_port8(0x60, 0xF4).unwrap();
+    receive_mouse_bytes(&mut machine, &[0xFA]);
+
+    machine.move_mouse_by(5, -10);
+    machine.set_mouse_buttons(true, false, false);
+    let first_sample = crate::machine::CPU_HZ.div_ceil(100) as u32;
+    machine.advance_devices(first_sample - 1);
+    assert!(!machine.pic.interrupt_pending());
+    machine.advance_devices(1);
+    receive_mouse_bytes(&mut machine, &[0x29, 5, 0xF6]);
+}
+
 #[test]
 fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() {
     let mut machine = at_keyboard_machine();

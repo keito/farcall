@@ -1,6 +1,65 @@
 use super::AtKeyboardController;
 
 #[test]
+fn mouse_status_returns_flags_resolution_and_sample_rate_after_ack() {
+    let mut controller = AtKeyboardController::new();
+    let mut exchange = |byte, reply: &[u8]| {
+        controller.write(0x64, 0xD4);
+        controller.write(0x60, byte);
+        for &expected in reply {
+            assert_eq!(controller.read(0x64) & 0x21, 0x21, "missing auxiliary byte");
+            assert_eq!(controller.read(0x60), expected);
+        }
+        assert_eq!(controller.read(0x64) & 1, 0);
+    };
+
+    exchange(0xE9, &[0xFA, 0, 2, 100]);
+    for byte in [0xE7, 0xE8, 3, 0xF3, 200] {
+        exchange(byte, &[0xFA]);
+    }
+    exchange(0xE9, &[0xFA, 0x10, 3, 200]);
+    exchange(0xF4, &[0xFA]);
+    exchange(0xE9, &[0xFA, 0x30, 3, 200]);
+
+    exchange(0xF6, &[0xFA]); // Set Defaults omits the reset self-test and device ID.
+    exchange(0xE9, &[0xFA, 0, 2, 100]);
+}
+
+#[test]
+fn mouse_report_waits_for_keyboard_and_auxiliary_interface_then_allows_polling() {
+    // At the default 100 Hz, fractional cycles carry over between samples.
+    let sample_cycle = |n: u64| (n * crate::machine::CPU_HZ).div_ceil(100) as u32;
+    let mut controller = AtKeyboardController::new();
+    controller.write(0x64, 0xD4);
+    controller.write(0x60, 0xF4);
+    assert_eq!(controller.read(0x60), 0xFA);
+
+    assert!(controller.try_receive_scan_code(0x1E));
+    controller.mouse.move_by(5, -10);
+    controller.advance(sample_cycle(1));
+    assert_eq!(controller.read(0x60), 0x1E);
+    assert_eq!(controller.read(0x64) & 1, 0);
+
+    controller.write(0x64, 0xA7); // Disable the auxiliary interface.
+    assert_eq!(controller.read(0x64) & 1, 0);
+    controller.advance(sample_cycle(2) - sample_cycle(1));
+    assert_eq!(controller.read(0x64) & 1, 0);
+
+    controller.write(0x64, 0xA8); // Enable the interface with IRQ12 still disabled.
+    assert_eq!(controller.read(0x64) & 1, 0);
+    controller.advance(sample_cycle(3) - sample_cycle(2) - 1);
+    assert_eq!(controller.read(0x64) & 1, 0);
+    controller.advance(1);
+    for expected in [0x28, 5, 0xF6] {
+        assert!(!controller.auxiliary_irq_output());
+        assert_eq!(controller.read(0x64) & 0x21, 0x21);
+        assert_eq!(controller.read(0x60), expected);
+    }
+    controller.advance(sample_cycle(4) - sample_cycle(3));
+    assert_eq!(controller.read(0x64) & 1, 0);
+}
+
+#[test]
 fn read_keyboard_id_reflects_the_current_controller_translation_bit() {
     let mut controller = AtKeyboardController::new();
     // The controller translates the second ID byte like the Set 2 code for F7.
@@ -39,7 +98,7 @@ fn interface_commands_preserve_other_command_bits_and_allow_polling_without_irq1
     let mut controller = AtKeyboardController::new();
     controller.write(0x64, 0x60);
     controller.write(0x60, 0x44); // Translation and system flag, IRQ1 disabled.
-    for (command, expected) in [(0xAD, 0x54), (0xAE, 0x44)] {
+    for (command, expected) in [(0xAD, 0x54), (0xA7, 0x74), (0xA8, 0x54), (0xAE, 0x44)] {
         controller.write(0x64, command);
         controller.write(0x64, 0x20);
         assert!(!controller.try_receive_scan_code(0x1E));

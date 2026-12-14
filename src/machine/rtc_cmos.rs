@@ -13,6 +13,9 @@ impl RtcCmos {
     }
 
     pub(crate) fn initialize(&mut self, extended_memory_kib: u16) {
+        // Equipment byte: PS/2 mouse installed
+        self.set_register(0x14, 0x04);
+
         // Set base memory size to 640 KiB
         self.set_register(0x15, 0x80);
         self.set_register(0x16, 0x02);

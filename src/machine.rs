@@ -53,6 +53,7 @@ mod pc_keyboard;
 mod pic;
 mod pit;
 mod ppi;
+mod ps2_mouse;
 mod rtc_cmos;
 #[cfg(test)]
 mod tests;
@@ -144,6 +145,7 @@ enum FloppyOperation {
 }
 
 const APPROXIMATE_CYCLES_PER_STEP: u32 = 4;
+pub(crate) const CPU_HZ: u64 = 4_772_727;
 
 impl Machine {
     pub fn new(config: MachineConfig, boot_mode: BootMode, verbosity: u8) -> anyhow::Result<Self> {
@@ -361,6 +363,18 @@ impl Machine {
         self.pc_keyboard.enqueue(scan_code, pressed);
     }
 
+    pub fn move_mouse_by(&mut self, dx: i16, dy: i16) {
+        if let Some(controller) = &mut self.at_keyboard_controller {
+            controller.move_mouse_by(dx, dy);
+        }
+    }
+
+    pub fn set_mouse_buttons(&mut self, left: bool, right: bool, middle: bool) {
+        if let Some(controller) = &mut self.at_keyboard_controller {
+            controller.set_mouse_buttons(left, right, middle);
+        }
+    }
+
     fn handle_guest_interrupt(
         &mut self,
         interrupt: u8,
@@ -426,6 +440,11 @@ impl Machine {
         for _ in 0..pit_ticks {
             self.pit.advance(1);
             self.pic.set_irq_line(0, self.pit.output0());
+        }
+
+        if let Some(controller) = &mut self.at_keyboard_controller {
+            controller.advance(cpu_cycles);
+            self.sync_keyboard_irqs();
         }
 
         self.total_elapsed_cycles += u64::from(cpu_cycles);

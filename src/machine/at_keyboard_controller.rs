@@ -1,5 +1,7 @@
 use std::collections::VecDeque;
 
+use super::ps2_mouse::Ps2Mouse;
+
 #[cfg(test)]
 mod tests;
 
@@ -8,6 +10,7 @@ pub(super) struct AtKeyboardController {
     output_buffer: VecDeque<OutputByte>,
     output_port: u8,
     led_state: u8,
+    mouse: Ps2Mouse,
     reset_requested: bool,
     scan_enabled: bool,
     state: AtKeyboardState,
@@ -47,6 +50,7 @@ impl AtKeyboardController {
             output_buffer: VecDeque::new(),
             output_port: 0xCF,
             led_state: 0,
+            mouse: Ps2Mouse::new(),
             reset_requested: false,
             scan_enabled: true,
             state: AtKeyboardState::Idle,
@@ -80,6 +84,17 @@ impl AtKeyboardController {
         self.output_buffer
             .push_back(OutputByte::Keyboard(scan_code));
         true
+    }
+
+    pub(super) fn try_receive_mouse_report(&mut self) {
+        if !self.output_buffer.is_empty() || self.command_byte & 0x20 != 0 {
+            return;
+        }
+        if let Some(report) = self.mouse.take_report() {
+            for byte in report {
+                self.output_buffer.push_back(OutputByte::Auxiliary(byte));
+            }
+        }
     }
 
     pub(super) fn irq_output(&self) -> bool {
@@ -148,10 +163,8 @@ impl AtKeyboardController {
                         self.state = AtKeyboardState::Idle;
                     }
                     _ if self.state == AtKeyboardState::AuxiliaryDataExpected => {
-                        // TODO: Temporary workaround for VirtualBox BIOS mouse
-                        // detection routine while we don't have a mouse
-                        if value == 0xFF {
-                            self.output_buffer.push_back(OutputByte::Auxiliary(0xFE));
+                        for &byte in self.mouse.write(value) {
+                            self.output_buffer.push_back(OutputByte::Auxiliary(byte));
                         }
                         self.state = AtKeyboardState::Idle;
                     }
@@ -209,46 +222,49 @@ impl AtKeyboardController {
             }
             0x64 => match value {
                 // Commands
-                0x20 => {
-                    self.output_buffer
-                        .push_back(OutputByte::Controller(self.command_byte));
-                }
-                0x60 => {
-                    self.state = AtKeyboardState::CommandByteExpected;
-                }
+                0x20 => self
+                    .output_buffer
+                    .push_back(OutputByte::Controller(self.command_byte)),
+                0x60 => self.state = AtKeyboardState::CommandByteExpected,
+                // Disable auxiliary interface
+                0xA7 => self.command_byte |= 0x20,
+                // Enable auxiliary interface
+                0xA8 => self.command_byte &= !0x20,
+                // Self test
                 0xAA => {
-                    // Self test
                     self.output_buffer.push_back(OutputByte::Controller(0x55));
                     self.command_byte |= 0x04; // set bit 2, system flag
                 }
-                0xAB => {
-                    self.output_buffer.push_back(OutputByte::Controller(0x00));
-                }
-                0xAD => {
-                    // Disable keyboard interface
-                    self.command_byte |= 0x10;
-                }
-                0xAE => {
-                    // Enable keyboard interface
-                    self.command_byte &= !0x10;
-                }
-                0xD0 => {
-                    self.output_buffer
-                        .push_back(OutputByte::Controller(self.output_port));
-                }
-                0xD1 => {
-                    self.state = AtKeyboardState::OutputDataExpected;
-                }
-                0xD4 => {
-                    self.state = AtKeyboardState::AuxiliaryDataExpected;
-                }
-                0xFE => {
-                    self.reset_requested = true;
-                }
+                0xAB => self.output_buffer.push_back(OutputByte::Controller(0x00)),
+                // Disable keyboard interface
+                0xAD => self.command_byte |= 0x10,
+                // Enable keyboard interface
+                0xAE => self.command_byte &= !0x10,
+                0xD0 => self
+                    .output_buffer
+                    .push_back(OutputByte::Controller(self.output_port)),
+                0xD1 => self.state = AtKeyboardState::OutputDataExpected,
+                0xD4 => self.state = AtKeyboardState::AuxiliaryDataExpected,
+                0xFE => self.reset_requested = true,
+
                 _ => (),
             },
             _ => (),
         }
+    }
+
+    pub(super) fn advance(&mut self, cpu_cycles: u32) {
+        if self.mouse.advance(cpu_cycles) {
+            self.try_receive_mouse_report();
+        }
+    }
+
+    pub(super) fn move_mouse_by(&mut self, dx: i16, dy: i16) {
+        self.mouse.move_by(dx, dy);
+    }
+
+    pub(super) fn set_mouse_buttons(&mut self, left: bool, right: bool, middle: bool) {
+        self.mouse.set_buttons(left, right, middle);
     }
 
     /// Whether we're doing the 8042 translation from Scan Code Set 2 to Set 1
