@@ -90,6 +90,11 @@ impl AtKeyboardController {
             )
     }
 
+    pub(super) fn auxiliary_irq_output(&self) -> bool {
+        let aux_ints_enabled = self.command_byte & 0x2 != 0;
+        aux_ints_enabled && matches!(self.output_buffer.front(), Some(OutputByte::Auxiliary(_)))
+    }
+
     pub(super) fn read(&mut self, port: u16) -> u8 {
         match port {
             0x60 => self

@@ -103,7 +103,7 @@ fn machine_with_image(image: Option<Vec<u8>>) -> Machine {
         pc_keyboard: PcKeyboard::new(),
         synthetic_int09_pending: false,
         xt_cf: None,
-        pic: Pic::new(),
+        pic: Pic::new(super::MachineModel::IbmPc),
         pit: Pit::new(),
         ppi: Ppi::new(),
         cga_video: CgaVideo::new(),

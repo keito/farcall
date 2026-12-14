@@ -186,7 +186,7 @@ impl Machine {
             memory: PhysicalMemory::new(memory_size),
             model: config.model,
             pc_keyboard: PcKeyboard::new(),
-            pic: Pic::new(),
+            pic: Pic::new(config.model),
             pit: Pit::new(),
             pit_cycle_remainder: 0,
             post_code: 0xFF,
@@ -438,12 +438,14 @@ impl Machine {
             .unwrap_or(true)
     }
 
-    fn sync_keyboard_irq(&mut self) {
-        let irq_output = match self.at_keyboard_controller.as_ref() {
-            Some(at_keyb_con) => at_keyb_con.irq_output(),
-            None => self.ppi.irq_output(),
+    fn sync_keyboard_irqs(&mut self) {
+        if let Some(at_keyb_con) = &self.at_keyboard_controller {
+            self.pic.set_irq_line(1, at_keyb_con.irq_output());
+            self.pic
+                .set_irq_line(12, at_keyb_con.auxiliary_irq_output());
+        } else {
+            self.pic.set_irq_line(1, self.ppi.irq_output());
         };
-        self.pic.set_irq_line(1, irq_output);
     }
 
     pub fn step(&mut self) -> Result<MachineStepResult, MachineError> {
@@ -507,7 +509,7 @@ impl Machine {
                             self.pc_keyboard.reset_transfer_countdown();
                         }
                         // Synchronize PIC with controller
-                        self.sync_keyboard_irq();
+                        self.sync_keyboard_irqs();
                     }
                 } else {
                     // There is no transfer to go, so reset the transfer countdown
@@ -610,7 +612,7 @@ impl Machine {
 
     fn read_port8(&mut self, port: u16) -> Result<u8, MachineError> {
         match port {
-            0x20 | 0x21 => Ok(self.pic.read(port)),
+            0x20 | 0x21 | 0xA0 | 0xA1 => Ok(self.pic.read(port)),
             0x40..=0x43 => Ok(self.pit.read(port)),
             0x3B4
             | 0x3B5
@@ -624,7 +626,7 @@ impl Machine {
             | 0x3D4
             | 0x3D5
             | 0x3DA
-                if let Some(vga_video) = self.vga_video.as_mut() =>
+                if let Some(vga_video) = &mut self.vga_video =>
             {
                 Ok(vga_video.read(port))
             }
@@ -635,13 +637,14 @@ impl Machine {
                 self.pic.set_irq_line(6, self.fdc.irq_output());
                 Ok(result)
             }
-            0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
+            0x60 | 0x64 if let Some(keyb_con) = &mut self.at_keyboard_controller => {
                 let value = keyb_con.read(port);
                 if port == 0x60 {
                     // Deassert IRQ after each byte is read
                     self.pic.set_irq_line(1, false);
+                    self.pic.set_irq_line(12, false);
                 }
-                self.sync_keyboard_irq();
+                self.sync_keyboard_irqs();
                 Ok(value)
             }
             0x60..=0x63 => {
@@ -671,7 +674,7 @@ impl Machine {
             0x04 | 0x05 | 0x81 | 0x0A | 0x0B | 0x0C | 0x0D => {
                 self.dma.write(port, value);
             }
-            0x20 | 0x21 => {
+            0x20 | 0x21 | 0xA0 | 0xA1 => {
                 self.pic.write(port, value);
             }
             0x40..=0x43 => {
@@ -679,23 +682,23 @@ impl Machine {
                 // Synchronize PIC's IRQ lines with the PIT's output
                 self.pic.set_irq_line(0, self.pit.output0());
             }
-            0x60 | 0x64 if let Some(keyb_con) = self.at_keyboard_controller.as_mut() => {
+            0x60 | 0x64 if let Some(keyb_con) = &mut self.at_keyboard_controller => {
                 keyb_con.write(port, value);
                 if keyb_con.take_reset_request() {
                     self.cpu.reset();
                 }
-                self.sync_keyboard_irq();
+                self.sync_keyboard_irqs();
             }
             0x60..=0x63 => {
                 self.ppi.write(port, value);
-                self.sync_keyboard_irq();
+                self.sync_keyboard_irqs();
             }
-            0x70 | 0x71 if let Some(rtc_cmos) = self.rtc_cmos.as_mut() => {
+            0x70 | 0x71 if let Some(rtc_cmos) = &mut self.rtc_cmos => {
                 rtc_cmos.write(port, value);
             }
             0x80 => self.post_code = value,
             0x300 | 0x302 | 0x304 | 0x306 | 0x308 | 0x30A | 0x30C | 0x30E => {
-                if let Some(xt_cf) = self.xt_cf.as_mut() {
+                if let Some(xt_cf) = &mut self.xt_cf {
                     if self.verbosity > 0 {
                         eprintln!("XT-CF OUT port={port:04X} value={value:02X}");
                     }
@@ -703,7 +706,7 @@ impl Machine {
                 }
             }
             0x3B4 | 0x3B5 | 0x3C0 | 0x3C2 | 0x3C4..=0x3C9 | 0x3CE | 0x3CF | 0x3D4 | 0x3D5
-                if let Some(vga_video) = self.vga_video.as_mut() =>
+                if let Some(vga_video) = &mut self.vga_video =>
             {
                 vga_video.write(port, value)
             }

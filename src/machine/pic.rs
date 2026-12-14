@@ -1,10 +1,108 @@
-use crate::machine::MachineError;
+use crate::machine::{MachineError, MachineModel};
 
 #[cfg(test)]
 mod tests;
 
-/// Emulates the Programmable Interrupt Controller (PIC) 8259A
+/// Wrapper representing a primary PIC and a secondary cascaded PIC for the AT
 pub(super) struct Pic {
+    primary: Pic8259,
+    secondary: Option<Pic8259>,
+}
+
+impl Pic {
+    pub(super) fn new(model: MachineModel) -> Self {
+        Self {
+            primary: Pic8259::new(),
+            secondary: (model == MachineModel::IbmAt).then(Pic8259::new),
+        }
+    }
+
+    pub(super) fn interrupt_pending(&self) -> bool {
+        self.primary.interrupt_pending()
+    }
+
+    pub(super) fn read(&self, port: u16) -> u8 {
+        match port {
+            0x20 => self.primary.read(PicPort::Command),
+            0x21 => self.primary.read(PicPort::Data),
+            0xA0 => self
+                .secondary
+                .as_ref()
+                .map(|s| s.read(PicPort::Command))
+                .unwrap_or(0xFF),
+            0xA1 => self
+                .secondary
+                .as_ref()
+                .map(|s| s.read(PicPort::Data))
+                .unwrap_or(0xFF),
+            _ => unreachable!(),
+        }
+    }
+
+    pub(super) fn write(&mut self, port: u16, value: u8) {
+        match port {
+            0x20 => self.primary.write(PicPort::Command, value),
+            0x21 => self.primary.write(PicPort::Data, value),
+            0xA0 => {
+                if let Some(secondary) = &mut self.secondary {
+                    secondary.write(PicPort::Command, value)
+                }
+            }
+            0xA1 => {
+                if let Some(secondary) = &mut self.secondary {
+                    secondary.write(PicPort::Data, value)
+                }
+            }
+            _ => unreachable!(),
+        }
+        self.sync_cascade();
+    }
+
+    pub(super) fn set_irq_line(&mut self, line: u8, state: bool) {
+        match line {
+            0..=7 => self.primary.set_irq_line(line, state),
+            8..=15 => {
+                if let Some(secondary) = &mut self.secondary {
+                    secondary.set_irq_line(line - 8, state)
+                }
+            }
+            _ => unreachable!(),
+        }
+        self.sync_cascade();
+    }
+
+    pub(super) fn acknowledge(&mut self) -> Result<u8, MachineError> {
+        let vector = self.primary.acknowledge()?;
+        let irq = vector & 0x07;
+        if irq == 2
+            && let Some(secondary) = &mut self.secondary
+        {
+            let vector = if secondary.interrupt_pending() {
+                secondary.acknowledge()?
+            } else {
+                secondary.vector_for_irq(7)
+            };
+            self.sync_cascade();
+            return Ok(vector);
+        }
+        Ok(vector)
+    }
+
+    /// Sync the primary PIC's IRQ 2 with the secondary's INT line
+    fn sync_cascade(&mut self) {
+        if let Some(secondary) = &self.secondary {
+            self.primary.set_irq_line(2, secondary.interrupt_pending());
+        }
+    }
+}
+
+enum PicPort {
+    Command,
+    Data,
+}
+
+/// Emulates the Programmable Interrupt Controller (PIC) 8259A
+pub(super) struct Pic8259 {
     irq_lines: u8,    // physical input levels
     irr: u8,          // pending requests
     isr: u8,          // requests being serviced
@@ -28,8 +126,8 @@ enum ReadSelector {
     Isr,
 }
 
-impl Pic {
-    pub(super) fn new() -> Self {
+impl Pic8259 {
+    fn new() -> Self {
         Self {
             irq_lines: 0,
             irr: 0,
@@ -43,20 +141,19 @@ impl Pic {
         }
     }
 
-    pub(super) fn read(&self, port: u16) -> u8 {
+    fn read(&self, port: PicPort) -> u8 {
         match port {
-            0x20 => match self.read_selector {
+            PicPort::Command => match self.read_selector {
                 ReadSelector::Irr => self.irr,
                 ReadSelector::Isr => self.isr,
             },
-            0x21 => self.imr,
-            _ => 0,
+            PicPort::Data => self.imr,
         }
     }
 
-    pub(super) fn write(&mut self, port: u16, value: u8) {
+    fn write(&mut self, port: PicPort, value: u8) {
         match port {
-            0x20 => {
+            PicPort::Command => {
                 if value & 0x10 != 0 {
                     // Initialization (ICW1)
                     self.state = PicState::ExpectIcw2;
@@ -84,7 +181,7 @@ impl Pic {
                     };
                 }
             }
-            0x21 => match self.state {
+            PicPort::Data => match self.state {
                 PicState::Normal => self.imr = value,
                 PicState::ExpectIcw2 => {
                     self.vector_base = value;
@@ -110,7 +207,6 @@ impl Pic {
                     self.state = PicState::Normal;
                 }
             },
-            _ => (),
         }
     }
 
@@ -166,7 +262,7 @@ impl Pic {
         self.irr &= !(1 << irq);
         self.isr |= 1 << irq;
 
-        Ok((self.vector_base & 0xF8) | irq)
+        Ok(self.vector_for_irq(irq))
     }
 
     /// Called on End Of Interrupt, optionally with an IRQ
@@ -177,5 +273,9 @@ impl Pic {
             // Non-specific EOI: clear the highest-priority in-service bit
             self.isr &= self.isr.wrapping_sub(1);
         }
+    }
+
+    fn vector_for_irq(&self, irq: u8) -> u8 {
+        (self.vector_base & 0xF8) | irq
     }
 }

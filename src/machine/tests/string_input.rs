@@ -26,7 +26,7 @@ pub(super) fn machine_for(instruction: &[u8], port: u16) -> Machine {
         load_mode: LoadMode::Rom,
         memory: memory_with_fill(0x60000, 0xCC),
         pc_keyboard: PcKeyboard::new(),
-        pic: Pic::new(),
+        pic: Pic::new(super::MachineModel::IbmAt),
         pit: Pit::new(),
         pit_cycle_remainder: 0,
         post_code: 0xFF,
