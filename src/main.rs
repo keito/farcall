@@ -73,8 +73,8 @@ struct Cli {
     #[arg(long, requires = "hdd", value_name = "C,H,S", value_parser = parse_disk_geometry)]
     hdd_geometry: Option<DiskGeometry>,
 
-    /// Machine hardware profile
-    #[arg(long, value_enum, default_value_t)]
+    /// Machine hardware profile (AT requires BIOS ROM)
+    #[arg(long, value_enum, default_value_t, requires_if("at", "rom"))]
     machine: MachineModel,
 
     /// Load a BIOS ROM image; turns off BIOS emulation
