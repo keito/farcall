@@ -121,8 +121,7 @@ impl GeneralReg for Reg16 {
     }
 }
 
-#[derive(Copy, Clone)]
-#[allow(dead_code)]
+#[derive(Copy, Clone, PartialEq, Eq)]
 pub(crate) enum SegmentReg {
     Es = 0b000,
     Cs = 0b001,

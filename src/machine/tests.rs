@@ -16,6 +16,7 @@ mod insb;
 mod insw;
 mod keyboard_controller;
 mod rom;
+mod stack_interrupt;
 mod string_input;
 mod xt_cf;
 

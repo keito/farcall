@@ -1620,6 +1620,9 @@ impl Cpu {
             }
             _ => self.set_real_mode_segment(dest_segment, value),
         }
+        if dest_segment == SegmentReg::Ss {
+            self.defer_interrupt_delivery = true;
+        }
         Ok(())
     }
 

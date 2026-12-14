@@ -473,6 +473,9 @@ impl Cpu {
         if let Err(CpuError::Fault(fault)) = result {
             if self.model == CpuModel::I80286 {
                 self.ip = instruction_ip;
+                if self.verbosity > 0 && matches!(fault, CpuFault::GeneralProtection(_)) {
+                    eprintln!("GPF: {fault:?} {self:?}");
+                }
             }
             return Ok(CpuStepResult::Fault {
                 fault,
@@ -529,7 +532,7 @@ impl Cpu {
     }
 
     fn segment_limit_fault(&self, segment: SegmentReg) -> CpuFault {
-        if self.is_protected_mode() && matches!(segment, SegmentReg::Ss) {
+        if self.is_protected_mode() && segment == SegmentReg::Ss {
             CpuFault::StackSegment(0)
         } else {
             CpuFault::GeneralProtection(0)
@@ -550,7 +553,26 @@ impl Cpu {
             SegmentReg::Es => &self.es,
         };
 
+        let log_fault = |reason: &str| {
+            if self.verbosity == 0 {
+                return;
+            }
+            eprintln!("Fault: {}", reason);
+            eprintln!(
+                "Segment: {}, Offset: {:04X}, Size: {}",
+                segment, offset, size
+            );
+            eprintln!("Selector: {:04X}", state.value);
+            if let Some(cache) = state.cache.as_ref() {
+                eprintln!(
+                    "Cache Base: {:06X}, Limit: {:04X}, Access: {:02X}",
+                    cache.base, cache.limit, cache.access
+                );
+            }
+        };
+
         let Some(cache) = state.cache.as_ref() else {
+            log_fault("Missing segment cache");
             return Err(CpuFault::GeneralProtection(0).into());
         };
 
@@ -558,6 +580,7 @@ impl Cpu {
             // Reject words that cross the boundary at 0xFFFF
             let last_offset = u32::from(offset) + size as u32 - 1;
             if last_offset > 0xFFFF {
+                log_fault("Access crosses 64 KiB boundary");
                 return Err(self.segment_limit_fault(segment).into());
             }
 
@@ -568,10 +591,12 @@ impl Cpu {
                 last_offset <= u32::from(cache.limit)
             };
             if !within_limit {
+                log_fault("Segment limit exceeded");
                 return Err(self.segment_limit_fault(segment).into());
             }
 
             if !cache.can_access(access) {
+                log_fault("Segment access rights violation");
                 return Err(CpuFault::GeneralProtection(0).into());
             }
         }
