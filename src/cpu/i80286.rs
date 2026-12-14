@@ -381,6 +381,7 @@ impl Cpu {
                 self.print_instruction(&format_args!("clts"));
                 self.msw &= !0x0008; // Clear bit 3
             }
+            0xFF => return Err(CpuFault::UndefinedOpcode.into()),
             _ => return Err(CpuError::UnsupportedOpcodeEscape(second_opcode)),
         }
         Ok(CpuStepResult::Continue)
