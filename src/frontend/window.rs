@@ -13,7 +13,7 @@ use winit::{
     window::{CursorGrabMode, Window, WindowId},
 };
 
-use crate::machine::{CPU_HZ, KeyboardInputMode, Machine, MachineStepResult};
+use crate::machine::{KeyboardInputMode, Machine, MachineStepResult};
 use cga_renderer::CgaRenderer;
 use keyboard::{ModifierState, winit_to_bios_key_stroke, winit_to_pc_scan_code};
 
@@ -147,8 +147,9 @@ impl ApplicationHandler for App<'_> {
                 }
                 let deadline = Instant::now() + EXECUTION_BUDGET;
 
-                let target_cycles =
-                    self.pacing_start.elapsed().as_nanos() * u128::from(CPU_HZ) / 1_000_000_000;
+                let target_cycles = self.pacing_start.elapsed().as_nanos()
+                    * u128::from(self.machine.cpu_hz())
+                    / 1_000_000_000;
 
                 // Step until exit, guest has caught up with real time, or execution deadline is reached
                 while self.exit_code.is_none()

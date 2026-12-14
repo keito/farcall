@@ -1,5 +1,3 @@
-use super::CPU_HZ;
-
 pub(super) struct Ps2Mouse {
     reporting_enabled: bool,
     resolution: u8,
@@ -150,12 +148,12 @@ impl Ps2Mouse {
         Some(packet)
     }
 
-    pub(super) fn advance(&mut self, cpu_cycles: u32) -> bool {
+    pub(super) fn advance(&mut self, cpu_cycles: u32, cpu_hz: u64) -> bool {
         self.sample_accumulator += u64::from(cpu_cycles) * u64::from(self.sample_rate);
-        if self.sample_accumulator < CPU_HZ {
+        if self.sample_accumulator < cpu_hz {
             return false;
         }
-        self.sample_accumulator %= CPU_HZ;
+        self.sample_accumulator %= cpu_hz;
         true
     }
 

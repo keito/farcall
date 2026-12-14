@@ -27,8 +27,9 @@ fn mouse_status_returns_flags_resolution_and_sample_rate_after_ack() {
 
 #[test]
 fn mouse_report_waits_for_keyboard_and_auxiliary_interface_then_allows_polling() {
-    // At the default 100 Hz, fractional cycles carry over between samples.
-    let sample_cycle = |n: u64| (n * crate::machine::CPU_HZ).div_ceil(100) as u32;
+    // Choose a clock that leaves fractional cycles at the default 100 Hz.
+    let cpu_hz = 8_000_033_u64;
+    let sample_cycle = |n: u64| (n * cpu_hz).div_ceil(100) as u32;
     let mut controller = AtKeyboardController::new();
     controller.write(0x64, 0xD4);
     controller.write(0x60, 0xF4);
@@ -36,26 +37,26 @@ fn mouse_report_waits_for_keyboard_and_auxiliary_interface_then_allows_polling()
 
     assert!(controller.try_receive_scan_code(0x1E));
     controller.mouse.move_by(5, -10);
-    controller.advance(sample_cycle(1));
+    controller.advance(sample_cycle(1), cpu_hz);
     assert_eq!(controller.read(0x60), 0x1E);
     assert_eq!(controller.read(0x64) & 1, 0);
 
     controller.write(0x64, 0xA7); // Disable the auxiliary interface.
     assert_eq!(controller.read(0x64) & 1, 0);
-    controller.advance(sample_cycle(2) - sample_cycle(1));
+    controller.advance(sample_cycle(2) - sample_cycle(1), cpu_hz);
     assert_eq!(controller.read(0x64) & 1, 0);
 
     controller.write(0x64, 0xA8); // Enable the interface with IRQ12 still disabled.
     assert_eq!(controller.read(0x64) & 1, 0);
-    controller.advance(sample_cycle(3) - sample_cycle(2) - 1);
+    controller.advance(sample_cycle(3) - sample_cycle(2) - 1, cpu_hz);
     assert_eq!(controller.read(0x64) & 1, 0);
-    controller.advance(1);
+    controller.advance(1, cpu_hz);
     for expected in [0x28, 5, 0xF6] {
         assert!(!controller.auxiliary_irq_output());
         assert_eq!(controller.read(0x64) & 0x21, 0x21);
         assert_eq!(controller.read(0x60), expected);
     }
-    controller.advance(sample_cycle(4) - sample_cycle(3));
+    controller.advance(sample_cycle(4) - sample_cycle(3), cpu_hz);
     assert_eq!(controller.read(0x64) & 1, 0);
 }
 

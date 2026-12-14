@@ -14,7 +14,6 @@ use crate::{
         crossterm_to_bios_keystroke, crossterm_to_pc_scan_code, normalize_basic_crossterm_key_event,
     },
     machine::{
-        CPU_HZ,
         KeyboardInputMode::{BiosKeystrokes, PcHardware},
         Machine, MachineStepResult, ScanCode,
     },
@@ -190,7 +189,8 @@ pub(crate) fn run(
             }
         }
 
-        let target_cycles = pacing_start.elapsed().as_nanos() * u128::from(CPU_HZ) / 1_000_000_000;
+        let target_cycles =
+            pacing_start.elapsed().as_nanos() * u128::from(machine.cpu_hz()) / 1_000_000_000;
         let mut steps_until_deadline_check = 0u32;
 
         // Step until exit, guest has caught up with real time, or execution deadline is reached

@@ -253,8 +253,8 @@ impl AtKeyboardController {
         }
     }
 
-    pub(super) fn advance(&mut self, cpu_cycles: u32) {
-        if self.mouse.advance(cpu_cycles) {
+    pub(super) fn advance(&mut self, cpu_cycles: u32, cpu_hz: u64) {
+        if self.mouse.advance(cpu_cycles, cpu_hz) {
             self.try_receive_mouse_report();
         }
     }

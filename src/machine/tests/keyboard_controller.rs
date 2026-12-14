@@ -85,7 +85,7 @@ fn at_mouse_sample_raises_irq12_without_polling() {
 
     machine.move_mouse_by(5, -10);
     machine.set_mouse_buttons(true, false, false);
-    let first_sample = crate::machine::CPU_HZ.div_ceil(100) as u32;
+    let first_sample = machine.cpu_hz().div_ceil(100) as u32;
     machine.advance_devices(first_sample - 1);
     assert!(!machine.pic.interrupt_pending());
     machine.advance_devices(1);

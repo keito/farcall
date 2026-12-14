@@ -145,7 +145,8 @@ enum FloppyOperation {
 }
 
 const APPROXIMATE_CYCLES_PER_STEP: u32 = 4;
-pub(crate) const CPU_HZ: u64 = 4_772_727;
+const PC_CPU_HZ: u64 = 4_772_727;
+const AT_CPU_HZ: u64 = 16_000_000;
 
 impl Machine {
     pub fn new(config: MachineConfig, boot_mode: BootMode, verbosity: u8) -> anyhow::Result<Self> {
@@ -327,6 +328,13 @@ impl Machine {
         Ok(machine)
     }
 
+    pub(crate) fn cpu_hz(&self) -> u64 {
+        match self.model {
+            MachineModel::IbmPc => PC_CPU_HZ,
+            MachineModel::IbmAt => AT_CPU_HZ,
+        }
+    }
+
     pub(crate) fn video_dimensions(&self) -> (usize, usize) {
         if self.load_mode == LoadMode::Rom
             && let Some(vga_video) = &self.vga_video
@@ -433,9 +441,11 @@ impl Machine {
     }
 
     fn advance_devices(&mut self, cpu_cycles: u32) {
-        self.pit_cycle_remainder += u64::from(cpu_cycles);
-        let pit_ticks = self.pit_cycle_remainder / 4;
-        self.pit_cycle_remainder = self.pit_cycle_remainder % 4;
+        let cpu_hz = self.cpu_hz();
+        let threshold = 4 * cpu_hz;
+        self.pit_cycle_remainder += u64::from(cpu_cycles) * PC_CPU_HZ;
+        let pit_ticks = self.pit_cycle_remainder / threshold;
+        self.pit_cycle_remainder %= threshold;
 
         for _ in 0..pit_ticks {
             self.pit.advance(1);
@@ -443,7 +453,7 @@ impl Machine {
         }
 
         if let Some(controller) = &mut self.at_keyboard_controller {
-            controller.advance(cpu_cycles);
+            controller.advance(cpu_cycles, cpu_hz);
             self.sync_keyboard_irqs();
         }
 
