@@ -428,14 +428,14 @@ impl VgaVideo {
     pub(super) fn render(&self, frame: &mut [u8]) {
         if self.is_256_color_mode() {
             self.render_13h(frame)
-        } else if self.is_mode_12h() {
-            self.render_12h(frame)
+        } else if self.is_16_color_planar_mode() {
+            self.render_16_color_planar(frame)
         } else {
             self.render_text(frame)
         }
     }
 
-    fn planar_pixel(&self, x: usize, y: usize) -> u8 {
+    fn planar_16_color_pixel(&self, x: usize, y: usize) -> u8 {
         let offset = y * self.crtc_stride() + x / 8;
         let offset = (offset as u16).wrapping_add(self.start_address()) as usize;
         let mask = 0x80 >> (x & 7);
@@ -448,26 +448,32 @@ impl VgaVideo {
         color_index
     }
 
-    /// Mode 12h: 640x480, 16 colors VGA
-    fn render_12h(&self, frame: &mut [u8]) {
-        for y in 0..480 {
-            for x in 0..640 {
-                frame[y * 640 + x] = self.planar_pixel(x, y);
+    /// Renders 16 colors planar graphics
+    fn render_16_color_planar(&self, frame: &mut [u8]) {
+        let width = self.horizontal_display_pixels();
+        let height = self.vertical_display_lines();
+        for y in 0..height {
+            for x in 0..width {
+                frame[y * width + x] = self.planar_16_color_pixel(x, y);
             }
         }
     }
 
-    fn is_mode_12h(&self) -> bool {
+    fn is_16_color_planar_mode(&self) -> bool {
         let graphics_6_0 = self.graphics_registers[6] & 0x1;
         let graphics_5_56 = self.graphics_registers[5] & 0x60;
         let sequencer_1_0 = self.sequencer_registers[1] & 0x1;
-        let crtc_1 = self.crtc_registers[1];
 
         graphics_6_0 != 0
             && graphics_5_56 == 0
             && sequencer_1_0 != 0
-            && crtc_1 == 79
-            && self.vertical_display_lines() == 480
+            && matches!(
+                (
+                    self.horizontal_display_pixels(),
+                    self.vertical_display_lines()
+                ),
+                (640, 480) | (800, 600)
+            )
     }
 
     fn vertical_display_lines(&self) -> usize {
@@ -475,6 +481,10 @@ impl VgaVideo {
         let crtc_7_1 = usize::from(self.crtc_registers[7] & 0x2) << 7;
         let crtc_7_6 = usize::from(self.crtc_registers[7] & 0x40) << 3;
         (crtc_12 | crtc_7_1 | crtc_7_6) + 1
+    }
+
+    fn horizontal_display_pixels(&self) -> usize {
+        (self.crtc_registers[1] as usize + 1) * 8
     }
 
     fn start_address(&self) -> u16 {
@@ -486,8 +496,11 @@ impl VgaVideo {
     }
 
     pub(super) fn dimensions(&self) -> (usize, usize) {
-        if self.is_mode_12h() {
-            (640, 480)
+        if self.is_16_color_planar_mode() {
+            (
+                self.horizontal_display_pixels(),
+                self.vertical_display_lines(),
+            )
         } else if self.is_256_color_mode() {
             (640, 200)
         } else {

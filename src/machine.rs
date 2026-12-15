@@ -262,6 +262,13 @@ impl Machine {
                         .unwrap_or(0);
                     let floppy_types = (drive_a_type_code << 4) | drive_b_type_code;
                     rtc_cmos.set_register(0x10, floppy_types);
+                    let floppy_equipment = match (drive_a.is_some(), drive_b.is_some()) {
+                        (false, false) => 0x00,
+                        (true, true) => 0x41,
+                        _ => 0x01,
+                    };
+                    // PS/2 mouse present + floppies present
+                    rtc_cmos.set_register(0x14, 0x04 | floppy_equipment);
                     // (VirtualBox BIOS) Set first boot device to floppy A or HDD
                     let boot_device = if drive_a.is_some() { 0x01 } else { 0x02 };
                     rtc_cmos.set_register(0x3D, boot_device);
