@@ -104,7 +104,6 @@ impl Cpu {
                 };
                 self.print_instruction(&format_args!("pop {}", reg));
                 self.pop_segment_reg(memory, reg)?;
-                // TODO: For POP SS, delay interrupt recognition until after next instruction
             }
             0x0E => {
                 // PUSH CS
