@@ -46,8 +46,7 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
             BootMode::Rom {
                 drive_a: None,
                 drive_b: None,
-                hdd: None,
-                hdd_geometry: None,
+                hdds: [None, None],
                 rom,
                 rom_fixed_disk: None,
                 rom_vga: None,

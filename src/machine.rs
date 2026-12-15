@@ -7,6 +7,7 @@ use thiserror::Error;
 use crate::cpu::{
     Cpu, CpuError, CpuModel, CpuStepResult, Flag, PortReadDest8, PortReadDest16, SegmentState,
 };
+use crate::machine::xt_cf::ImageGeometry;
 use crate::memory::{
     DeviceId, Memory, MemoryBus, MemoryError, MemoryView, PhysAddr, PhysicalMemory, RealModeAddr,
     read_buffer, validate_buffer, write_buffer,
@@ -37,7 +38,7 @@ pub(crate) use cga_video::text_terminal::{TextCell, TextCursor};
 #[cfg(feature = "terminal")]
 pub(crate) use cga_video::palette_color_to_rgb;
 pub(crate) use config::{MachineConfig, MachineModel};
-pub use disk::{DiskGeometry, DiskImageConfig, DiskType, parse_disk_geometry};
+pub use disk::{DiskGeometry, DiskImageConfig, DiskType, HardDiskConfig, parse_disk_geometry};
 pub(crate) use pc_keyboard::ScanCode;
 pub(crate) use vga_video::VgaVideo;
 
@@ -243,8 +244,7 @@ impl Machine {
             BootMode::Rom {
                 drive_a,
                 drive_b,
-                hdd,
-                hdd_geometry,
+                hdds,
                 rom,
                 rom_fixed_disk,
                 rom_vga,
@@ -293,19 +293,22 @@ impl Machine {
                         .load_option_rom(&rom_fixed_disk, PhysAddr::from_20bit(0xC8000))
                         .context("Failed to load fixed disk option ROM")?;
 
-                    // Load hard disk image
-                    let image = hdd
-                        .map(|hdd_path| {
-                            let file = OpenOptions::new()
+                    // Load hard disk images
+                    let [first, second] = hdds.map(|slot| {
+                        slot.map(|config| {
+                            let image = OpenOptions::new()
                                 .read(true)
                                 .write(true)
-                                .open(hdd_path)
+                                .open(&config.path)
                                 .context("Failed to open hard disk image")?;
-                            Ok::<_, anyhow::Error>(file)
+                            Ok::<ImageGeometry, anyhow::Error>(ImageGeometry {
+                                image,
+                                geometry: config.geometry,
+                            })
                         })
-                        .transpose()?;
-
-                    machine.xt_cf = Some(XtCf::new(image, hdd_geometry)?);
+                        .transpose()
+                    });
+                    machine.xt_cf = Some(XtCf::new([first?, second?])?);
                 }
 
                 if let Some(rom_vga) = rom_vga {
@@ -1217,8 +1220,7 @@ pub(crate) enum BootMode {
         rom_vga: Option<PathBuf>,
         drive_a: Option<DiskImageConfig>,
         drive_b: Option<DiskImageConfig>,
-        hdd: Option<PathBuf>,
-        hdd_geometry: Option<DiskGeometry>,
+        hdds: [Option<HardDiskConfig>; 2],
     },
 }
 

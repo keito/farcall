@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::Machine;
-use crate::machine::{BootMode, DiskGeometry, MachineConfig};
+use crate::machine::{BootMode, DiskGeometry, HardDiskConfig, MachineConfig};
 
 const IMAGE_SIZE: u64 = 32 * 16 * 63 * 512;
 const DATA: u16 = 0x300;
@@ -41,22 +41,27 @@ impl TestDisk {
     }
 
     fn machine(&self) -> Machine {
-        self.load_machine(Some(self.directory.join("hdd.img")), None)
-            .unwrap()
+        self.load_single(None).unwrap()
     }
 
-    fn load_machine(
-        &self,
-        image: Option<PathBuf>,
-        geometry: Option<DiskGeometry>,
-    ) -> anyhow::Result<Machine> {
+    fn config(&self, geometry: Option<DiskGeometry>) -> HardDiskConfig {
+        HardDiskConfig {
+            path: self.directory.join("hdd.img"),
+            geometry,
+        }
+    }
+
+    fn load_single(&self, geometry: Option<DiskGeometry>) -> anyhow::Result<Machine> {
+        self.load_machine([Some(self.config(geometry)), None])
+    }
+
+    fn load_machine(&self, hdds: [Option<HardDiskConfig>; 2]) -> anyhow::Result<Machine> {
         Machine::new(
             MachineConfig::default(),
             BootMode::Rom {
                 drive_a: None,
                 drive_b: None,
-                hdd: image,
-                hdd_geometry: geometry,
+                hdds,
                 rom: self.directory.join("bios.rom"),
                 rom_fixed_disk: Some(self.directory.join("option.rom")),
                 rom_vga: None,
@@ -103,9 +108,16 @@ fn output(machine: &mut Machine, port: u16, value: u8) {
     machine.write_port8(port, value).unwrap();
 }
 
-fn command(machine: &mut Machine, opcode: u8, count: u8, cylinder: u16, head: u8, sector: u8) {
+fn command(
+    machine: &mut Machine,
+    opcode: u8,
+    count: u8,
+    cylinder: u16,
+    drive_head: u8,
+    sector: u8,
+) {
     for (port, value) in [
-        (0x30C, 0xA0 | head),
+        (0x30C, 0xA0 | drive_head),
         (0x304, count),
         (0x306, sector),
         (0x308, cylinder as u8),
@@ -181,9 +193,7 @@ fn explicit_geometry_controls_identify_and_persistent_sector_addresses() {
         heads: 4,
         sectors_per_track: 25,
     };
-    let mut machine = disk
-        .load_machine(Some(disk.directory.join("hdd.img")), Some(geometry.clone()))
-        .unwrap();
+    let mut machine = disk.load_single(Some(geometry.clone())).unwrap();
     assert_identify_geometry(&mut machine, [100, 4, 25]);
     let mut expected = disk.bytes();
 
@@ -204,9 +214,7 @@ fn explicit_geometry_controls_identify_and_persistent_sector_addresses() {
         "explicit CHS wrote to an incorrect offset"
     );
 
-    let mut reopened = disk
-        .load_machine(Some(disk.directory.join("hdd.img")), Some(geometry))
-        .unwrap();
+    let mut reopened = disk.load_single(Some(geometry)).unwrap();
     for (cylinder, head, sector, seed) in [(0, 1, 1, 11), (1, 2, 3, 42), (99, 3, 25, 79)] {
         command(&mut reopened, 0xC4, 1, cylinder, head, sector);
         assert_eq!(read_sector(&mut reopened), pattern(seed));
@@ -219,14 +227,11 @@ fn explicit_geometry_controls_multisector_track_and_cylinder_crossings() {
     let disk = TestDisk::new();
     disk.resize(100 * 4 * 25 * 512);
     let mut machine = disk
-        .load_machine(
-            Some(disk.directory.join("hdd.img")),
-            Some(DiskGeometry {
-                cylinders: 100,
-                heads: 4,
-                sectors_per_track: 25,
-            }),
-        )
+        .load_single(Some(DiskGeometry {
+            cylinders: 100,
+            heads: 4,
+            sectors_per_track: 25,
+        }))
         .unwrap();
     let mut expected = disk.bytes();
     for (head, lba) in [(0, 24), (3, 99)] {
@@ -258,14 +263,11 @@ fn explicit_geometry_rejects_out_of_range_chs_for_reads_and_writes() {
     let disk = TestDisk::new();
     disk.resize(100 * 4 * 25 * 512);
     let mut machine = disk
-        .load_machine(
-            Some(disk.directory.join("hdd.img")),
-            Some(DiskGeometry {
-                cylinders: 100,
-                heads: 4,
-                sectors_per_track: 25,
-            }),
-        )
+        .load_single(Some(DiskGeometry {
+            cylinders: 100,
+            heads: 4,
+            sectors_per_track: 25,
+        }))
         .unwrap();
     let expected = disk.bytes();
     for opcode in [0xC4, 0xC5] {
@@ -300,8 +302,7 @@ fn autodetection_rejects_empty_partial_and_oversized_images() {
     ] {
         disk.resize(size);
         assert!(
-            disk.load_machine(Some(disk.directory.join("hdd.img")), None)
-                .is_err(),
+            disk.load_single(None).is_err(),
             "accepted invalid image size {size}"
         );
         assert_eq!(
@@ -322,8 +323,7 @@ fn explicit_geometry_requires_an_exact_image_size() {
             sectors_per_track: 63,
         };
         assert!(
-            disk.load_machine(Some(disk.directory.join("hdd.img")), Some(geometry))
-                .is_err(),
+            disk.load_single(Some(geometry)).is_err(),
             "accepted mismatched image size {size}"
         );
         assert_eq!(
@@ -334,28 +334,65 @@ fn explicit_geometry_requires_an_exact_image_size() {
 }
 
 #[test]
-fn empty_controller_ignores_geometry_and_disk_commands() {
+fn first_disk_is_readable_after_probing_an_absent_second_disk() {
+    let disk = TestDisk::new();
+    let mut machine = disk.machine();
+
+    output(&mut machine, 0x30C, 0xB0);
+    output(&mut machine, COMMAND_STATUS, 0xEC); // IDENTIFY DEVICE
+    assert_eq!(input(&mut machine, COMMAND_STATUS), 0);
+
+    command(&mut machine, 0xC4, 1, 0, 0, 1);
+    assert_eq!(read_sector(&mut machine), [0xA5; 512]);
+}
+
+#[test]
+fn selecting_a_disk_uses_its_geometry_and_backing_file() {
+    const SECOND: u8 = 0x10;
+    let first = TestDisk::new();
+    let second = TestDisk::new();
+    second.resize(100 * 4 * 25 * 512);
+    let geometry = DiskGeometry {
+        cylinders: 100,
+        heads: 4,
+        sectors_per_track: 25,
+    };
+    let mut machine = first
+        .load_machine([
+            Some(first.config(None)),
+            Some(second.config(Some(geometry))),
+        ])
+        .unwrap();
+    output(&mut machine, 0x30C, 0xA0 | SECOND);
+    assert_identify_geometry(&mut machine, [100, 4, 25]);
+
+    let bytes = pattern(83);
+    command(&mut machine, 0xC5, 1, 0, SECOND | 1, 1);
+    send_sector(&mut machine, &bytes);
+    assert_eq!(input(&mut machine, COMMAND_STATUS), 0x40);
+    assert_eq!(second.sector(25 * 512), bytes);
+    assert_eq!(first.sector(63 * 512), [0; 512]);
+
+    command(&mut machine, 0xC4, 1, 0, 1, 1);
+    assert_eq!(read_sector(&mut machine), [0; 512]);
+    command(&mut machine, 0xC4, 1, 0, SECOND | 1, 1);
+    assert_eq!(read_sector(&mut machine), bytes);
+}
+
+#[test]
+fn empty_controller_ignores_disk_commands() {
     let disk = TestDisk::new();
     let expected = disk.bytes();
-    for geometry in [
-        None,
-        Some(DiskGeometry {
-            cylinders: 32,
-            heads: 16,
-            sectors_per_track: 63,
-        }),
-    ] {
-        let mut machine = disk.load_machine(None, geometry).unwrap();
-        assert!(machine.xt_cf.is_some());
-        for drive in [0xA0, 0xB0] {
-            output(&mut machine, 0x30C, drive);
+    let mut machine = disk.load_machine([None, None]).unwrap();
+    assert!(machine.xt_cf.is_some());
+    for drive in [0xA0, 0xB0] {
+        output(&mut machine, 0x30C, drive);
+        assert_eq!(input(&mut machine, COMMAND_STATUS), 0);
+        for opcode in [0xEC, 0xC4, 0xC5] {
+            output(&mut machine, COMMAND_STATUS, opcode);
+            send_sector(&mut machine, &pattern(91));
             assert_eq!(input(&mut machine, COMMAND_STATUS), 0);
-            for opcode in [0xEC, 0xC4, 0xC5] {
-                output(&mut machine, COMMAND_STATUS, opcode);
-                send_sector(&mut machine, &pattern(91));
-                assert_eq!(input(&mut machine, COMMAND_STATUS), 0);
-                assert_eq!(read_sector(&mut machine), [0; 512]);
-            }
+            assert_eq!(read_sector(&mut machine), [0; 512]);
         }
     }
     assert!(disk.bytes() == expected);

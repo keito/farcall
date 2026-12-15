@@ -61,6 +61,11 @@ pub struct DiskImageConfig {
     pub write_protected: bool,
 }
 
+pub struct HardDiskConfig {
+    pub path: PathBuf,
+    pub geometry: Option<DiskGeometry>,
+}
+
 pub fn parse_disk_geometry(text: &str) -> Result<DiskGeometry, String> {
     let parts = text.split(',').collect::<Vec<_>>();
     let [cylinders, heads, sectors] = parts.as_slice() else {

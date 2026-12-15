@@ -11,7 +11,8 @@ use crate::frontend::terminal;
 use crate::frontend::window;
 use crate::machine::MachineConfig;
 use crate::machine::{
-    BootMode, DiskGeometry, DiskImageConfig, DiskType, Machine, MachineModel, parse_disk_geometry,
+    BootMode, DiskGeometry, DiskImageConfig, DiskType, HardDiskConfig, Machine, MachineModel,
+    parse_disk_geometry,
 };
 
 mod cpu;
@@ -73,6 +74,14 @@ struct Cli {
     #[arg(long, requires = "hdd", value_name = "C,H,S", value_parser = parse_disk_geometry)]
     hdd_geometry: Option<DiskGeometry>,
 
+    /// Image for a second hard disk drive
+    #[arg(long, requires = "hdd")]
+    hdd2: Option<PathBuf>,
+
+    /// Cylinders/Heads/Sectors per track for second hard disk image (e.g. 100,4,25)
+    #[arg(long, requires = "hdd2", value_name = "C,H,S", value_parser = parse_disk_geometry)]
+    hdd2_geometry: Option<DiskGeometry>,
+
     /// Machine hardware profile (AT requires BIOS ROM)
     #[arg(long, value_enum, default_value_t, requires_if("at", "rom"))]
     machine: MachineModel,
@@ -121,12 +130,22 @@ fn main() -> anyhow::Result<process::ExitCode> {
         write_protected: false,
     });
 
+    let hdds = [
+        cli.hdd.map(|hdd| HardDiskConfig {
+            path: hdd,
+            geometry: cli.hdd_geometry,
+        }),
+        cli.hdd2.map(|hdd| HardDiskConfig {
+            path: hdd,
+            geometry: cli.hdd2_geometry,
+        }),
+    ];
+
     let boot_mode = if let Some(rom) = cli.rom {
         BootMode::Rom {
             drive_a,
             drive_b,
-            hdd: cli.hdd,
-            hdd_geometry: cli.hdd_geometry,
+            hdds,
             rom,
             rom_fixed_disk: cli.rom_fixed_disk,
             rom_vga: cli.rom_vga,
