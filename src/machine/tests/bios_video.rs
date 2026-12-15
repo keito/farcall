@@ -1,3 +1,4 @@
+use super::step;
 use crate::machine::{Machine, MachineModel, MachineStepResult};
 
 const VIDEO_BASE: usize = 0xB8000;
@@ -119,10 +120,7 @@ fn int10_reselecting_mode06_clears_pixels_and_restores_white() {
     ]);
     // Stop after the guest draws the red pixel and before it reselects mode 06h.
     for _ in 0..8 {
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
     }
     let mut frame = vec![0xFF; 640 * 200];
     let mut expected = vec![0; 640 * 200];
@@ -158,7 +156,10 @@ fn int10_can_return_from_mode06_to_text_mode() {
 
     assert_eq!(machine.cpu.ax, 0x5003);
     assert_eq!(machine.cpu.bx, 0x00CD);
-    for cell in machine.memory.ram()[VIDEO_BASE..VIDEO_BASE + 4000].chunks_exact(2) {
+    for cell in machine.memory.ram()[VIDEO_BASE..VIDEO_BASE + 4000]
+        .as_chunks::<2>()
+        .0
+    {
         assert_eq!(cell, b" \x07");
     }
     let mut frame = vec![0xFF; 640 * 200];

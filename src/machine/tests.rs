@@ -1,3 +1,7 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use crate::cpu::CpuModel;
 use crate::machine::bios::Bios;
 use crate::machine::bios_keyboard::{BiosKeyStroke, BiosKeyboard};
@@ -6,7 +10,10 @@ use crate::machine::{Dma, Fdc, KeyboardInputMode, PcKeyboard, Pic, Pit, Ppi};
 use crate::memory::PhysicalMemory;
 use crate::registers::SegmentReg;
 
-use super::{CgaVideo, Cpu, InterruptResult, LoadMode, Machine, MachineModel, MachineStepResult};
+use super::{
+    BootMode, CgaVideo, Cpu, InterruptResult, LoadMode, Machine, MachineConfig, MachineModel,
+    MachineStepResult,
+};
 
 mod bios_memory;
 mod bios_video;
@@ -33,35 +40,102 @@ fn resize_memory(memory: &mut PhysicalMemory, ram_size: usize, value: u8) {
     *memory = resized;
 }
 
-fn machine_for_program(model: super::MachineModel, program: &[u8]) -> Machine {
-    use std::{
-        fs::{self, OpenOptions},
-        io::Write,
-        sync::atomic::{AtomicU64, Ordering},
+fn test_cpu(model: MachineModel) -> Cpu {
+    let cpu_model = match model {
+        MachineModel::IbmPc => CpuModel::I8088,
+        MachineModel::IbmAt => CpuModel::I80286,
     };
+    Cpu::new(cpu_model, 0)
+}
 
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "farcall-bios-test-{}-{}.com",
-        std::process::id(),
-        NEXT_ID.fetch_add(1, Ordering::Relaxed)
+// The instruction and service tests supply their own RAM and initial CPU state.
+// Leave optional AT devices disconnected unless a test explicitly needs them.
+fn test_machine(model: MachineModel, load_mode: LoadMode, memory: PhysicalMemory) -> Machine {
+    Machine {
+        model,
+        load_mode,
+        memory,
+        cpu: test_cpu(model),
+        bios: (load_mode != LoadMode::Rom).then(|| Bios::new(model)),
+        dos: (load_mode == LoadMode::Com).then(Dos::new),
+        bios_keyboard: BiosKeyboard::new(),
+        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
+        pc_keyboard: PcKeyboard::new(),
+        synthetic_int09_pending: false,
+        at_keyboard_controller: None,
+        dosbox_integration: None,
+        cga_video: CgaVideo::new(),
+        vga_video: None,
+        dma: Dma::new(),
+        fdc: Fdc::new(),
+        floppy_images: [None, None],
+        xt_cf: None,
+        pic: Pic::new(model),
+        pit: Pit::new(),
+        pit_cycle_remainder: 0,
+        ppi: Ppi::new(),
+        rtc_cmos: None,
+        post_code: 0xFF,
+        total_elapsed_cycles: 0,
+        verbosity: 0,
+    }
+}
+
+fn dos_machine(memory: PhysicalMemory) -> Machine {
+    test_machine(MachineModel::IbmPc, LoadMode::Com, memory)
+}
+
+fn bare_at(memory: PhysicalMemory) -> Machine {
+    test_machine(MachineModel::IbmAt, LoadMode::Rom, memory)
+}
+
+#[track_caller]
+fn step(machine: &mut Machine) {
+    assert!(matches!(
+        machine.step().unwrap(),
+        MachineStepResult::Continue
     ));
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .unwrap();
-    file.write_all(program).unwrap();
-    drop(file);
-    let machine = Machine::new(
-        super::MachineConfig { model },
-        super::BootMode::Com {
-            program: path.clone(),
-        },
-        0,
-    );
-    fs::remove_file(path).unwrap();
-    machine.unwrap()
+}
+
+#[track_caller]
+fn expect_waiting_for_input(machine: &mut Machine) {
+    assert!(matches!(
+        machine.step().unwrap(),
+        MachineStepResult::WaitingForInput
+    ));
+}
+
+// Keep file-backed tests on Machine::new so they exercise the real loaders.
+struct TestDir(PathBuf);
+
+impl TestDir {
+    fn new() -> Self {
+        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "farcall-test-{}-{}",
+            std::process::id(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn join(&self, name: &str) -> PathBuf {
+        self.0.join(name)
+    }
+}
+
+impl Drop for TestDir {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+fn machine_for_program(model: MachineModel, program: &[u8]) -> Machine {
+    let files = TestDir::new();
+    let path = files.join("program.com");
+    fs::write(&path, program).unwrap();
+    Machine::new(MachineConfig { model }, BootMode::Com { program: path }, 0).unwrap()
 }
 
 #[test]
@@ -90,22 +164,16 @@ fn dosbox_reset_and_identification_probe_succeeds_only_on_at() {
         (MachineModel::IbmPc, 0xFF, [0xFFFF; 4]),
     ] {
         let mut machine = machine_for_program(model, &program);
-        for step in 1..=16 {
-            assert!(matches!(
-                machine.step().unwrap(),
-                MachineStepResult::Continue
-            ));
-            if step == 3 {
+        for instruction in 1..=16 {
+            step(&mut machine);
+            if instruction == 3 {
                 assert_eq!(machine.cpu.ax as u8, status);
             }
         }
         let cpu = &machine.cpu;
         assert_eq!([cpu.bx, cpu.cx, cpu.dx, cpu.ax], words);
         for _ in 0..8 {
-            assert!(matches!(
-                machine.step().unwrap(),
-                MachineStepResult::Continue
-            ));
+            step(&mut machine);
         }
         let id = (u32::from(machine.cpu.ax) << 16) | u32::from(machine.cpu.bx);
         assert_eq!(
@@ -129,13 +197,13 @@ fn dosbox_mouse_position_stays_consistent_across_two_word_reads() {
     let mut machine = machine_for_program(MachineModel::IbmAt, &program);
     machine.set_mouse_position(0x1234, 0x5678);
     for _ in 0..4 {
-        machine.step().unwrap();
+        step(&mut machine);
     }
-    machine.step().unwrap();
+    step(&mut machine);
     assert_eq!(machine.cpu.ax, 0x1234);
     machine.set_mouse_position(0x9ABC, 0xDEF0);
     for expected in [0x5678, 0x9ABC, 0xDEF0] {
-        machine.step().unwrap();
+        step(&mut machine);
         assert_eq!(machine.cpu.ax, expected);
     }
 }
@@ -154,34 +222,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 (&[0xF7, 0xF3][..], 0xFFFF, 0x0001),
                 (&[0xF7, 0x36, 0x34, 0x12][..], 0xFFFE, 0x0002),
             ] {
-                let mut machine = Machine {
-                    model: MachineModel::IbmPc,
-                    at_keyboard_controller: None,
-                    vga_video: None,
-                    rtc_cmos: None,
-                    bios: Some(Bios::new(MachineModel::IbmPc)),
-                    cpu: Cpu::new(CpuModel::I8088, 0),
-                    memory: memory_with_fill(0x50000, 0xCC),
-                    dma: Dma::new(),
-                    dos: Some(Dos::new()),
-                    dosbox_integration: None,
-                    fdc: Fdc::new(),
-                    floppy_images: [None, None],
-                    pit_cycle_remainder: 0,
-                    post_code: 0xFF,
-                    total_elapsed_cycles: 0,
-                    verbosity: 0,
-                    load_mode: LoadMode::Com,
-                    keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-                    pc_keyboard: PcKeyboard::new(),
-                    bios_keyboard: BiosKeyboard::new(),
-                    synthetic_int09_pending: false,
-                    xt_cf: None,
-                    pic: Pic::new(MachineModel::IbmPc),
-                    pit: Pit::new(),
-                    ppi: Ppi::new(),
-                    cga_video: CgaVideo::new(),
-                };
+                let mut machine = dos_machine(memory_with_fill(0x50000, 0xCC));
                 machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
                 machine.cpu.ip = ip;
                 machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
@@ -208,10 +249,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                 machine.memory.ram_mut()[0x20200..0x20202].copy_from_slice(&[0x46, 0xCF]); // INC SI; IRET.
                 let original_memory = machine.memory.ram().to_vec();
 
-                assert!(matches!(
-                    machine.step().unwrap(),
-                    MachineStepResult::Continue
-                ));
+                step(&mut machine);
 
                 assert_eq!(
                     (
@@ -260,15 +298,9 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     (0x3000, 0x4000)
                 );
 
-                assert!(matches!(
-                    machine.step().unwrap(),
-                    MachineStepResult::Continue
-                )); // INC SI.
+                step(&mut machine); // INC SI.
                 assert_eq!(machine.cpu.si, 1);
-                assert!(matches!(
-                    machine.step().unwrap(),
-                    MachineStepResult::Continue
-                )); // IRET.
+                step(&mut machine); // IRET.
                 assert_eq!(
                     (
                         machine.cpu.segment_reg(SegmentReg::Cs),
@@ -283,10 +315,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
                     "IRET does not erase the stack frame"
                 );
 
-                assert!(matches!(
-                    machine.step().unwrap(),
-                    MachineStepResult::Continue
-                )); // Caller MOV.
+                step(&mut machine); // Caller MOV.
                 assert_eq!(machine.cpu.bx, 0xBEEF);
                 assert_eq!(machine.cpu.si, 1, "the divide handler ran exactly once");
                 assert!(matches!(
@@ -300,34 +329,7 @@ fn divide_errors_enter_vector_zero_and_iret_resumes_after_div_on_8086() {
 
 #[test]
 fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segment() {
-    let mut machine = Machine {
-        model: MachineModel::IbmPc,
-        at_keyboard_controller: None,
-        vga_video: None,
-        rtc_cmos: None,
-        bios: Some(Bios::new(MachineModel::IbmPc)),
-        cpu: Cpu::new(CpuModel::I8088, 0),
-        memory: memory_with_fill(0x40000, 0xCC),
-        dma: Dma::new(),
-        dos: Some(Dos::new()),
-        dosbox_integration: None,
-        fdc: Fdc::new(),
-        floppy_images: [None, None],
-        pit_cycle_remainder: 0,
-        post_code: 0xFF,
-        total_elapsed_cycles: 0,
-        verbosity: 0,
-        load_mode: LoadMode::Com,
-        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-        pc_keyboard: PcKeyboard::new(),
-        bios_keyboard: BiosKeyboard::new(),
-        synthetic_int09_pending: false,
-        xt_cf: None,
-        pic: Pic::new(MachineModel::IbmPc),
-        pit: Pit::new(),
-        ppi: Ppi::new(),
-        cga_video: CgaVideo::new(),
-    };
+    let mut machine = dos_machine(memory_with_fill(0x40000, 0xCC));
     machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
     machine.cpu.set_real_mode_segment(SegmentReg::Ss, 0x3000);
@@ -342,10 +344,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
     machine.memory.ram_mut()[0x20200..0x20206]
         .copy_from_slice(&[0xB8, 0x34, 0x12, 0x3C, 0x34, 0xCF]);
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert_eq!(
         (
             machine.cpu.segment_reg(SegmentReg::Cs),
@@ -360,23 +359,14 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         &[0x02, 0x01, 0x00, 0x10, 0xD7, 0xF6]
     );
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    )); // MOV
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    )); // CMP
+    step(&mut machine); // MOV
+    step(&mut machine); // CMP
     assert_eq!(machine.cpu.ax, 0x1234);
     assert_eq!(
         machine.cpu.flags, 0xF446,
         "handler changes flags before IRET"
     );
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    )); // IRET
+    step(&mut machine); // IRET
     assert_eq!(
         (
             machine.cpu.segment_reg(SegmentReg::Cs),
@@ -398,10 +388,7 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
         (0x3000, 0x4000)
     );
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    )); // Caller MOV
+    step(&mut machine); // Caller MOV
     assert_eq!(machine.cpu.bx, 0xBEEF);
     assert!(matches!(
         machine.step().unwrap(),
@@ -410,53 +397,18 @@ fn int60_runs_a_guest_handler_and_iret_resumes_the_caller_in_its_original_segmen
 }
 
 #[test]
-fn write_service_clears_only_carry() {
-    let mut machine = Machine {
-        model: MachineModel::IbmPc,
-        at_keyboard_controller: None,
-        vga_video: None,
-        rtc_cmos: None,
-        bios: Some(Bios::new(MachineModel::IbmPc)),
-        cpu: Cpu::new(CpuModel::I8088, 0),
-        dma: Dma::new(),
-        memory: memory_with_fill(16, 0),
-        dos: Some(Dos::new()),
-        dosbox_integration: None,
-        fdc: Fdc::new(),
-        floppy_images: [None, None],
-        pit_cycle_remainder: 0,
-        post_code: 0xFF,
-        total_elapsed_cycles: 0,
-        verbosity: 0,
-        load_mode: LoadMode::Com,
-        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-        pc_keyboard: PcKeyboard::new(),
-        bios_keyboard: BiosKeyboard::new(),
-        synthetic_int09_pending: false,
-        xt_cf: None,
-        pic: Pic::new(MachineModel::IbmPc),
-        pit: Pit::new(),
-        ppi: Ppi::new(),
-        cga_video: CgaVideo::new(),
-    };
+fn zero_length_dos_write_clears_only_carry() {
+    let mut machine = dos_machine(memory_with_fill(16, 0));
     machine.cpu.ax = 0x4000;
     machine.cpu.bx = 1;
     machine.cpu.cx = 0;
     machine.cpu.dx = 8;
     machine.cpu.flags = 0x0243; // Carry, zero, interrupt-enable, and reserved bit 1.
 
-    let result = machine
-        .dos
-        .as_ref()
-        .unwrap()
-        .write_service(
-            &mut machine.cpu,
-            machine.memory.ram_mut(),
-            &mut machine.cga_video,
-        )
-        .expect("stdout write should succeed");
-
-    assert!(matches!(result, InterruptResult::ResumeExecution));
+    assert!(matches!(
+        machine.handle_interrupt(0x21, machine.cpu.ip).unwrap(),
+        InterruptResult::ResumeExecution
+    ));
     assert_eq!(machine.cpu.ax, 0);
     assert_eq!(machine.cpu.flags, 0x0242, "only carry should be cleared");
 }
@@ -464,34 +416,7 @@ fn write_service_clears_only_carry() {
 #[test]
 fn dos_termination_returns_al_as_exit_code() {
     for (ax, expected_code) in [(0x4C00, 0), (0x4C01, 1), (0x4CFF, 255)] {
-        let mut machine = Machine {
-            model: MachineModel::IbmPc,
-            at_keyboard_controller: None,
-            vga_video: None,
-            rtc_cmos: None,
-            bios: Some(Bios::new(MachineModel::IbmPc)),
-            bios_keyboard: BiosKeyboard::new(),
-            cpu: Cpu::new(CpuModel::I8088, 0),
-            dma: Dma::new(),
-            memory: memory_with_fill(0, 0),
-            dos: Some(Dos::new()),
-            dosbox_integration: None,
-            fdc: Fdc::new(),
-            floppy_images: [None, None],
-            pit_cycle_remainder: 0,
-            post_code: 0xFF,
-            total_elapsed_cycles: 0,
-            verbosity: 0,
-            load_mode: LoadMode::Com,
-            keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-            pc_keyboard: PcKeyboard::new(),
-            synthetic_int09_pending: false,
-            xt_cf: None,
-            pic: Pic::new(MachineModel::IbmPc),
-            pit: Pit::new(),
-            ppi: Ppi::new(),
-            cga_video: CgaVideo::new(),
-        };
+        let mut machine = dos_machine(memory_with_fill(0, 0));
         machine.cpu.ax = ax;
 
         let result = machine
@@ -506,49 +431,40 @@ fn dos_termination_returns_al_as_exit_code() {
     }
 }
 
-fn machine_for_pending_read(max_bytes: u16) -> Machine {
-    let mut machine = Machine {
-        model: MachineModel::IbmPc,
-        at_keyboard_controller: None,
-        vga_video: None,
-        rtc_cmos: None,
-        bios: Some(Bios::new(MachineModel::IbmPc)),
-        bios_keyboard: BiosKeyboard::new(),
-        cpu: Cpu::new(CpuModel::I8088, 0),
-        dma: Dma::new(),
-        memory: memory_with_fill(0x100000, 0xCC),
-        dos: Some(Dos::new()),
-        dosbox_integration: None,
-        fdc: Fdc::new(),
-        floppy_images: [None, None],
-        pit_cycle_remainder: 0,
-        post_code: 0xFF,
-        total_elapsed_cycles: 0,
-        verbosity: 0,
-        load_mode: LoadMode::Com,
-        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-        pc_keyboard: PcKeyboard::new(),
-        synthetic_int09_pending: false,
-        xt_cf: None,
-        pic: Pic::new(MachineModel::IbmPc),
-        pit: Pit::new(),
-        ppi: Ppi::new(),
-        cga_video: CgaVideo::new(),
-    };
+fn console_machine(load_mode: LoadMode, interrupt: u8) -> Machine {
+    let mut machine = test_machine(
+        MachineModel::IbmPc,
+        load_mode,
+        memory_with_fill(0x100000, 0xCC),
+    );
     machine.cpu.set_real_mode_segment(SegmentReg::Cs, 0x1000);
     machine.cpu.ip = 0x0100;
     machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x2000);
     machine.cpu.dx = 0x1234;
-    machine.cpu.cx = max_bytes;
-    machine.cpu.bx = 0;
-    machine.cpu.ax = 0x3F00;
     machine.cpu.flags = 0x0243;
-    // INT 21h; MOV BX,BEEFh. The MOV must wait until the read finishes.
-    machine.memory.ram_mut()[0x10100..0x10105].copy_from_slice(&[0xCD, 0x21, 0xBB, 0xEF, 0xBE]);
+    // INT followed by MOV BX,BEEFh. The MOV must wait for the service to finish.
+    machine.memory.ram_mut()[0x10100..0x10105]
+        .copy_from_slice(&[0xCD, interrupt, 0xBB, 0xEF, 0xBE]);
     machine
         .cga_video
         .clear_text(machine.memory.ram_mut())
         .unwrap();
+    machine
+}
+
+fn dos_read(max_bytes: u16) -> Machine {
+    let mut machine = console_machine(LoadMode::Com, 0x21);
+    machine.cpu.ax = 0x3F00;
+    machine.cpu.bx = 0;
+    machine.cpu.cx = max_bytes;
+    machine
+}
+
+fn dos_write(count: u16) -> Machine {
+    let mut machine = console_machine(LoadMode::Com, 0x21);
+    machine.cpu.ax = 0x4000;
+    machine.cpu.bx = 1;
+    machine.cpu.cx = count;
     machine
 }
 
@@ -565,7 +481,7 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
     // https://github.com/microsoft/MS-DOS/blob/main/v2.0/source/XENIX2.ASM#L206-L312
     // Both pointers normalize to 2000:000F, so three bytes fit without wrapping.
     for (ds, dx) in [(0x2000, 0x000F), (0x1001, 0xFFFF)] {
-        let mut machine = machine_for_pending_read(3);
+        let mut machine = dos_read(3);
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine
@@ -577,29 +493,8 @@ fn dos_handle_read_normalizes_the_buffer_before_crossing_the_original_offset_bou
         let mut expected = machine.memory.ram().to_vec();
         expected[0x2000F..0x20012].copy_from_slice(b"A\r\n");
 
-        assert!(matches!(
-            machine
-                .dos
-                .as_mut()
-                .unwrap()
-                .read_service(&mut machine.cpu, machine.memory.ram_mut())
-                .unwrap(),
-            InterruptResult::WaitingForInput
-        ));
-        assert!(matches!(
-            machine
-                .dos
-                .as_mut()
-                .unwrap()
-                .handle_pending_input(
-                    &mut machine.cpu,
-                    machine.memory.ram_mut(),
-                    &mut machine.bios_keyboard,
-                    &mut machine.cga_video
-                )
-                .unwrap(),
-            MachineStepResult::Continue
-        ));
+        expect_waiting_for_input(&mut machine);
+        step(&mut machine);
 
         assert_eq!(machine.cpu.ax, 3);
         assert_eq!(machine.cpu.flags, 0x0242);
@@ -621,9 +516,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
     // $Write uses the same normalized pointer as $Read, unlike AH=09h.
     // https://github.com/microsoft/MS-DOS/blob/main/v2.0/source/XENIX2.ASM#L206-L339
     for (ds, dx) in [(0x2000, 0x000F), (0x1001, 0xFFFF)] {
-        let mut machine = machine_for_pending_read(2);
-        machine.cpu.ax = 0x4000;
-        machine.cpu.bx = 1;
+        let mut machine = dos_write(2);
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, ds);
         machine.cpu.dx = dx;
         machine.memory.ram_mut()[0x2000F..0x20011].copy_from_slice(b"AB");
@@ -632,19 +525,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
         expected[0xB8000] = b'A';
         expected[0xB8002] = b'B';
 
-        assert!(matches!(
-            machine
-                .dos
-                .as_ref()
-                .unwrap()
-                .write_service(
-                    &mut machine.cpu,
-                    machine.memory.ram_mut(),
-                    &mut machine.cga_video,
-                )
-                .unwrap(),
-            InterruptResult::ResumeExecution
-        ));
+        step(&mut machine);
 
         assert_eq!(machine.cpu.ax, 2);
         assert_eq!(machine.cpu.flags, 0x0242);
@@ -663,7 +544,7 @@ fn dos_handle_write_normalizes_the_buffer_before_crossing_the_original_offset_bo
 fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
     // AH=09h is different: MOV SI,DX followed by LODSB, with no normalization.
     // https://github.com/microsoft/MS-DOS/blob/main/v4.0/src/DOS/CPMIO.ASM#L209-L229
-    let mut machine = machine_for_pending_read(0);
+    let mut machine = console_machine(LoadMode::Com, 0x21);
     machine.cpu.ax = 0x0900;
     machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
     machine.cpu.dx = 0xFFFF;
@@ -674,19 +555,7 @@ fn dos_dollar_string_keeps_the_original_segment_when_its_offset_wraps() {
     expected[0xB8000] = b'A';
     expected[0xB8002] = b'Z';
 
-    assert!(matches!(
-        machine
-            .dos
-            .as_ref()
-            .unwrap()
-            .print_string_service(
-                &mut machine.cpu,
-                machine.memory.ram_mut(),
-                &mut machine.cga_video,
-            )
-            .unwrap(),
-        InterruptResult::ResumeExecution
-    ));
+    step(&mut machine);
 
     assert_eq!(machine.cpu.ax, 0x0924);
     assert_eq!(machine.cpu.flags, 0x0243);
@@ -712,7 +581,7 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
         (0xFFFF, 0xFFF2, 0xFFF1, 0x2000F),
         (0xFFFF, 0xFFFF, 0xFFF1, 0x2000F),
     ] {
-        let mut machine = machine_for_pending_read(requested);
+        let mut machine = dos_read(requested);
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // Preloaded input avoids keyboard echo and guest loops.
@@ -725,29 +594,8 @@ fn dos_handle_read_length_limit_includes_the_last_byte_of_the_normalized_segment
         let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[start..start + expected_count as usize].fill(b'R');
 
-        assert!(matches!(
-            machine
-                .dos
-                .as_mut()
-                .unwrap()
-                .read_service(&mut machine.cpu, machine.memory.ram_mut())
-                .unwrap(),
-            InterruptResult::WaitingForInput
-        ));
-        assert!(matches!(
-            machine
-                .dos
-                .as_mut()
-                .unwrap()
-                .handle_pending_input(
-                    &mut machine.cpu,
-                    machine.memory.ram_mut(),
-                    &mut machine.bios_keyboard,
-                    &mut machine.cga_video
-                )
-                .unwrap(),
-            MachineStepResult::Continue
-        ));
+        expect_waiting_for_input(&mut machine);
+        step(&mut machine);
 
         assert_eq!(
             machine.cpu.ax, expected_count,
@@ -781,9 +629,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
         (0xFFFF, 0xFFF2, 0xFFF1, 0x2000F, true),
         (0xFFFF, 0xFFFF, 0xFFF1, 0x2000F, true),
     ] {
-        let mut machine = machine_for_pending_read(requested);
-        machine.cpu.ax = 0x4000;
-        machine.cpu.bx = 1;
+        let mut machine = dos_write(requested);
         machine.cpu.set_real_mode_segment(SegmentReg::Ds, 0x1001);
         machine.cpu.dx = dx;
         // NUL has no display effect; L identifies the segment's final byte.
@@ -798,19 +644,7 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
             expected_memory[0xB8000] = b'L';
         }
 
-        assert!(matches!(
-            machine
-                .dos
-                .as_ref()
-                .unwrap()
-                .write_service(
-                    &mut machine.cpu,
-                    machine.memory.ram_mut(),
-                    &mut machine.cga_video,
-                )
-                .unwrap(),
-            InterruptResult::ResumeExecution
-        ));
+        step(&mut machine);
 
         assert_eq!(
             machine.cpu.ax, expected_count,
@@ -831,15 +665,12 @@ fn dos_handle_write_length_limit_includes_the_last_byte_of_the_normalized_segmen
 
 #[test]
 fn dos_read_waits_without_advancing_the_cpu_or_modifying_memory() {
-    let mut machine = machine_for_pending_read(64);
+    let mut machine = dos_read(64);
     let original_memory = machine.memory.ram().to_vec();
 
     // Repeated calls must leave IP just after the INT, without executing MOV.
     for _ in 0..3 {
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::WaitingForInput
-        ));
+        expect_waiting_for_input(&mut machine);
         assert_eq!(
             (machine.cpu.segment_reg(SegmentReg::Cs), machine.cpu.ip),
             (0x1000, 0x0102)
@@ -855,10 +686,7 @@ fn dos_read_waits_without_advancing_the_cpu_or_modifying_memory() {
 
 #[test]
 fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
-    let mut machine = machine_for_pending_read(0);
-    machine.load_mode = LoadMode::Boot;
-    machine.dos = None;
-    machine.memory.ram_mut()[0x10101] = 0x16; // INT 16h; MOV BX,BEEFh.
+    let mut machine = console_machine(LoadMode::Boot, 0x16);
     machine.cpu.ax = 0; // AH=00h: read a key.
     machine.cpu.bx = 0x1234;
     // Keep synthetic INT 09h out of this service-completion test.
@@ -866,10 +694,7 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
     let original_memory = machine.memory.ram().to_vec();
 
     for _ in 0..3 {
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::WaitingForInput
-        ));
+        expect_waiting_for_input(&mut machine);
         assert!(machine.bios.as_ref().unwrap().pending_keyboard_read());
         assert!(machine.dos.is_none());
         assert_eq!(
@@ -887,10 +712,7 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
         scan_code: 0x3B,
     });
     machine.enqueue_bios_keystroke(ascii_key(b'q'));
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
     assert!(machine.dos.is_none());
     assert_eq!(machine.cpu.ax, 0x3B00);
@@ -907,16 +729,13 @@ fn bios_read_key_waits_without_dos_and_completes_before_the_next_instruction() {
     assert_eq!(machine.bios_keyboard.pop().unwrap().ascii, Some(b'q'));
     assert!(machine.bios_keyboard.peek().is_none());
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert_eq!((machine.cpu.ip, machine.cpu.bx), (0x0105, 0xBEEF));
 }
 
 #[test]
 fn dos_read_char_with_echo_completes_before_the_next_instruction() {
-    let mut machine = machine_for_pending_read(0);
+    let mut machine = console_machine(LoadMode::Com, 0x21);
     machine.cpu.ax = 0x0100; // INT 21h, AH=01h: read one character with echo.
     machine.cpu.bx = 0x1234;
     // Keep synthetic INT 09h out of this service-completion test.
@@ -924,10 +743,7 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
     let mut expected_memory = machine.memory.ram().to_vec();
 
     for _ in 0..3 {
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::WaitingForInput
-        ));
+        expect_waiting_for_input(&mut machine);
         assert!(machine.dos.as_ref().unwrap().has_pending_input());
         assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
         assert_eq!(
@@ -941,10 +757,7 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
 
     machine.enqueue_bios_keystroke(ascii_key(b'k'));
     machine.enqueue_bios_keystroke(ascii_key(b'z'));
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert!(!machine.dos.as_ref().unwrap().has_pending_input());
     assert!(!machine.bios.as_ref().unwrap().pending_keyboard_read());
     assert_eq!(machine.cpu.ax as u8, b'k');
@@ -962,31 +775,22 @@ fn dos_read_char_with_echo_completes_before_the_next_instruction() {
     assert_eq!(machine.bios_keyboard.pop().unwrap().ascii, Some(b'z'));
     assert!(machine.bios_keyboard.peek().is_none());
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert_eq!((machine.cpu.ip, machine.cpu.bx), (0x0105, 0xBEEF));
     assert!(machine.memory.ram() == expected_memory, "do not echo again");
 }
 
 #[test]
 fn zero_length_dos_read_completes_without_waiting() {
-    let mut machine = machine_for_pending_read(0);
+    let mut machine = dos_read(0);
     let original_memory = machine.memory.ram().to_vec();
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert!(!machine.dos.as_ref().unwrap().has_pending_input());
     assert_eq!(machine.cpu.ax, 0);
     assert_eq!(machine.cpu.flags, 0x0242, "only carry should be cleared");
     assert!(machine.memory.ram() == original_memory);
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(&mut machine);
     assert_eq!(machine.cpu.bx, 0xBEEF, "execution resumes after the INT");
     assert_eq!(machine.cpu.ip, 0x0105);
 }
@@ -994,16 +798,13 @@ fn zero_length_dos_read_completes_without_waiting() {
 #[test]
 fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
     for suffix in [b"".as_slice(), b"x", b"x\r"] {
-        let mut machine = machine_for_pending_read(64);
+        let mut machine = dos_read(64);
         let original_memory = machine.memory.ram().to_vec();
-        machine.step().unwrap(); // INT 21h starts the read.
+        expect_waiting_for_input(&mut machine); // INT 21h starts the read.
 
         // Echo across frames, but do not write the guest read buffer before Enter.
         machine.enqueue_bios_keystroke(ascii_key(b'h'));
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::WaitingForInput
-        ));
+        expect_waiting_for_input(&mut machine);
         let mut expected_memory = original_memory;
         expected_memory[0xB8000] = b'h';
         assert!(machine.memory.ram() == expected_memory);
@@ -1013,10 +814,7 @@ fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
         for byte in b"i\r".iter().chain(suffix.iter()) {
             machine.enqueue_bios_keystroke(ascii_key(*byte));
         }
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
         assert!(!machine.dos.as_ref().unwrap().has_pending_input());
         assert_eq!(machine.cpu.ax, 4);
         assert_eq!(machine.cpu.flags, 0x0242, "clear only carry on success");
@@ -1047,9 +845,10 @@ fn dos_read_submits_one_line_and_preserves_following_keystrokes() {
 fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
     // Exercise splits before CR, between CR/LF, and no split at all.
     for max_bytes in [1, 2, 3, 4, 5, 64] {
-        let mut machine = machine_for_pending_read(max_bytes);
+        let mut machine = dos_read(max_bytes);
+        // Preload the BIOS queue without requesting a keyboard interrupt.
         for byte in b"abc\rnext\r" {
-            machine.enqueue_bios_keystroke(ascii_key(*byte));
+            machine.bios_keyboard.enqueue(ascii_key(*byte));
         }
         let line = b"abc\r\n";
         let mut consumed = 0;
@@ -1058,16 +857,9 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
             machine.cpu.ax = 0x3F00;
             machine.cpu.flags = 0x0243;
             machine.cpu.dx = 0x1234 + consumed as u16;
-            machine
-                .dos
-                .as_mut()
-                .unwrap()
-                .read_service(&mut machine.cpu, machine.memory.ram_mut())
-                .unwrap();
-            assert!(matches!(
-                machine.step().unwrap(),
-                MachineStepResult::Continue
-            ));
+            machine.cpu.ip = 0x0100;
+            expect_waiting_for_input(&mut machine);
+            step(&mut machine);
             let count = usize::from(max_bytes).min(line.len() - consumed);
             assert_eq!(usize::from(machine.cpu.ax), count);
             assert_eq!(machine.cpu.flags, 0x0242);
@@ -1102,18 +894,12 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
 
         // Reading the entire next line below verifies that every queued byte,
         // not just the first key observed by peek(), survived the small reads.
+        machine.cpu.ax = 0x3F00;
         machine.cpu.cx = 64;
         machine.cpu.dx = 0x1240;
-        machine
-            .dos
-            .as_mut()
-            .unwrap()
-            .read_service(&mut machine.cpu, machine.memory.ram_mut())
-            .unwrap();
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        machine.cpu.ip = 0x0100;
+        expect_waiting_for_input(&mut machine);
+        step(&mut machine);
         assert_eq!(machine.cpu.ax, 6);
         assert_eq!(&machine.memory.ram()[0x21240..0x21246], b"next\r\n");
         assert!(machine.bios_keyboard.peek().is_none());
@@ -1123,7 +909,7 @@ fn dos_small_reads_preserve_the_submitted_line_until_fully_consumed() {
 
 #[test]
 fn dos_backspace_on_empty_input_preserves_the_prompt() {
-    let mut machine = machine_for_pending_read(64);
+    let mut machine = dos_read(64);
     for byte in b"> " {
         machine
             .cga_video
@@ -1131,14 +917,11 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
             .unwrap();
     }
     let original_memory = machine.memory.ram().to_vec();
-    machine.step().unwrap();
+    expect_waiting_for_input(&mut machine);
     for _ in 0..3 {
         machine.enqueue_bios_keystroke(ascii_key(0x08));
     }
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::WaitingForInput
-    ));
+    expect_waiting_for_input(&mut machine);
     assert!(
         machine.memory.ram() == original_memory,
         "do not erase the prompt"
@@ -1146,10 +929,7 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
 
     // Also verify that empty Backspace did not move the cursor.
     machine.enqueue_bios_keystroke(ascii_key(b'x'));
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::WaitingForInput
-    ));
+    expect_waiting_for_input(&mut machine);
     assert_eq!(
         &machine.memory.ram()[0xB8000..0xB8006],
         &[b'>', 7, b' ', 7, b'x', 7]
@@ -1160,21 +940,18 @@ fn dos_backspace_on_empty_input_preserves_the_prompt() {
 fn dos_backspace_edits_input_and_enter_echoes_a_newline() {
     // Column 76 makes "helo" wrap, so Backspace must return to the previous row.
     for start_column in [0, 76] {
-        let mut machine = machine_for_pending_read(64);
+        let mut machine = dos_read(64);
         for _ in 0..start_column {
             machine
                 .cga_video
                 .write_char(machine.memory.ram_mut(), b'>')
                 .unwrap();
         }
-        machine.step().unwrap();
+        expect_waiting_for_input(&mut machine);
         for byte in b"helo\x08" {
             machine.enqueue_bios_keystroke(ascii_key(*byte));
         }
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::WaitingForInput
-        ));
+        expect_waiting_for_input(&mut machine);
         assert_eq!(
             machine.memory.ram()[0xB8000 + 2 * (start_column + 3)],
             b' ',
@@ -1189,10 +966,7 @@ fn dos_backspace_edits_input_and_enter_echoes_a_newline() {
         for byte in b"lo\r" {
             machine.enqueue_bios_keystroke(ascii_key(*byte));
         }
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
         assert_eq!(machine.cpu.ax, 7);
         assert_eq!(machine.cpu.flags, 0x0242);
         assert_eq!(&machine.memory.ram()[0x21234..0x2123B], b"hello\r\n");

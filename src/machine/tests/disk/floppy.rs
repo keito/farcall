@@ -75,3 +75,11 @@ pub(super) fn expect_dma_finished(machine: &Machine, address: usize, byte_count:
         "completed transfer masks channel 2"
     );
 }
+
+pub(super) fn expect_completion(machine: &mut Machine, drive: u8, chrn: [u8; 4]) {
+    let results = completion_results(machine);
+    // Check normal status and unit selection independently of ST0's HD bit.
+    assert_eq!(results[0] & !0x04, drive, "ST0 status and drive");
+    assert_eq!(&results[1..3], &[0, 0], "ST1/ST2 must report no error");
+    assert_eq!(&results[3..], &chrn, "result C/H/R/N");
+}

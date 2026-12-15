@@ -3,8 +3,8 @@
 //! NEC uPD765A/B: Read Data and Table 6 (result C/H/R/N after terminal count).
 //! https://cpctech.cpcwiki.de/docs/upd765a/necfdc.htm
 
-use super::floppy::{completion_results, data_request, expect_dma_finished, setup_dma};
-use super::{Machine, disk_image, floppy_360kib, machine_with_image};
+use super::floppy::{data_request, expect_completion, expect_dma_finished, setup_dma};
+use super::{Machine, disk_image, disk_snapshot, machine_with_image, machine_with_two_disks};
 use crate::machine::fdc::FdcDataRequest;
 
 const SECTOR_BYTES: usize = 512;
@@ -19,14 +19,6 @@ fn read_request(
 ) -> FdcDataRequest {
     let command = if multi_track { 0xC6 } else { 0x46 }; // MFM Read Data.
     data_request(machine, command, drive, [cylinder, head, sector], eot)
-}
-
-fn expect_completion(machine: &mut Machine, drive: u8, chrn: [u8; 4]) {
-    let results = completion_results(machine);
-    // Check normal status and unit selection independently of ST0's HD bit.
-    assert_eq!(results[0] & !0x04, drive, "ST0 status and drive");
-    assert_eq!(&results[1..3], &[0, 0], "ST1/ST2 must report no error");
-    assert_eq!(&results[3..], &chrn, "result C/H/R/N");
 }
 
 fn expect_read(
@@ -107,12 +99,10 @@ fn starting_above_eot_reads_consecutive_sectors_until_dma_finishes() {
 
 #[test]
 fn selected_drive_supplies_the_data_and_result_unit() {
-    let image_a = disk_image(360 * 1024);
-    let image_b: Vec<u8> = image_a.iter().map(|byte| byte ^ 0xFF).collect();
     for drive in [0, 1] {
-        let mut machine = machine_with_image(Some(image_a.clone()));
-        machine.floppy_images[1] = Some(floppy_360kib(image_b.clone()));
-        let source = if drive == 0 { &image_a } else { &image_b };
+        let mut machine = machine_with_two_disks();
+        let disks = disk_snapshot(&machine);
+        let source = &disks[drive as usize].as_ref().unwrap().bytes;
         let mut expected_memory = machine.memory.ram().to_vec();
         expected_memory[DESTINATION..DESTINATION + 512].copy_from_slice(&source[512..1024]);
         setup_dma(&mut machine, DESTINATION, SECTOR_BYTES, 0x46);
@@ -121,8 +111,7 @@ fn selected_drive_supplies_the_data_and_result_unit() {
         machine.handle_floppy_operation(request).unwrap();
 
         assert!(machine.memory.ram() == expected_memory);
-        assert!(machine.floppy_images[0].as_ref().unwrap().bytes == image_a);
-        assert!(machine.floppy_images[1].as_ref().unwrap().bytes == image_b);
+        assert!(disk_snapshot(&machine) == disks);
         expect_dma_finished(&machine, DESTINATION, SECTOR_BYTES);
         expect_completion(&mut machine, drive, [0, 0, 3, 2]);
     }

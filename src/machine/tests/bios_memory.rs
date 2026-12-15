@@ -1,7 +1,7 @@
-use super::machine_for_program;
+use super::{machine_for_program, step};
 use crate::cpu::tests::support::registers;
 use crate::machine::tests::resize_memory;
-use crate::machine::{Machine, MachineModel, MachineStepResult};
+use crate::machine::{Machine, MachineModel};
 
 fn check_query(machine: &mut Machine, expected_ax: u16, expected_flags: u16) {
     machine.cpu.ax = 0x885A;
@@ -11,10 +11,7 @@ fn check_query(machine: &mut Machine, expected_ax: u16, expected_flags: u16) {
     expected_registers.ax = expected_ax;
     let next_ip = machine.cpu.ip.wrapping_add(2);
 
-    assert!(matches!(
-        machine.step().unwrap(),
-        MachineStepResult::Continue
-    ));
+    step(machine);
     assert_eq!(registers(&machine.cpu), expected_registers);
     assert_eq!(machine.cpu.flags, expected_flags);
     assert_eq!(machine.cpu.ip, next_ip);

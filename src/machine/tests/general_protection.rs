@@ -1,8 +1,4 @@
-use super::{
-    BiosKeyboard, CgaVideo, Cpu, CpuModel, Dma, Fdc, KeyboardInputMode, LoadMode, Machine,
-    MachineStepResult, PcKeyboard, Pic, Pit, Ppi,
-};
-use crate::machine::tests::memory_with_fill;
+use super::{Machine, bare_at, memory_with_fill, step};
 use crate::registers::SegmentReg;
 
 // Real-mode integration tests: Cpu::step reports #GP and Machine routes it to
@@ -19,34 +15,7 @@ const PREFIXED_CASES: &[(&[u8], u16)] = &[
 ];
 
 fn setup(start_ip: u16, instruction: &[u8], flags: u16) -> Machine {
-    let mut machine = Machine {
-        model: super::MachineModel::IbmAt,
-        at_keyboard_controller: None,
-        vga_video: None,
-        rtc_cmos: None,
-        bios: None,
-        bios_keyboard: BiosKeyboard::new(),
-        cga_video: CgaVideo::new(),
-        cpu: Cpu::new(CpuModel::I80286, 0),
-        dma: Dma::new(),
-        dos: None,
-        dosbox_integration: None,
-        fdc: Fdc::new(),
-        floppy_images: [None, None],
-        keyboard_input_mode: KeyboardInputMode::BiosKeystrokes,
-        load_mode: LoadMode::Rom,
-        memory: memory_with_fill(0x50000, 0xCC),
-        pc_keyboard: PcKeyboard::new(),
-        pic: Pic::new(super::MachineModel::IbmAt),
-        pit: Pit::new(),
-        pit_cycle_remainder: 0,
-        post_code: 0xFF,
-        ppi: Ppi::new(),
-        synthetic_int09_pending: false,
-        xt_cf: None,
-        total_elapsed_cycles: 0,
-        verbosity: 0,
-    };
+    let mut machine = bare_at(memory_with_fill(0x50000, 0xCC));
     let cpu = &mut machine.cpu;
     [cpu.ax, cpu.bx, cpu.cx, cpu.dx, cpu.bp, cpu.si, cpu.di] =
         [0xBE99, 0x2222, 0x1234, 0x4444, 0x5555, 0x6666, 0x7777];
@@ -83,15 +52,6 @@ fn other_registers(machine: &Machine) -> [u16; 11] {
         cpu.segment_reg(SegmentReg::Ss),
         cpu.msw,
     ]
-}
-
-fn step(machine: &mut Machine) {
-    assert!(matches!(
-        machine
-            .step()
-            .expect("the fault must be handled inside the guest"),
-        MachineStepResult::Continue
-    ));
 }
 
 #[test]

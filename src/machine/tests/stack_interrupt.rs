@@ -1,4 +1,4 @@
-use super::{MachineModel, machine_for_program};
+use super::{MachineModel, machine_for_program, step};
 use crate::cpu::Flag;
 use crate::cpu::tests::support::{segment, write_descriptor};
 use crate::registers::SegmentReg;
@@ -22,7 +22,7 @@ fn check_stack_switch(protected: bool, load_ss: &[u8]) {
         write_descriptor(ram, 0x810, 0x20000, 0xFFFF, 0x93);
         // Vector 0Bh, interrupt gate to 0008:0300.
         ram[0x58..0x60].copy_from_slice(&[0, 3, 8, 0, 0, 0x86, 0, 0]);
-        machine.step().unwrap();
+        step(&mut machine);
         machine.cpu.msw |= 1;
         machine.cpu.cs = segment(8, 0x10000, 0xFFFF, 0x9B);
         0x10
@@ -35,16 +35,16 @@ fn check_stack_switch(protected: bool, load_ss: &[u8]) {
     machine.memory.ram_mut()[0x12330..0x12332].copy_from_slice(&new_ss.to_le_bytes());
     machine.memory.ram_mut()[0x2232A..0x22332].fill(0xA5);
     machine.cpu.set_flag(Flag::InterruptEnable, true);
-    machine.step().unwrap();
+    step(&mut machine);
     assert_eq!(machine.cpu.segment_reg(SegmentReg::Ss), new_ss);
     assert!(machine.cpu.flag(Flag::InterruptEnable));
 
     machine.pic.set_irq_line(3, true);
-    machine.step().unwrap();
+    step(&mut machine);
     assert!(machine.pic.interrupt_pending(), "IRQ3 taken before MOV SP");
     assert_eq!((machine.cpu.ip, machine.cpu.sp), (resume_ip, 0x8000));
 
-    machine.step().unwrap();
+    step(&mut machine);
     assert!(!machine.pic.interrupt_pending());
     assert_eq!((machine.cpu.ip, machine.cpu.sp), (0x0301, 0x7FFA));
     let ram = machine.memory.ram();

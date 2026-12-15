@@ -1,4 +1,4 @@
-use super::Fdc;
+use super::{Fdc, FdcRequest};
 
 // NEC uPD765 command protocol:
 // https://cpctech.cpcwiki.de/docs/upd765a/necfdc.htm
@@ -295,4 +295,30 @@ fn invalid_command_returns_one_status_byte_without_irq_and_allows_recovery() {
     expect_results(&mut fdc, &[0x80]);
     specify(&mut fdc, 0xCF, 0x02);
     assert!(!fdc.irq_output());
+}
+
+#[test]
+fn write_request_is_available_only_after_all_parameters_and_only_once() {
+    for command in [0x05, 0x45, 0xC5] {
+        let mut fdc = Fdc::new();
+        fdc.write(DOR, 0x08);
+        fdc.write(DATA, command);
+        let parameters = [1, 0, 0, 1, 2, 9, 0x2A, 0xFF];
+        for byte in parameters {
+            assert!(fdc.take_request().is_none());
+            assert_eq!(fdc.read(STATUS), 0x90);
+            assert!(!fdc.irq_output());
+            fdc.write(DATA, byte);
+        }
+        assert_eq!(fdc.read(STATUS), 0x10);
+        let request = match fdc.take_request().unwrap() {
+            FdcRequest::Data(request) => request,
+            FdcRequest::ReadId { .. } => panic!("expected a data request, got Read ID"),
+        };
+        assert_eq!(request.command, command, "preserve the command flags");
+        assert_eq!(request.parameters, parameters);
+        assert!(fdc.take_request().is_none());
+        assert_eq!(fdc.read(STATUS), 0x10, "remain busy until completion");
+        assert!(!fdc.irq_output());
+    }
 }

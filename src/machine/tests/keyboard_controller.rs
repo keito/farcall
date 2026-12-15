@@ -1,6 +1,6 @@
-use super::machine_for_program;
+use super::{machine_for_program, step};
 use crate::cpu::Flag;
-use crate::machine::{KeyboardInputMode, Machine, MachineModel, MachineStepResult, ScanCode};
+use crate::machine::{KeyboardInputMode, Machine, MachineModel, ScanCode};
 use crate::registers::SegmentReg;
 
 fn at_keyboard_machine() -> Machine {
@@ -105,7 +105,7 @@ fn at_keyboard_preserves_queued_press_and_release_while_interface_is_disabled() 
     // Allow time for multiple transfers. Only one byte may be visible at a time.
     let advance = |machine: &mut Machine| {
         for _ in 0..3000 {
-            machine.step().unwrap();
+            step(machine);
         }
     };
     advance(&mut machine);
@@ -157,10 +157,7 @@ fn guest_keyboard_port_io_uses_the_at_controller_only_on_at_machines() {
         assert!(machine.ppi.try_receive_scan_code(0x5A));
 
         for _ in 0..12 {
-            assert!(matches!(
-                machine.step().unwrap(),
-                MachineStepResult::Continue
-            ));
+            step(&mut machine);
         }
 
         assert_eq!(machine.cpu.bx, expected_bx);
@@ -198,10 +195,7 @@ fn guest_a20_writes_affect_subsequent_cpu_reads_and_writes() {
     machine.memory.ram_mut()[0x100000..0x100002].copy_from_slice(&[0x33, 0x44]);
 
     for _ in 0..20 {
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
     }
 
     assert_eq!(machine.cpu.bx, 0x2211, "A20 starts disabled");
@@ -231,10 +225,7 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
             .copy_from_slice(&[0xBB, 0x34, 0x12]);
         let expected_memory = machine.memory.ram().to_vec();
         for _ in 0..2 {
-            assert!(matches!(
-                machine.step().unwrap(),
-                MachineStepResult::Continue
-            ));
+            step(&mut machine);
         }
 
         assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xF000);
@@ -248,10 +239,7 @@ fn guest_reset_pulse_resets_cpu_once_and_preserves_ram_and_devices() {
 
         // Execute MOV BX,1234h from the reset address. A later controller
         // command must not consume the same reset request a second time.
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
         assert_eq!(machine.cpu.bx, 0x1234);
         assert_eq!(machine.cpu.ip, 0xFFF3);
         machine.write_port8(0x64, 0xD0).unwrap();

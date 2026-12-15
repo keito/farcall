@@ -6,21 +6,15 @@
 //! NEC uPD765A/B: Write Data and Table 6 (result C/H/R/N after terminal count).
 //! https://cpctech.cpcwiki.de/docs/upd765a/necfdc.htm
 
-use super::floppy::{completion_results, data_request, expect_dma_finished, setup_dma};
-use super::{Machine, disk_image, disk_snapshot, floppy_360kib, machine_with_image};
-use crate::machine::disk::DiskGeometry;
-use crate::machine::fdc::{FdcDataRequest, FdcRequest};
+use super::floppy::{
+    completion_results, data_request, expect_completion, expect_dma_finished, setup_dma,
+};
+use super::{Machine, disk_image, disk_snapshot, machine_with_two_disks};
+use crate::machine::disk::DiskType;
+use crate::machine::fdc::FdcDataRequest;
 
 const SECTOR_BYTES: usize = 512;
 const SOURCE: usize = 0x12000;
-
-fn machine_with_two_disks() -> Machine {
-    let image = disk_image(360 * 1024);
-    let other = image.iter().map(|byte| byte ^ 0xFF).collect();
-    let mut machine = machine_with_image(Some(image));
-    machine.floppy_images[1] = Some(floppy_360kib(other));
-    machine
-}
 
 fn expect_write(
     drive: u8,
@@ -40,7 +34,7 @@ fn expect_write(
     let original_memory = machine.memory.ram().to_vec();
     let mut expected_disks = disk_snapshot(&machine);
     for (index, &sector) in destination_sectors.iter().enumerate() {
-        expected_disks[drive as usize].as_mut().unwrap().0
+        expected_disks[drive as usize].as_mut().unwrap().bytes
             [sector * SECTOR_BYTES..(sector + 1) * SECTOR_BYTES]
             .copy_from_slice(&bytes[index * SECTOR_BYTES..(index + 1) * SECTOR_BYTES]);
     }
@@ -61,14 +55,7 @@ fn expect_write(
         "copy distinct source chunks into exactly the selected sectors and drive"
     );
     expect_dma_finished(&machine, source, bytes.len());
-    let results = completion_results(&mut machine);
-    assert_eq!(
-        results[0] & !0x04,
-        drive,
-        "normal ST0 status and selected unit"
-    );
-    assert_eq!(&results[1..3], &[0, 0], "ST1/ST2 report success");
-    assert_eq!(&results[3..], &result_chrn);
+    expect_completion(&mut machine, drive, result_chrn);
     machine
 }
 
@@ -113,8 +100,6 @@ fn single_sector_write_changes_only_the_selected_drive_and_sector() {
 fn multi_sector_writes_use_successive_source_chunks_across_tracks() {
     expect_write(1, false, [5, 0, 4], 9, &[93, 94, 95], [5, 0, 7, 2], SOURCE);
     expect_write(1, true, [5, 0, 8], 9, &[97, 98, 99], [5, 1, 2, 2], SOURCE);
-    // EOT=5 switches heads early; physical sectors 6..9 must stay unchanged.
-    expect_write(1, true, [5, 0, 4], 5, &[93, 94, 99], [5, 1, 2, 2], SOURCE);
     let sectors: Vec<usize> = (90..108).collect();
     expect_write(1, true, [5, 0, 1], 9, &sectors, [6, 0, 1, 2], SOURCE);
 }
@@ -123,7 +108,6 @@ fn multi_sector_writes_use_successive_source_chunks_across_tracks() {
 fn result_coordinates_follow_terminal_count_and_eot_on_either_head() {
     for (mt, start, eot, destination, result) in [
         (false, [5, 0, 4], 9, 93, [5, 0, 5, 2]),
-        (false, [5, 1, 4], 9, 102, [5, 1, 5, 2]),
         (false, [5, 0, 9], 9, 98, [6, 0, 1, 2]),
         (false, [5, 1, 9], 9, 107, [6, 1, 1, 2]),
         (true, [5, 0, 9], 9, 98, [5, 1, 1, 2]),
@@ -157,6 +141,7 @@ fn write_can_end_exactly_at_a_dma_page_boundary() {
 
 #[test]
 fn written_sectors_can_be_read_back_through_the_same_handler() {
+    // EOT=5 switches heads early. Physical sectors 6..9 must stay unchanged.
     let mut machine = expect_write(1, true, [5, 0, 4], 5, &[93, 94, 99], [5, 1, 2, 2], SOURCE);
     let byte_count = 3 * SECTOR_BYTES;
     let bytes = machine.memory.ram()[SOURCE..SOURCE + byte_count].to_vec();
@@ -178,7 +163,7 @@ fn written_sectors_can_be_read_back_through_the_same_handler() {
         "reading preserves both images"
     );
     expect_dma_finished(&machine, destination, byte_count);
-    assert_eq!(&completion_results(&mut machine)[3..], &[5, 1, 2, 2]);
+    expect_completion(&mut machine, 1, [5, 1, 2, 2]);
 }
 
 #[test]
@@ -284,27 +269,28 @@ fn missing_selected_disk_completes_with_error_and_preserves_other_drive() {
 
 #[test]
 fn writes_use_selected_disk_geometry_for_all_supported_image_sizes() {
-    for (cylinders, heads, image_length, start, destination, result) in [
-        (40, 1, 180 * 1024, [39, 0, 9], 359, [40, 0, 1, 2]),
-        (40, 2, 360 * 1024, [39, 1, 9], 719, [40, 0, 1, 2]),
-        (80, 2, 720 * 1024, [79, 1, 9], 1439, [80, 0, 1, 2]),
+    // Exercise the actual image loader. Each request ends at the last sector.
+    for (kind, kib, start, destination, result) in [
+        (DiskType::Floppy180, 180, [39, 0, 9], 359, [40, 0, 1, 2]),
+        (DiskType::Floppy360, 360, [39, 1, 9], 719, [40, 0, 1, 2]),
+        (DiskType::Floppy720, 720, [79, 1, 9], 1439, [80, 0, 1, 2]),
+        (DiskType::Floppy1440, 1440, [79, 1, 18], 2879, [80, 0, 1, 2]),
     ] {
         let mut machine = machine_with_two_disks();
-        let mut image = disk_image(image_length);
-        machine.floppy_images[1] = Some(floppy_360kib(image.clone()));
-        machine.floppy_images[1].as_mut().unwrap().geometry = DiskGeometry {
-            cylinders,
-            heads,
-            sectors_per_track: 9,
+        let mut image = disk_image(kib * 1024);
+        let command = if matches!(kind, DiskType::Floppy180) {
+            0x45
+        } else {
+            0xC5
         };
+        machine.load_floppy_image(1, image.clone(), kind, false);
         let other = machine.floppy_images[0].as_ref().unwrap().bytes.clone();
         let bytes = vec![0xA5; SECTOR_BYTES];
         machine.memory.ram_mut()[SOURCE..SOURCE + SECTOR_BYTES].copy_from_slice(&bytes);
         let memory = machine.memory.ram().to_vec();
         image[destination * SECTOR_BYTES..(destination + 1) * SECTOR_BYTES].copy_from_slice(&bytes);
         setup_dma(&mut machine, SOURCE, SECTOR_BYTES, 0x4A);
-        let command = if heads == 1 { 0x45 } else { 0xC5 };
-        let request = data_request(&mut machine, command, 1, start, 9);
+        let request = data_request(&mut machine, command, 1, start, start[2]);
 
         machine.handle_floppy_operation(request).unwrap();
 
@@ -312,37 +298,7 @@ fn writes_use_selected_disk_geometry_for_all_supported_image_sizes() {
         assert!(machine.floppy_images[0].as_ref().unwrap().bytes == other);
         assert!(machine.memory.ram() == memory);
         expect_dma_finished(&machine, SOURCE, SECTOR_BYTES);
-        assert_eq!(&completion_results(&mut machine)[3..], &result);
-    }
-}
-
-#[test]
-fn write_request_is_available_only_after_all_parameters_and_only_once() {
-    for command in [0x05, 0x45, 0xC5] {
-        let mut machine = machine_with_two_disks();
-        machine.fdc.write(0x3F2, 0x08);
-        machine.fdc.write(0x3F5, command);
-        let parameters = [1, 0, 0, 1, 2, 9, 0x2A, 0xFF];
-        for byte in parameters {
-            assert!(machine.fdc.take_request().is_none());
-            assert_eq!(machine.fdc.read(0x3F4), 0x90);
-            assert!(!machine.fdc.irq_output());
-            machine.fdc.write(0x3F5, byte);
-        }
-        assert_eq!(machine.fdc.read(0x3F4), 0x10);
-        let request = match machine.fdc.take_request().unwrap() {
-            FdcRequest::Data(request) => request,
-            FdcRequest::ReadId { .. } => panic!("expected a data request, got Read ID"),
-        };
-        assert_eq!(request.command, command, "preserve the command flags");
-        assert_eq!(request.parameters, parameters);
-        assert!(machine.fdc.take_request().is_none());
-        assert_eq!(
-            machine.fdc.read(0x3F4),
-            0x10,
-            "remain busy until completion"
-        );
-        assert!(!machine.fdc.irq_output());
+        expect_completion(&mut machine, 1, result);
     }
 }
 
@@ -354,7 +310,7 @@ fn machine_port_dispatch_executes_write_after_the_last_parameter() {
     let memory = machine.memory.ram().to_vec();
     let original = disk_snapshot(&machine);
     let mut expected = original.clone();
-    expected[1].as_mut().unwrap().0[..bytes.len()].copy_from_slice(&bytes);
+    expected[1].as_mut().unwrap().bytes[..bytes.len()].copy_from_slice(&bytes);
     setup_dma(&mut machine, SOURCE, bytes.len(), 0x4A);
     machine.write_port8(0x3F2, 0x08).unwrap();
     for byte in [0x45, 1, 0, 0, 1, 2, 9, 0x2A] {

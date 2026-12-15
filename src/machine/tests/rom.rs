@@ -1,42 +1,23 @@
-use std::{
-    fs,
-    path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-};
-
-use crate::machine::{BootMode, Machine, MachineConfig, MachineModel, MachineStepResult};
+use super::{TestDir, step};
+use crate::machine::{BootMode, Machine, MachineConfig, MachineModel};
 use crate::memory::{Memory, MemoryBus, PhysAddr, read_buffer};
 use crate::registers::SegmentReg;
-
-struct TestFiles(PathBuf);
-
-impl Drop for TestFiles {
-    fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
-    }
-}
+use std::fs;
 
 #[test]
 fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector() {
-    static NEXT_ID: AtomicU64 = AtomicU64::new(0);
     for (model, size, base) in [
         (MachineModel::IbmPc, 0x2000, 0xFE000),
         (MachineModel::IbmAt, 0x10000, 0xF0000),
     ] {
-        let directory = std::env::temp_dir().join(format!(
-            "farcall-rom-test-{}-{}",
-            std::process::id(),
-            NEXT_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&directory).unwrap();
-        let files = TestFiles(directory);
+        let files = TestDir::new();
         let mut bytes: Vec<u8> = (0..size).map(|offset| offset as u8 ^ 0xA5).collect();
         // Both reset vectors address the last 16 bytes of their ROM image.
         // JMP FAR FE00:0100 reloads CS to use the lower ROM mapping.
         bytes[size - 16..size - 11].copy_from_slice(&[0xEA, 0x00, 0x01, 0x00, 0xFE]);
         let target = 0xFE100 - base;
         bytes[target..target + 3].copy_from_slice(&[0xB8, 0x34, 0x12]); // MOV AX,1234h.
-        let rom = files.0.join("bios.rom");
+        let rom = files.join("bios.rom");
         fs::write(&rom, &bytes).unwrap();
 
         // Exercise Machine::new so model forwarding, initial A20 and reset
@@ -119,17 +100,11 @@ fn rom_boot_maps_the_complete_image_and_executes_the_model_specific_reset_vector
                 assert_eq!(machine.cpu.flags, 0x0002);
             }
         }
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
         assert_eq!(machine.cpu.segment_reg(SegmentReg::Cs), 0xFE00);
         assert_eq!(machine.cpu.ip, 0x0100);
         machine.cpu.ax = 0xA55A;
-        assert!(matches!(
-            machine.step().unwrap(),
-            MachineStepResult::Continue
-        ));
+        step(&mut machine);
         assert_eq!(machine.cpu.ax, 0x1234);
         assert_eq!(machine.cpu.ip, 0x0103);
     }
