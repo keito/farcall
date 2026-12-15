@@ -22,6 +22,7 @@ mod keyboard;
 
 pub struct App<'a> {
     cga_renderer: Option<CgaRenderer>,
+    cursor_over_display: bool,
     error: Option<anyhow::Error>,
     exit_code: Option<u8>,
     machine: &'a mut Machine,
@@ -64,14 +65,12 @@ impl App<'_> {
         if window.set_cursor_grab(CursorGrabMode::Locked).is_err() {
             return;
         }
-        window.set_cursor_visible(false);
         self.mouse_captured = true;
     }
 
     fn release_mouse(&mut self, window: &Window) {
         if self.mouse_captured {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
-            window.set_cursor_visible(true);
             self.mouse_captured = false;
         }
 
@@ -82,6 +81,14 @@ impl App<'_> {
         // Clear remainders
         self.mouse_remainder_x = 0.0;
         self.mouse_remainder_y = 0.0;
+    }
+
+    fn update_cursor_visibility(&self, window: &Window) {
+        let hidden = self.mouse_captured
+            || (self.machine.absolute_mouse_enabled()
+                && self.cursor_over_display
+                && window.has_focus());
+        window.set_cursor_visible(!hidden);
     }
 }
 
@@ -180,6 +187,7 @@ impl ApplicationHandler for App<'_> {
                     self.release_mouse(&window);
                 }
 
+                self.update_cursor_visibility(&window);
                 window.pre_present_notify();
                 let pixels = self.pixels.as_mut().unwrap();
 
@@ -263,6 +271,8 @@ impl ApplicationHandler for App<'_> {
                 let size = window.inner_size();
                 let margin = (12.0 * window.scale_factor()) as f32;
                 let (x, y, width, height) = cga_renderer::viewport(size.width, size.height, margin);
+                self.cursor_over_display = (x as f64..(x + width) as f64).contains(&position.x)
+                    && (y as f64..(y + height) as f64).contains(&position.y);
                 let normalized_x = ((position.x - x as f64) / width as f64).clamp(0.0, 1.0);
                 let normalized_y = ((position.y - y as f64) / height as f64).clamp(0.0, 1.0);
                 self.machine.set_mouse_position(
@@ -270,8 +280,12 @@ impl ApplicationHandler for App<'_> {
                     (normalized_y * u16::MAX as f64).round() as u16,
                 );
             }
-            WindowEvent::CursorLeft { .. } if self.mouse_captured => {
-                self.release_mouse(&window);
+            WindowEvent::CursorLeft { .. } => {
+                self.cursor_over_display = false;
+                if self.mouse_captured {
+                    self.release_mouse(&window);
+                }
+                self.update_cursor_visibility(&window);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 let pressed = state == ElementState::Pressed;
@@ -296,7 +310,10 @@ impl ApplicationHandler for App<'_> {
                     self.mouse_buttons.middle,
                 );
             }
-            WindowEvent::Focused(false) => self.release_mouse(&window),
+            WindowEvent::Focused(false) => {
+                self.release_mouse(&window);
+                self.update_cursor_visibility(&window);
+            }
             WindowEvent::ModifiersChanged(modifiers) => {
                 let state = modifiers.state();
                 self.modifier_state.shift = state.shift_key();
@@ -368,6 +385,7 @@ pub(crate) fn run(machine: &mut Machine) -> anyhow::Result<u8> {
             ctrl: false,
             alt: false,
         },
+        cursor_over_display: false,
         mouse_buttons: MouseButtons::default(),
         mouse_captured: false,
         mouse_remainder_x: 0.0,
